@@ -1,5 +1,7 @@
 .env
 .venv/
+apps/web/node_modules/
+apps/web/dist/
 .worktrees/
 __pycache__/
 *.pyc

@@ -4,3 +4,5 @@ pydantic>=2.8
 python-dotenv>=1.0
 httpx>=0.27
 psycopg[binary]>=3.2
+
+argon2-cffi>=23.1,<26

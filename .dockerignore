@@ -6,6 +6,8 @@ __pycache__
 *.pyc
 apps/sync-local/.venv
 apps/bot/.venv
+apps/web/node_modules
+apps/web/dist
 garmin_connection_status.json
 malaga_marathon_analysis.json
 malaga_marathon_plan.md

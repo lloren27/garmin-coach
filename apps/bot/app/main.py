@@ -6,11 +6,15 @@ import httpx
 import os
 import re
 import threading
+import hmac
+import ipaddress
+from pathlib import Path
 from contextlib import asynccontextmanager
 from .pending_changes import ProposalError, ProposalConflict
 from .store import VALID_SYNC_MODES, prepare_proposal_context
 from .ai_contracts import validate_deterministic_output
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, Depends, Response
+from fastapi.responses import FileResponse
 
 from .coach import (
     build_ai_brief,
@@ -105,6 +109,8 @@ from .store import (
     update_lab_test,
 )
 from . import store
+from . import web_auth
+from .web_dashboard import build_dashboard
 from .strength import handle_strength_command
 
 
@@ -158,6 +164,106 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Garmin Coach", lifespan=lifespan)
+
+WEB_SESSION_COOKIE = "__Host-coach_session"
+WEB_DIST = Path(os.getenv("WEB_DIST_DIR", str(Path(__file__).resolve().parents[2] / "web" / "dist")))
+
+
+@app.middleware("http")
+async def web_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/web/"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _web_available() -> None:
+    if not getattr(settings, "web_enabled", False):
+        raise HTTPException(status_code=404, detail="Not found")
+    if not web_auth.DATABASE_URL or not getattr(settings, "web_public_origin", None):
+        raise HTTPException(status_code=503, detail="Web is not configured")
+
+
+def _require_web_origin(request: Request) -> None:
+    if request.headers.get("origin") != settings.web_public_origin:
+        raise HTTPException(status_code=403, detail="Invalid origin")
+
+
+def _web_client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "unknown"
+    trusted = {value.strip() for value in getattr(settings, "web_trusted_proxy_ips", "").split(",") if value.strip()}
+    forwarded = request.headers.get("x-forwarded-for")
+    if peer in trusted and forwarded:
+        # The proxy appends the nearest client address at the right-hand end.
+        candidate = forwarded.split(",")[-1].strip()
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
+    return peer
+
+
+async def require_web_account(request: Request) -> dict:
+    _web_available()
+    token = request.cookies.get(WEB_SESSION_COOKIE)
+    account = await asyncio.to_thread(web_auth.read_web_session, token)
+    if account is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        _require_web_origin(request)
+        csrf = request.headers.get("x-csrf-token", "")
+        if not hmac.compare_digest(csrf, account["csrf_token"]):
+            raise HTTPException(status_code=403, detail="Invalid CSRF token")
+    return account
+
+
+@app.post("/api/web/session")
+async def create_web_session(request: Request, response: Response, payload: dict) -> dict:
+    _web_available()
+    _require_web_origin(request)
+    email, password = payload.get("email"), payload.get("password")
+    if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 1024:
+        raise HTTPException(status_code=400, detail="Invalid login request")
+    try:
+        account = await asyncio.to_thread(
+            web_auth.authenticate_web_account, email, password, _web_client_ip(request)
+        )
+    except web_auth.LoginDelayed:
+        raise HTTPException(status_code=429, detail="Try again shortly", headers={"Retry-After": "1"})
+    except web_auth.InvalidCredentials:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    response.set_cookie(
+        WEB_SESSION_COOKIE, account["token"], max_age=30 * 24 * 3600,
+        secure=True, httponly=True, samesite="lax", path="/",
+    )
+    return {key: account[key] for key in ("account_id", "owner_id", "email", "csrf_token")}
+
+
+@app.get("/api/web/me")
+async def web_me(account: dict = Depends(require_web_account)) -> dict:
+    return account
+
+
+@app.delete("/api/web/session", status_code=204)
+async def delete_web_session(request: Request, response: Response, account: dict = Depends(require_web_account)) -> None:
+    await asyncio.to_thread(web_auth.revoke_web_session, request.cookies[WEB_SESSION_COOKIE])
+    response.delete_cookie(WEB_SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+
+
+@app.get("/api/web/dashboard")
+async def web_dashboard(week: str | None = None, account: dict = Depends(require_web_account)) -> dict:
+    if not settings.web_sync_owner_id:
+        raise HTTPException(status_code=503, detail="Dashboard owner is not configured")
+    if account["owner_id"] != settings.web_sync_owner_id:
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        return await asyncio.to_thread(build_dashboard, await asyncio.to_thread(load_sync), week)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/health")
@@ -785,3 +891,31 @@ def split_optional_lab_test_id(args: str) -> tuple[str | None, str]:
                 rest = args.split(maxsplit=1)[1] if len(args.split(maxsplit=1)) > 1 else ""
                 return full_id, rest
     return None, args
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def web_static(full_path: str) -> FileResponse:
+    _web_available()
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    if full_path.startswith("assets/"):
+        name = full_path.removeprefix("assets/")
+        if not name or Path(name).name != name:
+            raise HTTPException(status_code=404, detail="Not found")
+        asset = WEB_DIST / "assets" / name
+        if not asset.is_file():
+            raise HTTPException(status_code=404, detail="Not found")
+        response = FileResponse(asset)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        index = WEB_DIST / "index.html"
+        if not index.is_file():
+            raise HTTPException(status_code=503, detail="Web build is unavailable")
+        response = FileResponse(index)
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response

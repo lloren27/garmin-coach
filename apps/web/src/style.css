@@ -1,0 +1,111 @@
+:root{font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#ebf3f4;background:#0b151c;font-size:16px;font-synthesis:none}
+*{box-sizing:border-box}
+body{margin:0;min-width:320px}
+button,input{font:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.45}
+.app-shell{min-height:100vh;background:radial-gradient(circle at 85% -15%,#153442 0,transparent 33%),#0b151c}
+.site-header{height:82px;border-bottom:1px solid #26363e;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(22px,5vw,84px)}
+.brand{display:flex;align-items:center;gap:13px;font-size:15px;letter-spacing:.14em;font-weight:800}
+.brand strong{color:#69ded0}
+.brand-mark{width:32px;height:32px;border:2px solid #6de0d1;border-radius:50%;display:flex;align-items:flex-end;gap:3px;padding:6px}
+.brand-mark i{width:4px;background:#6de0d1;border-radius:2px}
+.brand-mark i:nth-child(1){height:7px}
+.brand-mark i:nth-child(2){height:13px}
+.brand-mark i:nth-child(3){height:10px}
+.header-right{display:flex;align-items:center;gap:28px}
+.private-label{color:#8da3ad;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase}
+.text-button{border:0;background:none;color:#d3e9e7;font-size:.88rem;padding:10px 0}
+.text-button:hover{color:#6de0d1}
+.eyebrow,.section-kicker,.card-kicker{font-size:.73rem;font-weight:800;letter-spacing:.19em;color:#6de0d1}
+.login-layout{display:grid;grid-template-columns:1.15fr 1fr;min-height:calc(100vh - 82px)}
+.login-intro{padding:clamp(70px,10vw,150px) 7vw 60px;display:flex;flex-direction:column;justify-content:center;background:linear-gradient(135deg,#112832 0%,#10212b 55%,#0b151c 100%)}
+.login-intro h1{font-size:clamp(3.7rem,7vw,7rem);line-height:.98;letter-spacing:-.065em;margin:30px 0}
+.login-intro h1 em{font-style:normal;color:#6de0d1}
+.login-intro p{font-size:1.18rem;line-height:1.65;color:#aec1c7;max-width:480px}
+.sport-track{display:flex;gap:30px;color:#88aeb2;font-weight:800;font-size:.75rem;letter-spacing:.16em;margin-top:64px}
+.login-panel{display:flex;align-items:center;justify-content:center;padding:45px}
+.login-card{width:min(100%,420px);padding:48px;background:#15242d;border:1px solid #31434b;border-radius:20px;box-shadow:0 30px 70px #0004}
+.login-card h2{font-size:2rem;letter-spacing:-.04em;margin:14px 0 8px}
+.login-card p{color:#9fb3bb;margin:0 0 32px}
+.login-card form{display:flex;flex-direction:column}
+.login-card label{font-size:.87rem;font-weight:700;margin:0 0 9px}
+.login-card input{width:100%;border:1px solid #41515a;background:#0d1b23;color:#f5ffff;border-radius:9px;padding:15px;margin-bottom:22px;outline:none}
+.login-card input:focus{border-color:#6de0d1;box-shadow:0 0 0 3px #6de0d122}
+.login-card input::placeholder{color:#6c808b}
+.primary-button{background:#75ded0;color:#102129;border:0;border-radius:9px;padding:16px;font-weight:800;margin-top:8px}
+.primary-button:hover{background:#9aeee3}
+.login-foot{font-size:.8rem;color:#8299a2;margin-top:28px;text-align:center}
+.form-error,.page-error{color:#ffc3ae!important}
+.dashboard-layout{max-width:1510px;margin:0 auto;padding:64px clamp(22px,5vw,84px) 90px}
+.dashboard-top{display:flex;justify-content:space-between;align-items:end;gap:30px}
+.dashboard-top h1{font-size:clamp(2.4rem,4vw,4.2rem);letter-spacing:-.06em;line-height:1.05;margin:16px 0}
+.accent-dot{color:#6de0d1}
+.intro-copy{color:#9eb3bb;max-width:590px;line-height:1.6;margin:0}
+.week-control{display:flex;align-items:center;gap:12px;border:1px solid #344650;background:#152630;border-radius:10px;padding:6px;white-space:nowrap}
+.week-control button{border:0;background:#233942;color:#d3e9e7;border-radius:7px;width:34px;height:34px;font-size:1.4rem}
+.week-control span{padding:0 6px;font-size:.88rem}
+.status-strip{display:flex;align-items:center;flex-wrap:wrap;gap:18px;margin:43px 0 30px;color:#9fb3bb;font-size:.85rem}
+.week-badge{padding:8px 12px;border:1px solid #37726e;border-radius:5px;color:#8de9dc;background:#183a3b;font-weight:700}
+.sync-status{margin-left:auto}
+.sync-status.stale{color:#f7c28d}
+.sync-status.missing{color:#f4a994}
+.overview,.activity-panel,.source-panel{background:#14242d;border:1px solid #30414b;border-radius:16px}
+.overview{padding:30px}
+.overview-heading,.panel-heading{display:flex;align-items:end;justify-content:space-between;gap:20px}
+.overview h2,.lower-grid h2{font-size:1.45rem;letter-spacing:-.035em;margin:8px 0 0}
+.overview-meta{color:#9fb3bb;font-size:.9rem}
+.sport-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px}
+.sport-card{min-height:230px;background:#192d37;border:1px solid #35515b;border-radius:13px;padding:23px;display:flex;flex-direction:column}
+.sport-card.running{background:linear-gradient(140deg,#1a353b,#152a33)}
+.sport-card.cycling{background:linear-gradient(140deg,#203348,#172a38)}
+.sport-card.strength{background:linear-gradient(140deg,#30313d,#252b35)}
+.sport-card-top{display:flex;align-items:center;justify-content:space-between}
+.sport-symbol{font-size:1.5rem;color:#79e1d3}
+.cycling .sport-symbol{color:#8bb7ff}
+.strength .sport-symbol{color:#e2aa8f}
+.sport-index{color:#c6dadf;font-weight:750}
+.sport-card-main{display:flex;align-items:baseline;gap:10px;margin-top:25px}
+.sport-number{font-size:3.7rem;letter-spacing:-.07em;line-height:1;font-weight:800}
+.sport-unit{color:#9db5bd}
+.sport-card p{font-size:.86rem;color:#9fb3bb;margin:8px 0 20px}
+.sport-card-footer{display:flex;gap:20px;border-top:1px solid #49606a;padding-top:17px;margin-top:auto;font-size:.88rem}
+.lower-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:18px;margin-top:18px}
+.activity-panel,.source-panel{padding:30px}
+.count-pill{border-radius:100px;background:#25404a;padding:7px 11px;color:#add8d9;font-size:.83rem}
+.activity-list{list-style:none;padding:0;margin:22px 0 0}
+.activity-row{display:flex;align-items:center;gap:16px;padding:17px 0;border-top:1px solid #2d414b;font-size:.9rem}
+.activity-sport{padding:6px 9px;border-radius:5px;background:#234843;color:#a5e4d5;font-size:.78rem;font-weight:750;min-width:80px;text-align:center}
+.activity-sport.cycling{background:#263f5d;color:#b3c9ff}
+.activity-sport.strength{background:#4a3941;color:#e9c2b1}
+.activity-date{color:#c4d6da}
+.activity-metrics{margin-left:auto;color:#ecf8f7;font-weight:700}
+.empty-state,.source-empty{color:#91a8b0;line-height:1.6}
+.source-group{margin-top:25px}
+.source-group h3{text-transform:uppercase;letter-spacing:.13em;color:#91a8b0;font-size:.76rem;border-bottom:1px solid #30414b;padding-bottom:11px}
+.source-row{display:flex;justify-content:space-between;gap:14px;padding:8px 0;text-transform:capitalize}
+.source-name{font-weight:750}
+.source-detail{text-align:right;color:#9fe0d3;font-size:.84rem}
+.source-detail small{display:block;color:#91a8b0;margin-top:4px;text-transform:none}
+.loading-panel{padding:45px;color:#a7bdc3}
+.page-error{padding:15px 0}
+@media(max-width:960px){.login-layout{grid-template-columns:1fr}
+.login-intro{min-height:330px;padding:55px 7vw}
+.sport-track{margin-top:20px}
+.login-panel{padding:35px 22px}
+.dashboard-top{align-items:start;flex-direction:column}
+.sync-status{margin-left:0}
+.lower-grid{grid-template-columns:1fr}
+}
+@media(max-width:650px){.site-header{height:68px}
+.private-label{display:none}
+.dashboard-layout{padding-top:40px}
+.sport-grid{grid-template-columns:1fr}
+.sport-card{min-height:190px}
+.status-strip{margin-top:25px}
+.activity-row{flex-wrap:wrap;gap:8px}
+.activity-metrics{width:100%;margin-left:0}
+.overview,.activity-panel,.source-panel{padding:22px}
+.login-card{padding:30px}
+.sport-track{gap:15px}
+}

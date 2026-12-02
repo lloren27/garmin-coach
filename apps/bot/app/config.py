@@ -12,6 +12,10 @@ class Settings:
     public_base_url: str | None = os.getenv("PUBLIC_BASE_URL")
     coach_delay_notice_seconds: str | None = os.getenv("COACH_DELAY_NOTICE_SECONDS")
     coach_alias_routing_enabled: str | None = os.getenv("COACH_ALIAS_ROUTING_ENABLED")
+    web_enabled: bool = os.getenv("WEB_ENABLED", "false").lower() == "true"
+    web_public_origin: str | None = os.getenv("WEB_PUBLIC_ORIGIN")
+    web_trusted_proxy_ips: str = os.getenv("WEB_TRUSTED_PROXY_IPS", "")
+    web_sync_owner_id: str | None = os.getenv("WEB_SYNC_OWNER_ID")
 
 
 settings = Settings()

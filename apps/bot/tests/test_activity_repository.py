@@ -1,16 +1,21 @@
 """Activity persistence against an explicit disposable PostgreSQL database."""
 from __future__ import annotations
 
-from datetime import timezone
+from datetime import datetime, timezone
 import os
+from pathlib import Path
+import tempfile
+import threading
+import time
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from app import activity_repository as repository
+from scripts import backfill_activities as backfill_cli
 
 
 def activity(source: str, source_id: str, *, km: float = 10, local_date: str = "2026-10-02",
@@ -32,7 +37,9 @@ class ActivityRepositoryTests(unittest.TestCase):
             conn.execute(f"create schema {self.schema}")
         self.addCleanup(self.drop_schema)
         self.url = psycopg.conninfo.make_conninfo(self.base_url, options=f"-csearch_path={self.schema}")
-        self.enterContext(patch.object(repository, "DATABASE_URL", self.url))
+        database_url_patch = patch.object(repository, "DATABASE_URL", self.url)
+        database_url_patch.start()
+        self.addCleanup(database_url_patch.stop)
         repository.ensure_activity_schema()
         repository.ensure_activity_schema()
         with psycopg.connect(self.url) as conn:
@@ -111,6 +118,66 @@ class ActivityRepositoryTests(unittest.TestCase):
             self.assertEqual(conn.execute("select count(*) from activity_source_records").fetchone()[0], 1)
             self.assertEqual(conn.execute("select xmin::text from activities").fetchone()[0], version_before)
 
+    def test_apply_exposes_each_write_connection_to_abort_control(self):
+        item = activity("garmin", "g1")
+        with psycopg.connect(self.url) as conn:
+            conn.execute(
+                "insert into sync_history (document, received_at) values (%s,%s)",
+                (Jsonb({"payload": {"summary": {"activities": [item]}}}), "2026-10-02T08:00:00Z"),
+            )
+        connections = []
+
+        def stop_before_write(connection):
+            connections.append(connection)
+            if len(connections) == 2:
+                raise RuntimeError("write canceled")
+
+        with self.assertRaisesRegex(RuntimeError, "write canceled"):
+            repository.backfill_sync_history(
+                "owner-a", dry_run=False, connection_callback=stop_before_write,
+            )
+        self.assertEqual(len(connections), 2)
+        self.assertEqual(self.rows(), [])
+
+    def test_backfill_statement_timeout_interrupts_slow_query(self):
+        with patch.object(repository, "BACKFILL_STATEMENT_TIMEOUT_MS", 100):
+            options = repository._backfill_connection_options(self.url)
+        for slow_pass in (1, 2):
+            with self.subTest(slow_pass=slow_pass):
+                with psycopg.connect(self.url, options=options) as conn:
+                    with self.assertRaises(psycopg.errors.QueryCanceled):
+                        for pass_number in (1, 2):
+                            with conn.cursor(name=f"timeout_pass_{pass_number}") as cursor:
+                                if pass_number == slow_pass:
+                                    cursor.execute("select pg_sleep(0.5) from generate_series(1, 25)")
+                                else:
+                                    cursor.execute("select generate_series(1, 25)")
+                                cursor.fetchmany(25)
+
+    def test_backfill_lock_timeout_interrupts_blocked_query(self):
+        with psycopg.connect(self.url) as conn:
+            conn.execute("create table timeout_probe (id integer)")
+        with patch.object(repository, "BACKFILL_LOCK_TIMEOUT_MS", 100):
+            options = repository._backfill_connection_options(self.url)
+        with psycopg.connect(self.url) as blocker:
+            blocker.execute("lock table timeout_probe in access exclusive mode")
+            with psycopg.connect(self.url, options=options) as waiting:
+                with self.assertRaises(psycopg.errors.LockNotAvailable):
+                    waiting.execute("select * from timeout_probe")
+
+    def test_backfill_idle_timeout_closes_abandoned_transaction(self):
+        with patch.object(repository, "BACKFILL_IDLE_TIMEOUT_MS", 150):
+            options = repository._backfill_connection_options(self.url)
+        with self.assertRaises(psycopg.errors.IdleInTransactionSessionTimeout):
+            with psycopg.connect(self.url, options=options) as conn:
+                with conn.cursor(name="timeout_pass_1") as cursor:
+                    cursor.execute("select generate_series(1, 25)")
+                    cursor.fetchmany(25)
+                time.sleep(0.4)
+                with conn.cursor(name="timeout_pass_2") as cursor:
+                    cursor.execute("select generate_series(1, 25)")
+                    cursor.fetchmany(25)
+
     def test_backfill_dry_run_and_ordered_import_do_not_erase_live_correction(self):
         old = activity("garmin", "g1", km=8)
         newer = activity("garmin", "g1", km=10)
@@ -151,3 +218,324 @@ class ActivityRepositoryTests(unittest.TestCase):
         self.assertEqual(result["planned_upserts"], 3)
         self.assertEqual(result["conflicts"], 1)
         self.assertEqual(len(self.rows()), 2)
+
+    def test_dry_run_is_read_only_and_returns_snapshot_metadata(self):
+        rejected_write = []
+
+        def verify_read_only(conn):
+            with self.assertRaises(psycopg.errors.ReadOnlySqlTransaction):
+                conn.execute("insert into sync_history (document, received_at) values ('{}', now())")
+            rejected_write.append(True)
+            conn.rollback()
+
+        result = repository.backfill_sync_history(
+            "owner-a", dry_run=True, connection_callback=verify_read_only
+        )
+        self.assertEqual(rejected_write, [True])
+        self.assertTrue(result["snapshot_captured_at"])
+        self.assertTrue(result["snapshot_id"])
+
+    def test_stop_file_cancels_a_query_blocked_on_table_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_file = Path(directory) / "stop"
+            attached = threading.Event()
+            signal_stopper = type("Signal", (), {"stop_event": threading.Event(), "reason": None})()
+            watchdog = backfill_cli.ResourceWatchdog(
+                max_seconds=15,
+                max_rss_bytes=1024 * 1024,
+                min_cgroup_headroom_bytes=1024,
+                stop_file=stop_file,
+                signal_stopper=signal_stopper,
+                resource_probe=lambda: {
+                    "rss_bytes": 1024,
+                    "memory_current_bytes": 1024,
+                    "memory_max_bytes": 1024 * 1024,
+                },
+                interval_seconds=0.05,
+            )
+            errors = []
+
+            def register_connection(connection):
+                watchdog.attach_connection(connection)
+                attached.set()
+
+            def run_backfill():
+                try:
+                    repository.backfill_sync_history(
+                        "owner-a", dry_run=True, connection_callback=register_connection,
+                        progress_callback=watchdog.raise_if_aborted,
+                    )
+                except Exception as error:
+                    errors.append(error)
+
+            watchdog.start()
+            with psycopg.connect(self.url) as blocker:
+                blocker.execute("lock table sync_history in access exclusive mode")
+                worker = threading.Thread(target=run_backfill)
+                worker.start()
+                try:
+                    self.assertTrue(attached.wait(2))
+                    time.sleep(0.1)
+                    started_at = time.monotonic()
+                    stop_file.touch()
+                    worker.join(3)
+                    self.assertFalse(worker.is_alive(), "blocked fetch was not cancelled promptly")
+                    self.assertLess(time.monotonic() - started_at, 3)
+                    self.assertTrue(errors)
+                    with self.assertRaisesRegex(backfill_cli.BackfillAborted, "stop file"):
+                        watchdog.raise_if_aborted()
+                finally:
+                    watchdog.stop()
+                    worker.join(1)
+
+    def test_insert_between_passes_is_not_visible_in_the_captured_snapshot(self):
+        original_iter = repository._iter_sync_history
+        inserted_between_passes = []
+        existing = activity("garmin", "before")
+        concurrent = activity("garmin", "during")
+        stamp = "2026-10-02T08:00:00Z"
+        with psycopg.connect(self.url) as conn:
+            conn.execute(
+                "insert into sync_history (document, received_at) values (%s,%s)",
+                (Jsonb({"received_at": stamp, "payload": {"summary": {"activities": [existing]}}}), stamp),
+            )
+
+        def insert_before_replay(conn, cursor_name, progress_callback=None):
+            if cursor_name == "activity_backfill_replay":
+                with psycopg.connect(self.url) as writer:
+                    writer.execute(
+                        "insert into sync_history (document, received_at) values (%s,%s)",
+                        (Jsonb({"received_at": "2026-10-03T08:00:00Z",
+                               "payload": {"summary": {"activities": [concurrent]}}}),
+                         "2026-10-03T08:00:00Z"),
+                    )
+                inserted_between_passes.append(True)
+            return original_iter(conn, cursor_name, progress_callback)
+
+        with patch.object(repository, "_iter_sync_history", side_effect=insert_before_replay):
+            result = repository.backfill_sync_history("owner-a", dry_run=True)
+
+        self.assertEqual(inserted_between_passes, [True])
+        self.assertEqual(result["snapshots"], 1)
+        self.assertEqual(result["activity_records"], 1)
+        self.assertEqual(result["planned_upserts"], 1)
+        self.assertEqual(result["distinct_activities"], 1)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute("select count(*) from sync_history").fetchone()[0], 2)
+
+    def test_dry_run_aggregates_match_apply_state(self):
+        garmin = activity("garmin", "g1", local_date="2026-10-04")
+        linked = activity("garmin", "g1", km=11, local_date="2026-10-05", records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s2"},
+        ])
+        cycling = activity("strava", "s1", local_date="2026-12-31")
+        cycling["sport"] = "cycling"
+        conflict = activity("garmin", "g1", records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s2"},
+            {"source": "strava", "source_activity_id": "s1"},
+        ])
+        corrected = activity("garmin", "g1", km=12, local_date="2026-10-05", records=linked["source_records"])
+        events = [
+            ("2026-10-02T08:00:00Z", garmin),
+            ("2026-10-03T08:00:00Z", linked),
+            ("2026-10-04T08:00:00Z", cycling),
+            ("2026-10-05T08:00:00Z", conflict),
+            ("2026-10-06T08:00:00Z", corrected),
+        ]
+        with psycopg.connect(self.url) as conn:
+            for stamp, item in events:
+                conn.execute(
+                    "insert into sync_history (document, received_at) values (%s,%s)",
+                    (Jsonb({"received_at": stamp, "payload": {"summary": {"activities": [item]}}}), stamp),
+                )
+
+        dry_run = repository.backfill_sync_history("owner-a", dry_run=True)
+        self.assertEqual(dry_run["planned_upserts"], 5)
+        self.assertEqual(dry_run["distinct_activities"], 2)
+        self.assertEqual(dry_run["duplicate_candidates"], 3)
+        self.assertEqual(dry_run["would_link"], 1)
+        self.assertEqual(dry_run["would_conflict"], 1)
+        self.assertEqual(dry_run["first_activity_date"], "2026-10-05")
+        self.assertEqual(dry_run["last_activity_date"], "2026-12-31")
+        self.assertEqual(dry_run["activities_by_sport"], {"cycling": 1, "running": 1})
+        self.assertEqual(dry_run["activities_by_iso_week"], {"2026-W41": 1, "2026-W53": 1})
+        self.assertEqual((dry_run["inserted"], dry_run["updated"], dry_run["linked"], dry_run["conflicts"]),
+                         (0, 0, 0, 0))
+        self.assertEqual(len(self.rows()), 0)
+
+        applied = repository.backfill_sync_history("owner-a", dry_run=False)
+        rows = self.rows()
+        self.assertEqual(applied["planned_upserts"], dry_run["planned_upserts"])
+        self.assertEqual(applied["conflicts"], dry_run["would_conflict"])
+        self.assertEqual(len(rows), dry_run["distinct_activities"])
+        self.assertEqual(sorted(row[1].isoformat() for row in rows), ["2026-10-05", "2026-12-31"])
+        self.assertEqual(sorted(row[3]["km"] for row in rows), [10, 12])
+
+
+class BackfillTransactionUnitTests(unittest.TestCase):
+    def test_dry_run_configures_read_only_repeatable_read_and_connection_timeouts(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.transaction.return_value.__enter__.return_value = None
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchmany.return_value = []
+        connection.cursor.return_value = cursor
+        snapshot_at = datetime.fromisoformat("2026-11-30T23:00:00+00:00")
+        connection.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value=(150000,))),
+            MagicMock(fetchone=MagicMock(return_value=(snapshot_at, "snapshot-id"))),
+            MagicMock(fetchone=MagicMock(return_value=None)),
+        ]
+
+        with patch.object(repository, "DATABASE_URL", "postgresql://test"), \
+                patch.object(repository.psycopg, "connect") as connect:
+            connect.return_value.__enter__.return_value = connection
+            result = repository.backfill_sync_history("owner-a", dry_run=True)
+
+        options = repository._backfill_connection_options("postgresql://test")
+        connect.assert_called_once_with("postgresql://test", autocommit=True, options=options)
+        self.assertEqual(connection.isolation_level, repository.psycopg.IsolationLevel.REPEATABLE_READ)
+        self.assertTrue(connection.read_only)
+        self.assertFalse(connection.autocommit)
+        self.assertEqual(result["snapshot_id"], "snapshot-id")
+        self.assertEqual(result["snapshot_captured_at"], snapshot_at.isoformat())
+        self.assertIn("pg_current_snapshot", connection.execute.call_args_list[1].args[0])
+        self.assertEqual(cursor.__exit__.call_count, 2)
+        self.assertEqual(connection.cursor.call_args_list, [
+            unittest.mock.call(name="activity_backfill_scan"),
+            unittest.mock.call(name="activity_backfill_replay"),
+        ])
+
+
+class TwoPassSimulationUnitTests(unittest.TestCase):
+    def test_document_digest_matches_python_numeric_equality(self):
+        self.assertEqual(repository._document_digest({"value": 1}), repository._document_digest({"value": 1.0}))
+        self.assertEqual(repository._document_digest({"value": True}), repository._document_digest({"value": 1}))
+
+    def test_compaction_simulation_emits_identity_and_local_week_aggregates(self):
+        garmin = activity("garmin", "g1", local_date="2026-10-04")
+        linked = activity("garmin", "g1", km=11, local_date="2026-10-05", records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s2"},
+        ])
+        cycling = activity("strava", "s1", local_date="2026-12-31")
+        cycling["sport"] = "cycling"
+        conflict = activity("garmin", "g1", records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s2"},
+            {"source": "strava", "source_activity_id": "s1"},
+        ])
+        corrected = activity("garmin", "g1", km=12, local_date="2026-10-05", records=linked["source_records"])
+        events = [
+            ({"payload": {"summary": {"activities": [item]}}}, datetime.fromisoformat(stamp))
+            for stamp, item in [
+                ("2026-10-02T08:00:00+00:00", garmin),
+                ("2026-10-03T08:00:00+00:00", linked),
+                ("2026-10-04T08:00:00+00:00", cycling),
+                ("2026-10-05T08:00:00+00:00", conflict),
+                ("2026-10-06T08:00:00+00:00", corrected),
+            ]
+        ]
+        opened_and_closed = []
+
+        class FakeCursor:
+            def __init__(self, name):
+                self.name = name
+                self.offset = 0
+
+            def __enter__(self):
+                opened_and_closed.append(("open", self.name))
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                opened_and_closed.append(("close", self.name))
+
+            def execute(self, query):
+                self.query = query
+
+            def fetchmany(self, size):
+                rows = events[self.offset:self.offset + size]
+                self.offset += len(rows)
+                return rows
+
+        class FakeConnection:
+            def cursor(self, name):
+                return FakeCursor(name)
+
+            def execute(self, query):
+                return MagicMock(fetchone=MagicMock(return_value=None))
+
+        result = {
+            "snapshots": 0, "activity_records": 0, "first_sync": None, "last_sync": None,
+            "planned_upserts": 0, "duplicate_candidates": 0, "would_link": 0,
+            "would_conflict": 0,
+        }
+        repository._simulate_two_passes(FakeConnection(), result)
+
+        self.assertEqual(result["snapshots"], 5)
+        self.assertEqual(result["activity_records"], 5)
+        self.assertEqual(result["planned_upserts"], 5)
+        self.assertEqual(result["duplicate_candidates"], 3)
+        self.assertEqual(result["would_link"], 1)
+        self.assertEqual(result["would_conflict"], 1)
+        self.assertEqual(result["distinct_activities"], 2)
+        self.assertEqual(result["first_activity_date"], "2026-10-05")
+        self.assertEqual(result["last_activity_date"], "2026-12-31")
+        self.assertEqual(result["activities_by_sport"], {"cycling": 1, "running": 1})
+        self.assertEqual(result["activities_by_iso_week"], {"2026-W41": 1, "2026-W53": 1})
+        self.assertEqual(opened_and_closed, [
+            ("open", "activity_backfill_scan"), ("close", "activity_backfill_scan"),
+            ("open", "activity_backfill_replay"), ("close", "activity_backfill_replay"),
+        ])
+
+    def test_abort_callback_prevents_opening_the_second_cursor(self):
+        document = {"payload": {"summary": {"activities": [activity("garmin", "g1")]}}}
+        events = [(document, datetime.fromisoformat("2026-10-02T08:00:00+00:00"))]
+        cursor_names = []
+
+        class FakeCursor:
+            def __init__(self, name):
+                self.name = name
+                self.offset = 0
+
+            def __enter__(self):
+                cursor_names.append(self.name)
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return None
+
+            def execute(self, query):
+                return None
+
+            def fetchmany(self, size):
+                rows = events[self.offset:self.offset + size]
+                self.offset += len(rows)
+                return rows
+
+        class FakeConnection:
+            def cursor(self, name):
+                return FakeCursor(name)
+
+            def execute(self, query):
+                return MagicMock(fetchone=MagicMock(return_value=None))
+
+        checks = 0
+
+        def abort_before_replay():
+            nonlocal checks
+            checks += 1
+            if checks == 6:
+                raise backfill_cli.BackfillAborted("stop requested")
+
+        result = {
+            "snapshots": 0, "activity_records": 0, "first_sync": None, "last_sync": None,
+            "planned_upserts": 0, "duplicate_candidates": 0, "would_link": 0,
+            "would_conflict": 0,
+        }
+        with self.assertRaisesRegex(backfill_cli.BackfillAborted, "stop requested"):
+            repository._simulate_two_passes(FakeConnection(), result, abort_before_replay)
+        self.assertEqual(cursor_names, ["activity_backfill_scan"])

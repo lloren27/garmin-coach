@@ -1,5 +1,6 @@
 .git
 .env
+.env*
 .venv
 data
 __pycache__
@@ -11,3 +12,4 @@ apps/web/dist
 garmin_connection_status.json
 malaga_marathon_analysis.json
 malaga_marathon_plan.md
+*.dump

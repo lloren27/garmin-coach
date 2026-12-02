@@ -76,6 +76,11 @@ def reset_password(account_id: str, password: str) -> None:
                 "update web_sessions set revoked_at=now() where account_id=%s and revoked_at is null",
                 (account_id,),
             )
+            conn.execute(
+                "delete from web_login_ip_attempts where ip_address in "
+                "(select ip_address from web_login_attempts where account_id=%s)",
+                (account_id,),
+            )
             conn.execute("delete from web_login_attempts where account_id=%s", (account_id,))
 
 

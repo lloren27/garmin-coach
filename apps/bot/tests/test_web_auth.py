@@ -45,12 +45,15 @@ class WebAuthTests(unittest.TestCase):
         with psycopg.connect(self.url) as conn:
             conn.execute("insert into web_sessions (id, account_id, token_hash, csrf_secret, expires_at) values (%s,%s,%s,%s,now()+interval '1 day')", (str(uuid.uuid4()), account_id, "token-hash", "csrf",))
             conn.execute("insert into web_login_attempts (account_id, ip_address, attempts, retry_after) values (%s,%s,3,now()+interval '1 hour')", (account_id, "127.0.0.1"))
+            conn.execute("insert into web_login_ip_attempts (ip_address, attempts, retry_after) values (%s,3,now()+interval '1 hour')", ("127.0.0.1",))
         web_auth.reset_password(account_id, "new-passphrase-456")
         with psycopg.connect(self.url) as conn:
             password_hash = conn.execute("select password_hash from web_accounts where id=%s", (account_id,)).fetchone()[0]
             revoked = conn.execute("select revoked_at is not null from web_sessions where account_id=%s", (account_id,)).fetchone()[0]
             attempts = conn.execute("select count(*) from web_login_attempts where account_id=%s", (account_id,)).fetchone()[0]
+            ip_attempts = conn.execute("select count(*) from web_login_ip_attempts where ip_address=%s", ("127.0.0.1",)).fetchone()[0]
         self.assertTrue(web_auth.verify_password(password_hash, "new-passphrase-456"))
         self.assertFalse(web_auth.verify_password(password_hash, "old-passphrase-123"))
         self.assertTrue(revoked)
         self.assertEqual(attempts, 0)
+        self.assertEqual(ip_attempts, 0)

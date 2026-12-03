@@ -9,6 +9,51 @@ from app import main, store
 
 
 class PhaseOneStorageTests(unittest.TestCase):
+    def test_postgres_sync_updates_activities_after_snapshot_even_with_web_disabled(self):
+        item = {'id': 'garmin-1', 'source': 'garmin', 'source_activity_id': '1',
+                'sport': 'running', 'local_date': '2026-12-03'}
+        calls = []
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {'WEB_ENABLED': 'false', 'WEB_SYNC_OWNER_ID': 'owner-a'}), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days'), \
+             patch.object(store, 'save_sync_postgres', side_effect=lambda document: calls.append('saved')), \
+             patch('app.activity_repository.upsert_activities',
+                   side_effect=lambda owner, rows, stamp: calls.append((owner, rows, stamp))):
+            document = store.save_sync({'summary': {'activities': [item]}})
+        self.assertEqual(calls, ['saved', ('owner-a', [item], document['received_at'])])
+
+    def test_activity_upsert_failure_does_not_fail_saved_sync(self):
+        item = {'id': 'garmin-1', 'source': 'garmin', 'source_activity_id': '1',
+                'sport': 'running', 'local_date': '2026-12-03'}
+        calls = []
+        def fail_upsert(*_args):
+            calls.append('upsert')
+            raise RuntimeError('activity data')
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {'WEB_SYNC_OWNER_ID': 'owner-a'}), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days'), \
+             patch.object(store, 'save_sync_postgres', side_effect=lambda document: calls.append('saved')), \
+             patch('app.activity_repository.upsert_activities', side_effect=fail_upsert):
+            with self.assertLogs('app.store', level='ERROR') as captured:
+                document = store.save_sync({'summary': {'activities': [item]}})
+        self.assertIn('received_at', document)
+        self.assertEqual(calls, ['saved', 'upsert'])
+        self.assertNotIn('activity data', '\n'.join(captured.output))
+
+    def test_postgres_sync_uses_existing_telegram_owner_when_web_owner_unset(self):
+        item = {'id': 'garmin-1', 'source': 'garmin', 'source_activity_id': '1',
+                'sport': 'running', 'local_date': '2026-12-03'}
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {'TELEGRAM_ALLOWED_USER_ID': 'owner-a'}, clear=True), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days'), \
+             patch.object(store, 'save_sync_postgres'), \
+             patch('app.activity_repository.upsert_activities') as upsert:
+            document = store.save_sync({'summary': {'activities': [item]}})
+        upsert.assert_called_once_with('owner-a', [item], document['received_at'])
+
     def test_version_only_exposes_valid_commit(self):
         with patch.dict(os.environ, {'RAILWAY_GIT_COMMIT_SHA': 'a' * 40}):
             self.assertEqual(main.version()['commit'], 'a' * 40)

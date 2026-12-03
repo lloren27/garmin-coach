@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -79,6 +80,20 @@ def save_sync(payload: dict[str, Any]) -> dict[str, Any]:
     upsert_wellness_days(payload)
     if DATABASE_URL:
         save_sync_postgres(document)
+        summary = payload.get("summary") if isinstance(payload, dict) else None
+        activities = summary.get("activities") if isinstance(summary, dict) else None
+        if isinstance(activities, list) and activities:
+            owner_id = os.getenv("WEB_SYNC_OWNER_ID") or os.getenv("TELEGRAM_ALLOWED_USER_ID")
+            if owner_id:
+                try:
+                    from .activity_repository import upsert_activities
+                    upsert_activities(owner_id, activities, document["received_at"])
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        "activity upsert failed: %s", type(error).__name__
+                    )
+            else:
+                logging.getLogger(__name__).error("activity upsert skipped: owner ID unavailable")
         return document
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)

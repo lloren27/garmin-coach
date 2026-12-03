@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 import psycopg
 from psycopg.types.json import Jsonb
 
-from app import activity_repository as repository
+from app import activity_repository as repository, store
 from scripts import backfill_activities as backfill_cli
 
 
@@ -53,6 +53,23 @@ class ActivityRepositoryTests(unittest.TestCase):
     def rows(self):
         with psycopg.connect(self.url) as conn:
             return conn.execute("select id, activity_date, started_at_utc, document, last_seen_at from activities order by id").fetchall()
+
+    def test_saved_sync_updates_persisted_activities_with_web_disabled(self):
+        first = activity("garmin", "g1")
+        merged = activity("garmin", "g1", km=12, records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s1"},
+        ])
+        with patch.object(store, "DATABASE_URL", self.url), \
+             patch.dict(os.environ, {"WEB_ENABLED": "false", "WEB_SYNC_OWNER_ID": "owner-a"}):
+            store.save_sync({"summary": {"activities": [first]}})
+            store.save_sync({"summary": {"activities": [merged]}})
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][3]["km"], 12)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute("select count(*) from sync_history").fetchone()[0], 2)
+            self.assertEqual(conn.execute("select count(*) from activity_source_records").fetchone()[0], 2)
 
     def test_new_provider_links_existing_activity_and_correction_updates_it(self):
         first = activity("garmin", "g1")
@@ -372,6 +389,29 @@ class ActivityRepositoryTests(unittest.TestCase):
         self.assertEqual(len(rows), dry_run["distinct_activities"])
         self.assertEqual(sorted(row[1].isoformat() for row in rows), ["2026-10-05", "2026-12-31"])
         self.assertEqual(sorted(row[3]["km"] for row in rows), [10, 12])
+
+    def test_repeated_conflict_events_create_one_audited_conflict(self):
+        garmin = activity("garmin", "g1")
+        strava = activity("strava", "s1")
+        merged = activity("garmin", "g1", records=[
+            {"source": "garmin", "source_activity_id": "g1"},
+            {"source": "strava", "source_activity_id": "s1"},
+        ])
+        for day, item in enumerate((garmin, strava, merged, garmin, merged, garmin, merged), start=1):
+            stamp = f"2026-10-{day:02d}T08:00:00Z"
+            with psycopg.connect(self.url) as conn:
+                conn.execute(
+                    "insert into sync_history (document, received_at) values (%s,%s)",
+                    (Jsonb({"received_at": stamp, "payload": {"summary": {"activities": [item]}}}), stamp),
+                )
+
+        predicted = repository.backfill_sync_history("owner-a", dry_run=True)
+        applied = repository.backfill_sync_history("owner-a", dry_run=False)
+        self.assertEqual(predicted["would_conflict"], 3)
+        self.assertEqual(applied["conflicts"], 3)
+        self.assertEqual(predicted["distinct_activities"], 2)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute("select count(*) from activity_conflicts").fetchone()[0], 1)
 
 
 class BackfillTransactionUnitTests(unittest.TestCase):

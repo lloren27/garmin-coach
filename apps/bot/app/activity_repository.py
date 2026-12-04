@@ -193,6 +193,118 @@ def upsert_activities(
     return counts
 
 
+def read_activity_range(owner_id: str, start: date, end_exclusive: date) -> list[dict[str, Any]]:
+    """Read an owner's persisted activities in a half-open date range."""
+    if not owner_id:
+        raise ValueError("owner_id is required")
+    if start >= end_exclusive:
+        raise ValueError("activity range must be non-empty")
+    with psycopg.connect(_database_url()) as conn:
+        rows = conn.execute(
+            "select a.id, a.activity_date, a.started_at_utc, a.sport, a.document, a.last_seen_at, "
+            "exists (select 1 from activity_conflicts c "
+            "where c.owner_id=a.owner_id and a.id=any(c.activity_ids)) as has_conflict "
+            "from activities a where a.owner_id=%s and a.activity_date >= %s and a.activity_date < %s "
+            "order by a.activity_date desc, a.started_at_utc desc nulls last, a.id desc",
+            (owner_id, start, end_exclusive),
+        ).fetchall()
+    return [
+        {
+            "id": str(row[0]), "activity_date": row[1], "started_at_utc": row[2],
+            "sport": row[3], "document": row[4], "last_seen_at": row[5],
+            "has_conflict": row[6],
+        }
+        for row in rows
+    ]
+
+
+def _activity_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    result = {
+        "id": str(row[0]), "activity_date": row[1], "started_at_utc": row[2],
+        "sport": row[3], "document": row[4], "last_seen_at": row[5],
+        "has_conflict": row[6],
+    }
+    if len(row) > 7:
+        result["sources"] = list(row[7])
+    return result
+
+
+def read_activity_month(
+    owner_id: str, start: date, end_exclusive: date, sport: str | None,
+    limit: int, offset: int,
+) -> dict[str, Any]:
+    """Read a monthly page and its complete filtered aggregates from one snapshot."""
+    if not owner_id:
+        raise ValueError("owner_id is required")
+    if start >= end_exclusive:
+        raise ValueError("activity range must be non-empty")
+    if sport not in {None, "running", "cycling", "strength", "swimming", "other"}:
+        raise ValueError("unsupported activity sport")
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("invalid activity pagination")
+
+    conditions = ["a.owner_id=%s", "a.activity_date >= %s", "a.activity_date < %s"]
+    params: list[Any] = [owner_id, start, end_exclusive]
+    if sport == "other":
+        conditions.append("a.sport <> ALL(%s)")
+        params.append(["running", "cycling", "strength", "swimming"])
+    elif sport is not None:
+        conditions.append("a.sport=%s")
+        params.append(sport)
+    where_clause = " and ".join(conditions)
+    select_columns = (
+        "a.id, a.activity_date, a.started_at_utc, a.sport, a.document, a.last_seen_at, "
+        "exists (select 1 from activity_conflicts c "
+        "where c.owner_id=a.owner_id and a.id=any(c.activity_ids)) as has_conflict"
+    )
+    with psycopg.connect(_database_url()) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        page_rows = conn.execute(
+            f"select {select_columns} from activities a where {where_clause} "
+            "order by a.activity_date desc, a.started_at_utc desc nulls last, a.id desc "
+            "limit %s offset %s",
+            (*params, limit, offset),
+        ).fetchall()
+        total = conn.execute(
+            f"select count(*) from activities a where {where_clause}", params,
+        ).fetchone()[0]
+        aggregate_rows = conn.execute(
+            f"select {select_columns} from activities a where {where_clause} "
+            "order by a.activity_date desc, a.started_at_utc desc nulls last, a.id desc",
+            params,
+        ).fetchall()
+    return {
+        "items": [_activity_row(row) for row in page_rows],
+        "total": total,
+        "aggregate_rows": [_activity_row(row) for row in aggregate_rows],
+    }
+
+
+def read_activity_detail(owner_id: str, activity_id: uuid.UUID) -> dict[str, Any] | None:
+    """Read one activity and its provider names, always scoped to its owner."""
+    if not owner_id:
+        raise ValueError("owner_id is required")
+    with psycopg.connect(_database_url()) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        row = conn.execute(
+            "select a.id, a.activity_date, a.started_at_utc, a.sport, a.document, a.last_seen_at, "
+            "exists (select 1 from activity_conflicts c "
+            "where c.owner_id=a.owner_id and a.id=any(c.activity_ids)) as has_conflict "
+            "from activities a where a.owner_id=%s and a.id=%s",
+            (owner_id, activity_id),
+        ).fetchone()
+        if row is None:
+            return None
+        sources = conn.execute(
+            "select distinct source from activity_source_records "
+            "where owner_id=%s and activity_id=%s order by source",
+            (owner_id, activity_id),
+        ).fetchall()
+    result = _activity_row(row)
+    result["sources"] = [source[0] for source in sources]
+    return result
+
+
 @dataclass
 class _SimulatedActivity:
     activity_date: date

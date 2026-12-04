@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import ActivityDetail from './ActivityDetail.vue'
+import ActivityHistory from './ActivityHistory.vue'
 
 const account = ref(null)
 const dashboard = ref(null)
@@ -9,12 +11,54 @@ const error = ref('')
 const email = ref('')
 const password = ref('')
 const selectedWeek = ref(null)
+const route = ref(readRoute())
+let sessionVersion = 0
 
 const sportNames = { running: 'Carrera', cycling: 'Ciclismo', strength: 'Fuerza' }
 const sportSubtitles = { running: 'Distancia y tiempo', cycling: 'Distancia y tiempo', strength: 'Sesiones y tiempo' }
 const sportOrder = ['running', 'cycling', 'strength']
 const totalSessions = computed(() => sportOrder.reduce((sum, sport) => sum + (dashboard.value?.sports?.[sport]?.sessions || 0), 0))
 const totalMinutes = computed(() => sportOrder.reduce((sum, sport) => sum + (dashboard.value?.sports?.[sport]?.duration_minutes || 0), 0))
+const routeKey = computed(() => `${route.value.name}:${window.location.pathname}${window.location.search}`)
+
+watch(route, async () => {
+  await nextTick()
+  document.querySelector('main h1')?.focus()
+}, { flush: 'post' })
+
+function currentMadridMonth() {
+  const parts = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit' }).formatToParts(new Date())
+  return `${parts.find((part) => part.type === 'year').value}-${parts.find((part) => part.type === 'month').value}`
+}
+
+function validMonth(value) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value || '')
+}
+
+function readRoute() {
+  const pathname = window.location.pathname
+  if (pathname === '/' || pathname === '/index.html') return { name: 'dashboard' }
+  const historyMatch = pathname.match(/^\/history\/(\d{4}-\d{2})$/)
+  if (historyMatch && validMonth(historyMatch[1])) {
+    const params = new URLSearchParams(window.location.search)
+    const allowedSports = ['all', 'running', 'cycling', 'strength', 'swimming', 'other']
+    const sport = allowedSports.includes(params.get('sport')) ? params.get('sport') : 'all'
+    const parsedOffset = Number(params.get('offset') || 0)
+    const offset = Number.isSafeInteger(parsedOffset) && parsedOffset >= 0 ? Math.floor(parsedOffset / 50) * 50 : 0
+    return { name: 'history', month: historyMatch[1], sport, offset }
+  }
+  const detailMatch = pathname.match(/^\/activities\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i)
+  if (detailMatch) {
+    const params = new URLSearchParams(window.location.search)
+    const month = validMonth(params.get('month')) ? params.get('month') : currentMadridMonth()
+    const allowedSports = ['all', 'running', 'cycling', 'strength', 'swimming', 'other']
+    const sport = allowedSports.includes(params.get('sport')) ? params.get('sport') : 'all'
+    const parsedOffset = Number(params.get('offset') || 0)
+    const offset = Number.isSafeInteger(parsedOffset) && parsedOffset >= 0 ? Math.floor(parsedOffset / 50) * 50 : 0
+    return { name: 'detail', activityId: detailMatch[1], fromHistory: params.get('from') === 'history', month, sport, offset }
+  }
+  return { name: 'invalid' }
+}
 
 function dateLabel(value, options = { day: 'numeric', month: 'long' }) {
   if (!value) return 'Sin fecha'
@@ -35,33 +79,97 @@ function addDays(isoDate, days) {
   return date.toISOString().slice(0, 10)
 }
 
+function historyPath(month, sport = 'all', offset = 0) {
+  const params = new URLSearchParams({ sport, offset: String(offset) })
+  return `/history/${month}?${params}`
+}
+
+function navigateTo(path) {
+  window.history.pushState({}, '', path)
+  route.value = readRoute()
+  if (route.value.name === 'invalid') {
+    window.history.replaceState({}, '', '/')
+    route.value = readRoute()
+  }
+  error.value = ''
+  if (route.value.name === 'dashboard' && account.value && !dashboard.value) loadDashboard()
+}
+
+function handleNavigate(path, options = {}) {
+  if (path === 'back') {
+    if (route.value.fromHistory) navigateTo(historyPath(route.value.month, route.value.sport, route.value.offset))
+    else navigateTo('/')
+    return
+  }
+  if (path.startsWith('/history/') && options) {
+    const month = path.match(/^\/history\/(\d{4}-\d{2})$/)?.[1]
+    if (month) {
+      navigateTo(historyPath(month, options.sport || 'all', options.offset || 0))
+      return
+    }
+  }
+  navigateTo(path)
+}
+
+function historyNavigation() {
+  if (route.value.name === 'history') return historyPath(route.value.month, route.value.sport, route.value.offset)
+  if (route.value.name === 'detail' && route.value.fromHistory) {
+    return historyPath(route.value.month, route.value.sport, route.value.offset)
+  }
+  return historyPath(currentMadridMonth())
+}
+
+function activityHref(activityId) {
+  return `/activities/${encodeURIComponent(activityId)}?from=dashboard`
+}
+
+function clearSession() {
+  sessionVersion += 1
+  account.value = null
+  dashboard.value = null
+  selectedWeek.value = null
+  loading.value = false
+}
+
 async function loadDashboard(week = null) {
+  const version = sessionVersion
   loading.value = true
   error.value = ''
   try {
     const url = week ? `/api/web/dashboard?week=${encodeURIComponent(week)}` : '/api/web/dashboard'
     const response = await fetch(url, { credentials: 'same-origin' })
+    if (response.status === 401) {
+      if (version === sessionVersion) clearSession()
+      return
+    }
     if (!response.ok) throw new Error('No se pudo cargar el resumen. Inténtalo de nuevo.')
-    dashboard.value = await response.json()
-    selectedWeek.value = dashboard.value.week.start
+    const result = await response.json()
+    if (version !== sessionVersion) return
+    dashboard.value = result
+    selectedWeek.value = result.week.start
   } catch (cause) {
-    error.value = cause.message
+    if (version === sessionVersion) error.value = cause.message
   } finally {
-    loading.value = false
+    if (version === sessionVersion) loading.value = false
   }
 }
 
 async function checkSession() {
+  const version = sessionVersion
   try {
     const response = await fetch('/api/web/me', { credentials: 'same-origin' })
     if (response.ok) {
-      account.value = await response.json()
-      await loadDashboard()
+      const session = await response.json()
+      if (version !== sessionVersion) return
+      account.value = session
+      if (route.value.name === 'dashboard') await loadDashboard()
+    } else if (response.status !== 401) {
+      error.value = 'No se pudo comprobar la sesión.'
     }
   } catch {
-    error.value = 'No se pudo conectar con el servidor.'
+    if (version === sessionVersion) error.value = 'No se pudo conectar con el servidor.'
   } finally {
-    loading.value = false
+    if (version === sessionVersion) loading.value = false
   }
 }
 
@@ -74,9 +182,10 @@ async function login() {
       body: JSON.stringify({ email: email.value, password: password.value }),
     })
     if (!response.ok) throw new Error(response.status === 429 ? 'Espera un momento antes de intentarlo de nuevo.' : 'No se pudo iniciar sesión. Revisa tus datos.')
+    sessionVersion += 1
     account.value = await response.json()
     password.value = ''
-    await loadDashboard()
+    if (route.value.name === 'dashboard') await loadDashboard()
   } catch (cause) {
     error.value = cause.message
   } finally {
@@ -86,26 +195,54 @@ async function login() {
 
 async function logout() {
   if (!account.value) return
-  const response = await fetch('/api/web/session', {
-    method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': account.value.csrf_token },
-  })
-  if (response.ok) {
-    account.value = null
-    dashboard.value = null
-    selectedWeek.value = null
-  } else {
+  try {
+    const response = await fetch('/api/web/session', {
+      method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': account.value.csrf_token },
+    })
+    if (response.ok || response.status === 401) clearSession()
+    else error.value = 'No se pudo cerrar la sesión.'
+  } catch {
     error.value = 'No se pudo cerrar la sesión.'
   }
 }
 
-onMounted(checkSession)
+function onPopState() {
+  route.value = readRoute()
+  if (route.value.name === 'invalid') {
+    window.history.replaceState({}, '', '/')
+    route.value = readRoute()
+  }
+  error.value = ''
+  if (route.value.name === 'dashboard' && account.value && !dashboard.value) loadDashboard()
+}
+
+onMounted(() => {
+  if (route.value.name === 'invalid') {
+    window.history.replaceState({}, '', '/')
+    route.value = readRoute()
+  }
+  const navigation = performance.getEntriesByType?.('navigation')?.[0]
+  if (route.value.name === 'history' && route.value.offset > 0 && navigation?.type === 'reload') {
+    window.history.replaceState({}, '', historyPath(route.value.month, route.value.sport, 0))
+    route.value = readRoute()
+  }
+  window.addEventListener('popstate', onPopState)
+  checkSession()
+})
+onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 </script>
 
 <template>
   <div class="app-shell">
     <header class="site-header">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>GARMIN <strong>COACH</strong></span></div>
-      <div class="header-right" v-if="account"><span class="private-label">Área privada</span><button class="text-button" @click="logout">Cerrar sesión</button></div>
+      <div class="header-right" v-if="account">
+        <nav class="app-nav" aria-label="Navegación principal">
+          <a href="/" :aria-current="route.name === 'dashboard' ? 'page' : null" @click.prevent="navigateTo('/')">Resumen</a>
+          <a :href="historyNavigation()" :aria-current="route.name === 'history' || (route.name === 'detail' && route.fromHistory) ? 'page' : null" @click.prevent="navigateTo(historyNavigation())">Histórico</a>
+        </nav>
+        <span class="private-label">Área privada</span><button class="text-button" @click="logout">Cerrar sesión</button>
+      </div>
       <span v-else class="private-label">Tu espacio de entrenamiento</span>
     </header>
 
@@ -134,9 +271,17 @@ onMounted(checkSession)
       </section>
     </main>
 
+    <main v-else-if="route.name === 'history'" :key="routeKey" class="dashboard-layout">
+      <ActivityHistory :month="route.month" :sport="route.sport" :offset="route.offset" @navigate="handleNavigate" @unauthorized="clearSession" />
+    </main>
+
+    <main v-else-if="route.name === 'detail'" :key="routeKey" class="dashboard-layout">
+      <ActivityDetail :activity-id="route.activityId" @navigate="handleNavigate" @unauthorized="clearSession" />
+    </main>
+
     <main v-else class="dashboard-layout">
       <div class="dashboard-top">
-        <div><div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div><h1>Resumen semanal<span class="accent-dot">.</span></h1><p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia escala.</p></div>
+        <div><div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div><h1 tabindex="-1">Resumen semanal<span class="accent-dot">.</span></h1><p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia escala.</p></div>
         <div class="week-control" v-if="dashboard">
           <button aria-label="Semana anterior" @click="loadDashboard(addDays(selectedWeek, -7))">‹</button>
           <span>{{ dateLabel(dashboard.week.start) }} — {{ dateLabel(dashboard.week.end, { day: 'numeric', month: 'long', year: 'numeric' }) }}</span>
@@ -149,8 +294,9 @@ onMounted(checkSession)
         <div class="status-strip">
           <span class="week-badge">{{ dashboard.week.in_progress ? 'Semana en curso' : 'Semana completa' }}</span>
           <span v-if="dashboard.week.today_incomplete">El día de hoy aún puede cambiar</span>
-          <span class="sync-status" :class="dashboard.data_status">{{ dashboard.data_status === 'fresh' ? 'Datos recientes' : dashboard.data_status === 'stale' ? 'Datos pendientes de actualizar' : 'Aún no hay datos' }} · {{ dateTimeLabel(dashboard.last_sync_at) }}</span>
+          <span class="sync-status" :class="dashboard.data_status">{{ dashboard.data_status === 'fresh' ? 'Sincronización recibida recientemente' : dashboard.data_status === 'stale' ? 'Datos pendientes de actualizar' : 'Frescura desconocida' }} · Última sincronización recibida: {{ dateTimeLabel(dashboard.last_sync_at) }}</span>
         </div>
+        <p v-if="dashboard.totals_provisional" role="status" class="conflict-warning">Hay actividades con coincidencias pendientes; los totales pueden incluir duplicados.</p>
         <section class="overview" aria-label="Resumen de la semana">
           <div class="overview-heading"><div><span class="section-kicker">LA SEMANA EN NÚMEROS</span><h2>Tu esfuerzo, de un vistazo</h2></div><span class="overview-meta">{{ totalSessions }} sesiones · {{ Math.round(totalMinutes / 60 * 10) / 10 }} h</span></div>
           <div class="sport-grid">
@@ -165,7 +311,7 @@ onMounted(checkSession)
         <div class="lower-grid">
           <section class="activity-panel"><div class="panel-heading"><div><span class="section-kicker">REGISTRO DE ACTIVIDAD</span><h2>Sesiones de la semana</h2></div><span class="count-pill">{{ dashboard.activities.length }}</span></div>
             <p v-if="!dashboard.activities.length" class="empty-state">No hay sesiones registradas en esta semana.</p>
-            <ul v-else class="activity-list"><li v-for="activity in dashboard.activities" :key="activity.id" class="activity-row"><span class="activity-sport" :class="activity.sport">{{ sportNames[activity.sport] }}</span><span class="activity-date">{{ dateLabel(activity.date, { weekday: 'short', day: 'numeric', month: 'short' }) }}</span><span class="activity-metrics">{{ activity.duration_minutes }} min<span v-if="activity.distance_km !== null"> · {{ activity.distance_km }} km</span></span></li></ul>
+            <ul v-else class="activity-list"><li v-for="activity in dashboard.activities" :key="activity.id"><a class="activity-row dashboard-activity-row" :href="activityHref(activity.id)" @click.prevent="navigateTo(activityHref(activity.id))"><span class="activity-sport" :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span><span class="activity-date">{{ dateLabel(activity.date, { weekday: 'short', day: 'numeric', month: 'short' }) }}</span><span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' : `${activity.duration_minutes} min` }}<span v-if="activity.sport !== 'strength' && activity.distance_km != null"> · {{ activity.distance_km }} km</span></span><span class="row-arrow" aria-hidden="true">›</span></a></li></ul>
           </section>
           <section class="source-panel"><div class="panel-heading"><div><span class="section-kicker">ORIGEN DE LOS DATOS</span><h2>Estado de las fuentes</h2></div></div>
             <div v-for="kind in ['activity', 'wellness']" :key="kind" class="source-group"><h3>{{ kind === 'activity' ? 'Actividades' : 'Bienestar' }}</h3><p v-if="!Object.keys(dashboard.providers[kind]).length" class="source-empty">Sin información del proveedor</p><div v-for="(provider, name) in dashboard.providers[kind]" :key="name" class="source-row"><span class="source-name">{{ name }}</span><span class="source-detail">{{ provider.status }}<small>Último dato: {{ dateTimeLabel(provider.last_success_at) }}</small></span></div></div>

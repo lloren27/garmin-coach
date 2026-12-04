@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from .pending_changes import ProposalError, ProposalConflict
 from .store import VALID_SYNC_MODES, prepare_proposal_context
 from .ai_contracts import validate_deterministic_output
-from fastapi import FastAPI, Header, HTTPException, Request, Depends, Response
+from fastapi import FastAPI, Header, HTTPException, Request, Depends, Response, Query
 from fastapi.responses import FileResponse
 
 from .coach import (
@@ -110,7 +110,9 @@ from .store import (
 )
 from . import store
 from . import web_auth
-from .web_dashboard import build_dashboard
+from . import activity_repository
+from .web_dashboard import MADRID, build_dashboard, week_bounds
+from .web_activities import get_activity_detail, get_activity_month
 from .strength import handle_strength_command
 
 
@@ -260,10 +262,57 @@ async def web_dashboard(week: str | None = None, account: dict = Depends(require
         raise HTTPException(status_code=503, detail="Dashboard owner is not configured")
     if account["owner_id"] != settings.web_sync_owner_id:
         raise HTTPException(status_code=404, detail="Not found")
+    now = datetime.now(MADRID)
     try:
-        return await asyncio.to_thread(build_dashboard, await asyncio.to_thread(load_sync), week)
+        start, end_exclusive = week_bounds(week, now)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        activities = await asyncio.to_thread(
+            activity_repository.read_activity_range, account["owner_id"], start, end_exclusive,
+        )
+        sync_metadata = await asyncio.to_thread(load_sync)
+    except Exception:
+        logger.exception("Could not load persisted dashboard data")
+        raise HTTPException(status_code=503, detail="Dashboard data is unavailable")
+    return await asyncio.to_thread(build_dashboard, activities, sync_metadata, week, now)
+
+
+@app.get("/api/web/activities")
+async def web_activities(
+    request: Request, month: str, sport: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0),
+    account: dict = Depends(require_web_account),
+) -> dict:
+    if "owner_id" in request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid activity query")
+    try:
+        return await asyncio.to_thread(
+            get_activity_month, account["owner_id"], month, sport, limit, offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid activity query") from exc
+    except Exception:
+        logger.exception("Could not load persisted activity month")
+        raise HTTPException(status_code=503, detail="Activity data is unavailable")
+
+
+@app.get("/api/web/activities/{activity_id}")
+async def web_activity_detail(
+    activity_id: str, request: Request, account: dict = Depends(require_web_account),
+) -> dict:
+    if "owner_id" in request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid activity query")
+    try:
+        activity = await asyncio.to_thread(get_activity_detail, account["owner_id"], activity_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid activity id") from exc
+    except Exception:
+        logger.exception("Could not load persisted activity detail")
+        raise HTTPException(status_code=503, detail="Activity data is unavailable")
+    if activity is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return activity
 
 
 @app.get("/health")

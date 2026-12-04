@@ -1,12 +1,13 @@
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import psycopg
 from fastapi.testclient import TestClient
-from app import main
-from app.web_dashboard import build_dashboard
+from app import activity_repository, main
+from app.web_dashboard import build_dashboard, week_bounds
 
 MADRID = ZoneInfo("Europe/Madrid")
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=MADRID)
@@ -14,10 +15,7 @@ SYNC = {
     "received_at": "2026-11-29T10:00:00+00:00",
     "payload": {
         "summary": {"activities": [
-            {"id": "run", "date": "2026-11-23", "sport": "running", "km": 10, "duration_s": 3600},
-            {"id": "bike", "date": "2026-11-24", "sport": "cycling", "km": 40, "duration_s": 5400},
-            {"id": "strength", "date": "2026-11-29", "sport": "strength", "km": 0, "duration_s": 1800},
-            {"id": "old", "date": "2026-11-22", "sport": "running", "km": 99, "duration_s": 1000},
+            {"id": "snapshot-run", "date": "2026-11-24", "sport": "running", "km": 99, "duration_s": 3600},
         ]},
         "activity_provider_status": {"garmin": {"status": "ok", "last_success_at": "2026-11-29T09:00:00Z"}},
         "wellness": {"provider_status": {"zepp": {"status": "api_error", "last_success_at": "2026-11-28T08:00:00Z"}}},
@@ -25,31 +23,69 @@ SYNC = {
 }
 
 
+def persisted_activity(activity_id, day, sport, document, *, started_at=None, last_seen_at="2026-11-29T10:00:00Z", has_conflict=False):
+    return {
+        "id": activity_id, "activity_date": date.fromisoformat(day),
+        "started_at_utc": datetime.fromisoformat(started_at.replace("Z", "+00:00")) if started_at else None,
+        "sport": sport, "document": document,
+        "last_seen_at": datetime.fromisoformat(last_seen_at.replace("Z", "+00:00")),
+        "has_conflict": has_conflict,
+    }
+
+
 class DashboardCalculationTests(unittest.TestCase):
     def test_calendar_week_separates_sports_and_marks_today_incomplete(self):
-        result = build_dashboard(SYNC, "2026-11-23", NOW)
+        activities = [
+            persisted_activity("run", "2026-11-23", "running", {"km": 10, "duration_s": 3600}),
+            persisted_activity("bike", "2026-11-24", "cycling", {"km": 40, "duration_s": 5400}),
+            persisted_activity("strength", "2026-11-29", "strength", {"km": 0, "duration_s": 1800}),
+            persisted_activity("old", "2026-11-22", "running", {"km": 99, "duration_s": 1000}),
+        ]
+        result = build_dashboard(activities, SYNC, "2026-11-23", NOW)
         self.assertEqual(result["week"], {"start": "2026-11-23", "end": "2026-11-29", "in_progress": True, "today_incomplete": True})
         self.assertEqual(result["sports"]["running"], {"sessions": 1, "duration_minutes": 60, "distance_km": 10.0})
         self.assertEqual(result["sports"]["cycling"], {"sessions": 1, "duration_minutes": 90, "distance_km": 40.0})
         self.assertEqual(result["sports"]["strength"], {"sessions": 1, "duration_minutes": 30})
         self.assertEqual([x["id"] for x in result["activities"]], ["strength", "bike", "run"])
         self.assertEqual(result["data_status"], "fresh")
+        self.assertEqual(result["latest_activity_seen_at"], "2026-11-29T10:00:00+00:00")
         self.assertEqual(result["providers"]["activity"]["garmin"]["status"], "ok")
         self.assertEqual(result["providers"]["wellness"]["zepp"]["status"], "api_error")
         self.assertNotIn("last_error", str(result))
 
-    def test_missing_sync_is_explicit_and_future_week_rejected(self):
-        result = build_dashboard(None, "2026-11-23", NOW)
+    def test_missing_sync_keeps_persisted_activities_and_freshness_unknown(self):
+        activities = [persisted_activity("run", "2026-11-23", "running", {"km": 10, "duration_s": 3600})]
+        result = build_dashboard(activities, None, "2026-11-23", NOW)
         self.assertEqual(result["data_status"], "missing")
-        self.assertEqual(result["sports"]["running"]["sessions"], 0)
-        with self.assertRaises(ValueError):
-            build_dashboard(SYNC, "2026-11-24", NOW)
+        self.assertEqual(result["sports"]["running"]["sessions"], 1)
+        self.assertEqual(result["activities"][0]["id"], "run")
+        self.assertEqual(result["latest_activity_seen_at"], "2026-11-29T10:00:00+00:00")
 
-    def test_madrid_date_controls_week_at_utc_boundary(self):
+    def test_week_bounds_cover_monday_sunday_year_change_and_leap_day(self):
+        self.assertEqual(week_bounds("2026-12-28", NOW), (date(2026, 12, 28), date(2027, 1, 4)))
+        self.assertEqual(week_bounds("2024-02-26", NOW), (date(2024, 2, 26), date(2024, 3, 4)))
+        with self.assertRaises(ValueError):
+            week_bounds("2026-11-24", NOW)
+        with self.assertRaises(ValueError):
+            week_bounds("20261123", NOW)
+
+    def test_default_week_uses_madrid_and_future_monday_is_valid(self):
         now = datetime(2026, 11, 30, 0, 30, tzinfo=MADRID)
-        result = build_dashboard(SYNC, None, now)
-        self.assertEqual(result["week"]["start"], "2026-11-30")
-        self.assertEqual(result["sports"]["running"]["sessions"], 0)
+        self.assertEqual(week_bounds(None, now), (date(2026, 11, 30), date(2026, 12, 7)))
+        result = build_dashboard([], None, "2026-12-07", now)
+        self.assertEqual(result["week"]["start"], "2026-12-07")
+        self.assertFalse(result["week"]["in_progress"])
+
+    def test_activity_date_not_utc_start_controls_week_and_conflicts_mark_totals_provisional(self):
+        activity = persisted_activity(
+            "run", "2026-11-23", "running", {"km": 10, "duration_s": 3600},
+            started_at="2026-11-22T23:30:00Z", has_conflict=True,
+        )
+        result = build_dashboard([activity], None, "2026-11-23", NOW)
+        self.assertEqual(result["activities"][0]["date"], "2026-11-23")
+        self.assertEqual(result["activities"][0]["started_at"], "2026-11-22T23:30:00+00:00")
+        self.assertEqual(result["conflicted_activities"], 1)
+        self.assertTrue(result["totals_provisional"])
 
 
 class DashboardRouteTests(unittest.TestCase):
@@ -64,14 +100,63 @@ class DashboardRouteTests(unittest.TestCase):
         main.app.dependency_overrides[main.require_web_account] = lambda: {"account_id": "a", "owner_id": "owner-a", "email": "a@test", "csrf_token": "x"}
         self.addCleanup(main.app.dependency_overrides.clear)
 
-    def test_dashboard_requires_valid_monday_and_owner(self):
-        with patch.object(main, "load_sync", return_value=SYNC):
-            self.assertEqual(self.client.get("/api/web/dashboard?week=2026-11-24").status_code, 422)
+    def test_dashboard_uses_only_persisted_activities_not_snapshot_activities(self):
+        persisted = persisted_activity("persisted-run", "2026-11-24", "running", {"km": 10, "duration_s": 3600})
+        with patch.object(activity_repository, "read_activity_range", return_value=[persisted]) as read_range, \
+             patch.object(main, "load_sync", return_value=SYNC):
             response = self.client.get("/api/web/dashboard?week=2026-11-23")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["week"]["start"], "2026-11-23")
-        main.app.dependency_overrides[main.require_web_account] = lambda: {"owner_id": "other"}
-        self.assertEqual(self.client.get("/api/web/dashboard?week=2026-11-23").status_code, 404)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sports"]["running"]["distance_km"], 10.0)
+        self.assertEqual([item["id"] for item in response.json()["activities"]], ["persisted-run"])
+        read_range.assert_called_once_with("owner-a", date(2026, 11, 23), date(2026, 11, 30))
+
+    def test_historical_dashboard_uses_persisted_week_beyond_sync_window(self):
+        old_activity = persisted_activity("old-run", "2025-02-17", "running", {"km": 5, "duration_s": 1800})
+        with patch.object(activity_repository, "read_activity_range", return_value=[old_activity]), \
+             patch.object(main, "load_sync", return_value=SYNC):
+            response = self.client.get("/api/web/dashboard?week=2025-02-17")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.json()["activities"]], ["old-run"])
+        self.assertEqual(response.json()["sports"]["running"]["distance_km"], 5.0)
+
+    def test_dashboard_keeps_persisted_activities_when_sync_metadata_is_missing(self):
+        persisted = persisted_activity("persisted-run", "2026-11-24", "running", {"km": 10, "duration_s": 3600})
+        with patch.object(activity_repository, "read_activity_range", return_value=[persisted]), \
+             patch.object(main, "load_sync", return_value=None):
+            response = self.client.get("/api/web/dashboard?week=2026-11-23")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data_status"], "missing")
+        self.assertEqual(response.json()["sports"]["running"]["sessions"], 1)
+        self.assertEqual([item["id"] for item in response.json()["activities"]], ["persisted-run"])
+
+    def test_empty_persisted_range_is_successful_and_has_no_latest_activity(self):
+        with patch.object(activity_repository, "read_activity_range", return_value=[]), \
+             patch.object(main, "load_sync", return_value=SYNC):
+            response = self.client.get("/api/web/dashboard?week=2026-11-23")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["activities"], [])
+        self.assertIsNone(response.json()["latest_activity_seen_at"])
+
+    def test_invalid_week_is_rejected_before_reading_data(self):
+        with patch.object(activity_repository, "read_activity_range") as read_range:
+            self.assertEqual(self.client.get("/api/web/dashboard?week=2026-11-24").status_code, 422)
+            read_range.assert_not_called()
+
+    def test_unlinked_account_is_not_used_to_read_activities_or_sync(self):
+        main.app.dependency_overrides[main.require_web_account] = lambda: {"owner_id": "owner-b"}
+        with patch.object(activity_repository, "read_activity_range") as read_range, patch.object(main, "load_sync") as load_sync:
+            self.assertEqual(self.client.get("/api/web/dashboard?week=2026-11-23").status_code, 404)
+        read_range.assert_not_called()
+        load_sync.assert_not_called()
+
+    def test_database_errors_are_sanitized_as_service_unavailable(self):
+        with self.assertLogs(main.logger, level="ERROR"):
+            with patch.object(activity_repository, "read_activity_range", side_effect=psycopg.OperationalError("secret database detail")), \
+                 patch.object(main, "load_sync") as load_sync:
+                response = self.client.get("/api/web/dashboard?week=2026-11-23")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("secret database detail", response.text)
+        load_sync.assert_not_called()
 
     def test_dashboard_reports_missing_owner_binding(self):
         with patch.object(main.settings, "web_sync_owner_id", None):

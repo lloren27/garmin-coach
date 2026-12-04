@@ -1,7 +1,7 @@
 """Activity persistence against an explicit disposable PostgreSQL database."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import os
 from pathlib import Path
 import tempfile
@@ -134,6 +134,182 @@ class ActivityRepositoryTests(unittest.TestCase):
         with psycopg.connect(self.url) as conn:
             self.assertEqual(conn.execute("select count(*) from activity_source_records").fetchone()[0], 1)
             self.assertEqual(conn.execute("select xmin::text from activities").fetchone()[0], version_before)
+
+    def test_read_activity_range_filters_owner_exclusive_end_and_marks_conflicts(self):
+        repository.upsert_activities("owner-a", [activity("garmin", "a1", local_date="2026-10-02")], "2026-10-02T08:00:00Z")
+        repository.upsert_activities("owner-a", [activity("garmin", "a2", local_date="2026-10-03")], "2026-10-03T08:00:00Z")
+        repository.upsert_activities("owner-b", [activity("garmin", "b1", local_date="2026-10-02")], "2026-10-02T08:00:00Z")
+        with psycopg.connect(self.url) as conn:
+            first_id = conn.execute(
+                "select id from activities where owner_id=%s and activity_date=%s", ("owner-a", "2026-10-02")
+            ).fetchone()[0]
+            last_id = conn.execute(
+                "select id from activities where owner_id=%s and activity_date=%s", ("owner-a", "2026-10-03")
+            ).fetchone()[0]
+            conn.execute(
+                "insert into activity_conflicts(id, owner_id, fingerprint, activity_ids, source_records) "
+                "values (%s,%s,%s,%s,%s)",
+                (uuid.uuid4(), "owner-a", "range-conflict", [first_id, last_id], Jsonb([])),
+            )
+            other_owner_id = conn.execute(
+                "select id from activities where owner_id=%s", ("owner-b",)
+            ).fetchone()[0]
+
+        rows = repository.read_activity_range("owner-a", date(2026, 10, 2), date(2026, 10, 3))
+
+        self.assertEqual([row["id"] for row in rows], [str(first_id)])
+        self.assertTrue(rows[0]["has_conflict"])
+        other_rows = repository.read_activity_range("owner-b", date(2026, 10, 2), date(2026, 10, 3))
+        self.assertEqual([row["id"] for row in other_rows], [str(other_owner_id)])
+        self.assertFalse(other_rows[0]["has_conflict"])
+        self.assertNotIn("owner_id", other_rows[0])
+
+    def test_read_activity_month_filters_owner_sport_and_paginates_in_stable_order(self):
+        def insert(owner_id, activity_id, day, started_at, sport, document):
+            with psycopg.connect(self.url) as conn:
+                conn.execute(
+                    "insert into activities(id, owner_id, activity_date, started_at_utc, sport, document, last_seen_at) "
+                    "values (%s,%s,%s,%s,%s,%s,%s)",
+                    (activity_id, owner_id, day, started_at, sport, Jsonb(document), "2026-11-30T12:00:00Z"),
+                )
+
+        latest = uuid.UUID("ffffffff-ffff-4fff-8fff-ffffffffffff")
+        tie_high = uuid.UUID("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+        tie_low = uuid.UUID("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        null_start = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+        foreign = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+        insert("owner-a", tie_high, date(2026, 11, 20), "2026-11-20T10:00:00Z", "running", {"duration_s": 120, "km": 3})
+        insert("owner-a", tie_low, date(2026, 11, 20), "2026-11-20T10:00:00Z", "running", {"duration_s": 60, "km": 2})
+        insert("owner-a", latest, date(2026, 11, 20), "2026-11-20T11:00:00Z", "rowing", {"duration_s": 180})
+        insert("owner-a", null_start, date(2026, 11, 20), None, "swimming", {"duration_s": 240})
+        insert("owner-b", foreign, date(2026, 11, 20), "2026-11-20T12:00:00Z", "running", {"duration_s": 999, "km": 99})
+        with psycopg.connect(self.url) as conn:
+            conn.execute(
+                "insert into activity_conflicts(id, owner_id, fingerprint, activity_ids, source_records) "
+                "values (%s,%s,%s,%s,%s)",
+                (uuid.uuid4(), "owner-a", "month-conflict", [tie_high, tie_low], Jsonb([])),
+            )
+            conn.execute(
+                "insert into activity_source_records(owner_id, source, source_activity_id, activity_id) "
+                "values (%s,%s,%s,%s),(%s,%s,%s,%s)",
+                ("owner-a", "garmin", "provider-a", tie_high, "owner-b", "strava", "provider-a", foreign),
+            )
+
+        result = repository.read_activity_month("owner-a", date(2026, 11, 1), date(2026, 12, 1), None, 2, 0)
+        self.assertEqual(result["total"], 4)
+        self.assertEqual([row["id"] for row in result["items"]], [str(latest), str(tie_high)])
+        self.assertEqual([row["id"] for row in result["aggregate_rows"]],
+                         [str(latest), str(tie_high), str(tie_low), str(null_start)])
+        self.assertTrue(result["aggregate_rows"][1]["has_conflict"])
+        self.assertTrue(result["aggregate_rows"][2]["has_conflict"])
+        running = repository.read_activity_month("owner-a", date(2026, 11, 1), date(2026, 12, 1), "running", 50, 0)
+        self.assertEqual(running["total"], 2)
+        self.assertEqual([row["id"] for row in running["items"]], [str(tie_high), str(tie_low)])
+        other = repository.read_activity_month("owner-a", date(2026, 11, 1), date(2026, 12, 1), "other", 50, 0)
+        self.assertEqual(other["total"], 1)
+        self.assertEqual(other["items"][0]["id"], str(latest))
+
+    def test_read_activity_month_honors_leap_day_and_year_boundary(self):
+        leap_day = activity("garmin", "leap", local_date="2024-02-29")
+        new_year = activity("garmin", "new-year", local_date="2025-01-01")
+        repository.upsert_activities("owner-a", [leap_day, new_year], "2025-01-02T08:00:00Z")
+        february = repository.read_activity_month("owner-a", date(2024, 2, 1), date(2024, 3, 1), None, 100, 0)
+        january = repository.read_activity_month("owner-a", date(2025, 1, 1), date(2025, 2, 1), None, 100, 0)
+        self.assertEqual([row["activity_date"] for row in february["items"]], [date(2024, 2, 29)])
+        self.assertEqual([row["activity_date"] for row in january["items"]], [date(2025, 1, 1)])
+
+    def test_read_activity_month_pages_are_stable_and_aggregates_do_not_depend_on_page(self):
+        rows = [activity("garmin", f"page-{index:02d}") for index in range(51)]
+        repository.upsert_activities("owner-a", rows, "2026-10-03T08:00:00Z")
+        first = repository.read_activity_month("owner-a", date(2026, 10, 1), date(2026, 11, 1), None, 50, 0)
+        first_again = repository.read_activity_month(
+            "owner-a", date(2026, 10, 1), date(2026, 11, 1), None, 50, 0,
+        )
+        second = repository.read_activity_month("owner-a", date(2026, 10, 1), date(2026, 11, 1), None, 50, 50)
+
+        first_ids = [row["id"] for row in first["items"]]
+        second_ids = [row["id"] for row in second["items"]]
+        self.assertEqual(first["total"], second["total"])
+        self.assertEqual(first["total"], 51)
+        self.assertEqual(len(first_ids), 50)
+        self.assertEqual(len(second_ids), 1)
+        self.assertFalse(set(first_ids) & set(second_ids))
+        self.assertEqual(first_ids, [row["id"] for row in first_again["items"]])
+        self.assertEqual([row["id"] for row in first["aggregate_rows"]],
+                         [row["id"] for row in second["aggregate_rows"]])
+
+    def test_read_activity_detail_scopes_activity_and_sources_to_owner(self):
+        repository.upsert_activities("owner-a", [activity("garmin", "same")], "2026-10-02T08:00:00Z")
+        activity_id = self.rows()[0][0]
+        repository.upsert_activities("owner-b", [activity("garmin", "same")], "2026-10-02T08:00:00Z")
+        owner_b_activity_id = next(row[0] for row in self.rows() if row[0] != activity_id)
+        with psycopg.connect(self.url) as conn:
+            conn.execute(
+                "insert into activity_source_records(owner_id, source, source_activity_id, activity_id) "
+                "values (%s,%s,%s,%s),(%s,%s,%s,%s)",
+                ("owner-a", "strava", "same-id", activity_id,
+                 "owner-b", "zepp", "same-id", owner_b_activity_id),
+            )
+
+        detail = repository.read_activity_detail("owner-a", activity_id)
+        self.assertEqual(detail["sources"], ["garmin", "strava"])
+        self.assertNotIn("owner_id", detail)
+        self.assertIsNone(repository.read_activity_detail("owner-b", activity_id))
+        self.assertIsNone(repository.read_activity_detail("owner-a", owner_b_activity_id))
+        self.assertIsNone(repository.read_activity_detail("owner-a", uuid.uuid4()))
+
+    def test_read_activity_month_keeps_page_and_totals_on_one_repeatable_read_snapshot(self):
+        repository.upsert_activities("owner-a", [activity("garmin", "initial", local_date="2026-11-20")], "2026-11-20T08:00:00Z")
+        concurrent = activity("garmin", "concurrent", local_date="2026-11-21")
+        original_connect = psycopg.connect
+        inserted = []
+
+        class ResultProxy:
+            def __init__(self, result):
+                self.result = result
+
+            def fetchall(self):
+                rows = self.result.fetchall()
+                if not inserted:
+                    with original_connect(self_url) as writer:
+                        writer.execute(
+                            "insert into activities(id, owner_id, activity_date, started_at_utc, sport, document, last_seen_at) "
+                            "values (%s,%s,%s,%s,%s,%s,%s)",
+                            (uuid.uuid4(), "owner-a", "2026-11-21", "2026-11-20T22:30:00Z", "running",
+                             Jsonb(concurrent), "2026-11-21T08:00:00Z"),
+                        )
+                    inserted.append(True)
+                return rows
+
+        class ConnectionProxy:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __enter__(self):
+                self.connection.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.connection.__exit__(*args)
+
+            def execute(self, query, params=None):
+                result = self.connection.execute(query, params) if params is not None else self.connection.execute(query)
+                if "limit %s offset %s" in query.lower():
+                    return ResultProxy(result)
+                return result
+
+        self_url = self.url
+        with patch.object(repository.psycopg, "connect", side_effect=lambda *args, **kwargs: ConnectionProxy(original_connect(*args, **kwargs))):
+            first_response = repository.read_activity_month(
+                "owner-a", date(2026, 11, 1), date(2026, 12, 1), None, 50, 0,
+            )
+        self.assertEqual(inserted, [True])
+        self.assertEqual(first_response["total"], 1)
+        self.assertEqual(len(first_response["aggregate_rows"]), 1)
+        next_response = repository.read_activity_month(
+            "owner-a", date(2026, 11, 1), date(2026, 12, 1), None, 50, 0,
+        )
+        self.assertEqual(next_response["total"], 2)
 
     def test_apply_exposes_each_write_connection_to_abort_control(self):
         item = activity("garmin", "g1")

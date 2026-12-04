@@ -1,8 +1,10 @@
-"""Read-only weekly dashboard from the latest synchronized snapshot."""
+"""Read-only weekly dashboard from persisted activities and sync metadata."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+from .web_activities import DASHBOARD_SPORTS, aggregate_activities, project_activity
 
 MADRID = ZoneInfo("Europe/Madrid")
 SPORTS = ("running", "cycling", "strength")
@@ -13,17 +15,9 @@ def _stamp(raw: object) -> datetime | None:
         return None
     try:
         value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return value if value.tzinfo else None
+        return value.astimezone(timezone.utc) if value.tzinfo and value.utcoffset() is not None else None
     except ValueError:
         return None
-
-
-def _number(raw: object) -> float:
-    try:
-        value = float(raw)
-        return max(value, 0.0) if value != float("inf") and value == value else 0.0
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _provider_view(source: object) -> dict:
@@ -40,8 +34,11 @@ def _provider_view(source: object) -> dict:
     return result
 
 
-def build_dashboard(sync: dict | None, week_start: str | None, now: datetime | None = None) -> dict:
-    now = (now or datetime.now(MADRID)).astimezone(MADRID)
+def week_bounds(week_start: str | None, now: datetime | None = None) -> tuple[date, date]:
+    now = now or datetime.now(MADRID)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=MADRID)
+    now = now.astimezone(MADRID)
     if week_start is None:
         monday = now.date() - timedelta(days=now.weekday())
     else:
@@ -49,37 +46,57 @@ def build_dashboard(sync: dict | None, week_start: str | None, now: datetime | N
             monday = date.fromisoformat(week_start)
         except ValueError as exc:
             raise ValueError("Invalid week") from exc
+        if monday.isoformat() != week_start:
+            raise ValueError("Invalid week")
         if monday.weekday() != 0:
             raise ValueError("Week must start on Monday")
-    sunday = monday + timedelta(days=6)
-    payload = (sync or {}).get("payload") or {}
-    summary = payload.get("summary") or {}
-    raw_activities = summary.get("activities") or []
-    activities = []
-    for item in raw_activities:
-        if not isinstance(item, dict) or item.get("sport") not in SPORTS:
+    return monday, monday + timedelta(days=7)
+
+
+def build_dashboard(
+    activities: list[dict], sync_metadata: dict | None, week_start: str | None,
+    now: datetime | None = None,
+) -> dict:
+    now = now or datetime.now(MADRID)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=MADRID)
+    now = now.astimezone(MADRID)
+    monday, end_exclusive = week_bounds(week_start, now)
+    sunday = end_exclusive - timedelta(days=1)
+    projected = []
+    for row in activities:
+        if not isinstance(row, dict):
             continue
-        try:
-            day = date.fromisoformat(str(item.get("local_date") or item.get("date")))
-        except ValueError:
+        item = project_activity(row)
+        if item["sport"] not in DASHBOARD_SPORTS or not monday.isoformat() <= item["date"] < end_exclusive.isoformat():
             continue
-        if monday <= day <= sunday:
-            activities.append({
-                "id": str(item.get("id") or ""), "date": day.isoformat(),
-                "started_at": item.get("started_at_utc") or item.get("started_at"),
-                "sport": item["sport"],
-                "duration_minutes": round(_number(item.get("duration_s")) / 60),
-                "distance_km": round(_number(item.get("km")), 2) if item["sport"] != "strength" else None,
-            })
-    activities.sort(key=lambda item: (item["date"], str(item["started_at"] or ""), item["id"]), reverse=True)
-    sports = {}
-    for sport in SPORTS:
-        items = [item for item in activities if item["sport"] == sport]
-        value = {"sessions": len(items), "duration_minutes": sum(item["duration_minutes"] for item in items)}
-        if sport != "strength":
-            value["distance_km"] = round(sum(item["distance_km"] for item in items), 2)
-        sports[sport] = value
-    received_at = _stamp((sync or {}).get("received_at"))
+        projected.append(item)
+    projected.sort(
+        key=lambda item: (
+            item["date"], item["started_at"] is not None,
+            item["started_at"] or "", item["id"],
+        ),
+        reverse=True,
+    )
+
+    aggregate = aggregate_activities(projected)
+    sports = {sport: aggregate["sports"][sport] for sport in SPORTS}
+    dashboard_activities = [
+        {key: item[key] for key in (
+            "id", "date", "started_at", "sport", "duration_minutes", "distance_km", "has_conflict",
+        )}
+        for item in projected
+    ]
+    activity_seen_at = [stamp for item in projected if (stamp := _stamp(item["last_seen_at"]))]
+    latest_activity_seen_at = max(activity_seen_at).astimezone(timezone.utc).isoformat() if activity_seen_at else None
+
+    payload = sync_metadata.get("payload") if isinstance(sync_metadata, dict) else None
+    if not isinstance(payload, dict):
+        payload = {}
+    wellness = payload.get("wellness")
+    if not isinstance(wellness, dict):
+        wellness = {}
+    received_at = _stamp(sync_metadata.get("received_at")) if isinstance(sync_metadata, dict) else None
     if received_at is None:
         data_status = "missing"
     else:
@@ -89,11 +106,14 @@ def build_dashboard(sync: dict | None, week_start: str | None, now: datetime | N
         "week": {"start": monday.isoformat(), "end": sunday.isoformat(),
                  "in_progress": monday <= now.date() <= sunday,
                  "today_incomplete": monday <= now.date() <= sunday},
-        "sports": sports, "activities": activities,
+        "sports": sports, "activities": dashboard_activities,
         "last_sync_at": received_at.isoformat() if received_at else None,
         "data_status": data_status,
+        "latest_activity_seen_at": latest_activity_seen_at,
+        "conflicted_activities": aggregate["conflicted_activities"],
+        "totals_provisional": aggregate["totals_provisional"],
         "providers": {
             "activity": _provider_view(payload.get("activity_provider_status")),
-            "wellness": _provider_view((payload.get("wellness") or {}).get("provider_status")),
+            "wellness": _provider_view(wellness.get("provider_status")),
         },
     }

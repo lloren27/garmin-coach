@@ -84,9 +84,15 @@ class WebRoutesAuthTests(unittest.TestCase):
         self.assertEqual(self.client.get("/status").status_code, 401)
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/web/me", headers={"X-Sync-Secret": "internal-only"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/web/activities?month=2026-11",
+                                         headers={"X-Sync-Secret": "internal-only"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/web/activities/11111111-1111-4111-8111-111111111111",
+                                         headers={"X-Sync-Secret": "internal-only"}).status_code, 401)
 
     def test_web_off_returns_404_and_requires_postgres_when_enabled(self):
         with patch.object(main, "settings", replace(main.settings, web_enabled=False)):
             self.assertEqual(self.client.get("/api/web/me").status_code, 404)
+            self.assertEqual(self.client.get("/api/web/activities?month=2026-11").status_code, 404)
+            self.assertEqual(self.client.get("/api/web/activities/11111111-1111-4111-8111-111111111111").status_code, 404)
         with patch.object(web_auth, "DATABASE_URL", None):
             self.assertEqual(self.client.get("/api/web/me").status_code, 503)

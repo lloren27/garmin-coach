@@ -9,6 +9,38 @@ from app import main, store
 
 
 class PhaseOneStorageTests(unittest.TestCase):
+    def test_postgres_sync_attributes_wellness_to_configured_owner(self):
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {'WEB_SYNC_OWNER_ID': 'owner-a'}), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days') as upsert_wellness, \
+             patch.object(store, 'save_sync_postgres'):
+            store.save_sync({'wellness': {'schema_version': 2}})
+        upsert_wellness.assert_called_once_with(
+            {'wellness': {'schema_version': 2}}, owner_id='owner-a'
+        )
+
+    def test_postgres_sync_skips_wellness_without_verified_owner(self):
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {}, clear=True), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days') as upsert_wellness, \
+             patch.object(store, 'save_sync_postgres'):
+            with self.assertLogs('app.store', level='ERROR'):
+                store.save_sync({'wellness': {'schema_version': 2}})
+        upsert_wellness.assert_not_called()
+
+    def test_postgres_sync_uses_telegram_owner_for_wellness_when_web_owner_unset(self):
+        with patch.object(store, 'DATABASE_URL', 'postgresql://unused'), \
+             patch.dict(os.environ, {'TELEGRAM_ALLOWED_USER_ID': 'owner-a'}, clear=True), \
+             patch.object(store, 'load_sync', return_value=None), \
+             patch.object(store, 'upsert_wellness_days') as upsert_wellness, \
+             patch.object(store, 'save_sync_postgres'):
+            store.save_sync({'wellness': {'schema_version': 2}})
+        upsert_wellness.assert_called_once_with(
+            {'wellness': {'schema_version': 2}}, owner_id='owner-a'
+        )
+
     def test_postgres_sync_updates_activities_after_snapshot_even_with_web_disabled(self):
         item = {'id': 'garmin-1', 'source': 'garmin', 'source_activity_id': '1',
                 'sport': 'running', 'local_date': '2026-12-03'}

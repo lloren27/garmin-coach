@@ -77,13 +77,18 @@ def save_sync(payload: dict[str, Any]) -> dict[str, Any]:
         "received_at": datetime.now(timezone.utc).isoformat(),
         "payload": payload,
     }
-    upsert_wellness_days(payload)
+    owner_id = os.getenv("WEB_SYNC_OWNER_ID") or os.getenv("TELEGRAM_ALLOWED_USER_ID")
+    if owner_id:
+        upsert_wellness_days(payload, owner_id=owner_id)
+    elif DATABASE_URL:
+        logging.getLogger(__name__).error("wellness upsert skipped: owner ID unavailable")
+    else:
+        upsert_wellness_days(payload)
     if DATABASE_URL:
         save_sync_postgres(document)
         summary = payload.get("summary") if isinstance(payload, dict) else None
         activities = summary.get("activities") if isinstance(summary, dict) else None
         if isinstance(activities, list) and activities:
-            owner_id = os.getenv("WEB_SYNC_OWNER_ID") or os.getenv("TELEGRAM_ALLOWED_USER_ID")
             if owner_id:
                 try:
                     from .activity_repository import upsert_activities

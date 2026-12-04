@@ -48,6 +48,38 @@ def ollama_result(answer: str) -> worker.CoachRunResult:
 
 
 class ResponseFlowTests(unittest.TestCase):
+    @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
+    def test_web_voice_job_with_chat_id_never_calls_telegram(self):
+        job = {"id": "web-voice", "delivery_channel": "web", "chat_id": "chat",
+               "response_mode": "voice", "text": "¿Qué hago?", "created_at": JOB_CREATED_AT}
+        with patch.object(worker, "call_ollama", return_value=ollama_result("Respuesta privada")), \
+             patch.object(worker, "start_telegram_processing_indicator", return_value=None) as indicator, \
+             patch.object(worker, "synthesize_voice") as synth, \
+             patch.object(worker, "send_telegram_voice") as voice, \
+             patch.object(worker, "telegram_api") as telegram:
+            worker.process_job(job, {})
+        indicator.assert_not_called()
+        synth.assert_not_called()
+        voice.assert_not_called()
+        telegram.assert_not_called()
+        self.assertEqual(self.post.call_args.args[1]["answer"], "Respuesta privada")
+
+    @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
+    def test_unknown_channel_fails_closed_for_telegram_delivery(self):
+        job = {"id": "unknown-channel", "delivery_channel": "other", "chat_id": "chat",
+               "response_mode": "voice", "text": "¿Qué hago?", "created_at": JOB_CREATED_AT}
+        with patch.object(worker, "call_ollama", return_value=ollama_result("Respuesta privada")), \
+             patch.object(worker, "start_telegram_processing_indicator") as indicator, \
+             patch.object(worker, "synthesize_voice") as synth, \
+             patch.object(worker, "send_telegram_voice") as voice, \
+             patch.object(worker, "telegram_api") as telegram:
+            worker.process_job(job, {})
+        indicator.assert_not_called()
+        synth.assert_not_called()
+        voice.assert_not_called()
+        telegram.assert_not_called()
+        self.assertEqual(self.post.call_args.args[1]["answer"], "Respuesta privada")
+
     def setUp(self) -> None:
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -79,6 +111,7 @@ class ResponseFlowTests(unittest.TestCase):
         indicator.assert_not_called()
         legacy.assert_not_called()
 
+    @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
     def test_text_and_voice_use_model_and_same_answer_without_voice_truncation(self) -> None:
         answer = "Hoy te recomiendo un rodaje suave para facilitar la recuperación. " * 20
         captured = []

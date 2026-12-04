@@ -1425,6 +1425,10 @@ def late_response_details(
 
 def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
     job_id = job["id"]
+    delivery_channel = job.get("delivery_channel", "telegram")
+    telegram_delivery = delivery_channel == "telegram"
+    if delivery_channel not in ("telegram", "web"):
+        print(json.dumps({"type": "unknown_delivery_channel", "job": job_id}))
     requirement_error = required_engine_error(
         job, v3_enabled=COACH_ANALYSIS_V3_ENABLED
     )
@@ -1436,7 +1440,8 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
         return
     transcript = None
     completing = False
-    indicator = start_telegram_processing_indicator(str(job.get("chat_id") or "") or None)
+    indicator = (start_telegram_processing_indicator(str(job.get("chat_id") or "") or None)
+                 if telegram_delivery else None)
     try:
         question = str(job.get("text") or "").strip()
         if job.get("document_file_id"):
@@ -1513,7 +1518,7 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
         if transcript:
             payload["transcript"] = transcript
 
-        if job.get("response_mode") == "voice" and job.get("chat_id"):
+        if telegram_delivery and job.get("response_mode") == "voice" and job.get("chat_id"):
             try:
                 VOICE_DIR.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(prefix="garmin-coach-piper-", dir=str(VOICE_DIR)) as tmp:

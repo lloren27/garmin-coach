@@ -40,6 +40,8 @@ class DelayNoticeStoreTests(unittest.TestCase):
                    )"""
             )
             conn.execute(self.migration_sql)
+            conn.execute((Path(__file__).resolve().parents[1] / "migrations"
+                          / "20261204_add_ai_job_delivery_channel.sql").read_text(encoding="utf-8"))
 
         self.database_url = self.base_url + "?options=-csearch_path%3D" + self.schema
         self.enterContext(patch.object(store, "DATABASE_URL", self.database_url))
@@ -122,6 +124,24 @@ class DelayNoticeStoreTests(unittest.TestCase):
         self.assertEqual(boundary_claim["job_id"], "eligible-boundary")
         self.assertEqual(self.marks("eligible-boundary")[3], 1)
         self.assertIsNone(self.store.claim_next_delay_notice_job(threshold_seconds=120))
+
+    def test_web_job_is_excluded_from_claim_and_send_recheck(self):
+        self.add_job("a-web-older", seconds_ago=600)
+        self.add_job("z-telegram-legacy", seconds_ago=600)
+        with self.psycopg.connect(self.database_url) as conn:
+            conn.execute(
+                """update coach_ai_jobs
+                   set created_at=now() - interval '10 minutes'
+                   where id in (%s, %s)""",
+                ("a-web-older", "z-telegram-legacy"),
+            )
+            conn.execute("update coach_ai_jobs set delivery_channel='web' where id='a-web-older'")
+        claim = self.store.claim_next_delay_notice_job(threshold_seconds=120)
+        self.assertEqual(claim["job_id"], "z-telegram-legacy")
+        self.assertIsNotNone(self.store.prepare_delay_notice_send(claim["job_id"], claim["claim_token"]))
+        with self.psycopg.connect(self.database_url) as conn:
+            conn.execute("update coach_ai_jobs set delivery_channel='web' where id='z-telegram-legacy'")
+        self.assertIsNone(self.store.prepare_delay_notice_send(claim["job_id"], claim["claim_token"]))
 
     def test_claim_uses_database_time_and_retries_expired_lease_at_most_three_times(self):
         self.add_job("retry-me")

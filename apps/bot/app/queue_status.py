@@ -77,7 +77,8 @@ def read_snapshot(chat_id: str, *, now: datetime, database_url: str | None, path
     result = empty_snapshot(True)
     last_completed_source_at = None
     for row in rows:
-        if not isinstance(row, dict) or str(row.get('chat_id', '')) != chat_id:
+        if (not isinstance(row, dict) or str(row.get('chat_id', '')) != chat_id
+                or row.get('delivery_channel', 'telegram') != 'telegram'):
             continue
         state = row.get('status')
         state = state if isinstance(state, str) and state in STATES else 'unknown'
@@ -109,7 +110,7 @@ def _postgres_snapshot(url, chat_id, now):
       created_at, {_sql_date("document->>'claimed_at'")} AS claimed_at,
       {_sql_date("document->>'completed_at'")} AS completed_at,
       document->>'output_source' AS output_source, %s::timestamptz AS clock
-      FROM coach_ai_jobs WHERE document->>'chat_id'=%s)
+      FROM coach_ai_jobs WHERE document->>'chat_id'=%s AND delivery_channel='telegram')
       SELECT {', '.join(projections)},
         (SELECT latest.output_source FROM dated AS latest
          WHERE latest.state='completed' AND latest.completed_at<=latest.clock

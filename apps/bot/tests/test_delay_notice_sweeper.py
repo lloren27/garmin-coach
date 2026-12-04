@@ -430,6 +430,12 @@ class ConcurrentDelayNoticeSweepTests(unittest.TestCase):
                     / "20261012_add_delay_notice_columns.sql"
                 ).read_text(encoding="utf-8")
                 conn.execute(migration)
+                delivery_migration = (
+                    Path(__file__).resolve().parents[1]
+                    / "migrations"
+                    / "20261204_add_ai_job_delivery_channel.sql"
+                ).read_text(encoding="utf-8")
+                conn.execute(delivery_migration)
                 for index in range(3):
                     job_id = f"parallel-{index}"
                     conn.execute(
@@ -506,6 +512,12 @@ class ConcurrentDelayNoticeSweepTests(unittest.TestCase):
                     / "20261012_add_delay_notice_columns.sql"
                 ).read_text(encoding="utf-8")
                 conn.execute(migration)
+                delivery_migration = (
+                    Path(__file__).resolve().parents[1]
+                    / "migrations"
+                    / "20261204_add_ai_job_delivery_channel.sql"
+                ).read_text(encoding="utf-8")
+                conn.execute(delivery_migration)
 
             lock_conn = self.psycopg.connect(database_url)
             lock_conn.execute("lock table coach_ai_jobs in access exclusive mode")

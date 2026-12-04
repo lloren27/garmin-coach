@@ -37,39 +37,59 @@
 
 ## 6.1 Inventario y pruebas que deben fallar primero
 
-- [ ] Buscar todos los usos de `send_telegram_message`, `telegram_api`, `send_telegram_voice`, `sendChatAction`, `chat_id`, `claim_next_ai_job`, `complete_ai_job` y consultas de `coach_ai_jobs` en API y worker. Registrar cada ruta de salida y sus pruebas existentes.
-- [ ] Crear prueba de migración en PostgreSQL desechable con un trabajo anterior: tras migrar, `delivery_channel='telegram'`; la migración repetida no cambia datos y rechaza otros valores o `NULL`.
-- [ ] Crear trabajo sintético `web` con `chat_id` deliberadamente no nulo para probar defensa adicional: completion no envía texto ni fallo por Telegram, aunque `notify_telegram=true`.
-- [ ] Crear trabajos sintéticos `telegram` y `web` con igual antigüedad: solo Telegram puede reclamar y volver a validar aviso de demora. Un trabajo Telegram antiguo sin canal en JSON sigue notificándose.
-- [ ] Probar `/estado`: excluye `web` aunque su `chat_id` coincida; cuenta el Telegram anterior.
-- [ ] Probar en el worker que `web` no inicia `typing`, no sintetiza ni envía voz a Telegram, ni manda respaldo de texto directo. Telegram mantiene ambos modos.
-- [ ] Ejecutar estas pruebas antes del cambio y registrar los fallos esperados; no usar datos de producción.
+- [x] Buscar todos los usos de `send_telegram_message`, `telegram_api`, `send_telegram_voice`, `sendChatAction`, `chat_id`, `claim_next_ai_job`, `complete_ai_job` y consultas de `coach_ai_jobs` en API y worker. Registrar cada ruta de salida y sus pruebas existentes.
+
+**Inventario inicial (04/12/2026):**
+
+- `apps/bot/app/main.py`: el webhook responde por `send_telegram_message` a comandos, consultas encoladas y documentos no admitidos (`tests/test_coach_routing.py`, `tests/test_experience_status.py`). `/ai/jobs/{id}/complete` recupera el documento guardado y entrega texto o error a su `chat_id` si `notify_telegram` está activo y no es una repetición (`tests/test_ai_job_completion.py`).
+- `apps/bot/app/store.py`: `create_ai_job` conserva `chat_id` en el documento; `claim_next_ai_job` reclama pendientes/obsoletos tanto en archivos como en PostgreSQL, y `complete_ai_job` actualiza el documento conservando sus demás campos. La consulta SQL de demora reclama y vuelve a validar por estado, `chat_id` y lease, todavía sin canal (`tests/test_delay_notice_store.py`, `tests/test_delay_notice_migration.py`).
+- `apps/bot/app/delay_notices.py`: tras reclamar y validar de nuevo, `send_delay_notice` envía un `sendMessage` directo a Telegram (`tests/test_delay_notice_sweeper.py`, `tests/test_delay_notice_store.py`).
+- `apps/bot/app/queue_status.py`: `/estado` cuenta trabajos por `chat_id` en el backend JSON y filtra PostgreSQL por `document->>'chat_id'` (`tests/test_queue_status_output_source.py`, `tests/test_experience_status.py`).
+- `apps/sync-local/garmin_sync/ai_worker.py`: `process_job` inicia `sendChatAction` cuando hay `chat_id`; el modo voz llama `send_telegram_voice` (`sendVoice`/`sendAudio`) y, para respuestas largas, `telegram_api("sendMessage")` como respaldo antes de completar el trabajo. Las descargas `getFile` son llamadas entrantes a Telegram, no rutas de entrega (`tests/test_ai_response_flow.py`).
+- Los tests de flujo existentes cubren entrega Telegram, respuestas por voz, fallback y avisos; no hay todavía casos de trabajo `web` ni comprobaciones de aislamiento por canal. En el worker, `chat_id` también participa en la resolución de contexto del trabajo, aparte de los envíos.
+- [x] Crear prueba de migración en PostgreSQL desechable con un trabajo anterior: tras migrar, `delivery_channel='telegram'`; la migración repetida no cambia datos y rechaza otros valores o `NULL`.
+- [x] Crear trabajo sintético `web` con `chat_id` deliberadamente no nulo para probar defensa adicional: completion no envía texto ni fallo por Telegram, aunque `notify_telegram=true`.
+- [x] Crear trabajos sintéticos `telegram` y `web` con igual antigüedad: solo Telegram puede reclamar y volver a validar aviso de demora. Un trabajo Telegram antiguo sin canal en JSON sigue notificándose.
+- [x] Probar `/estado`: excluye `web` aunque su `chat_id` coincida; cuenta el Telegram anterior.
+- [x] Probar en el worker que `web` no inicia `typing`, no sintetiza ni envía voz a Telegram, ni manda respaldo de texto directo. Telegram mantiene ambos modos.
+- [x] Ejecutar estas pruebas antes del cambio y registrar los fallos esperados; no usar datos de producción.
+
+**Resultado RED (04/12/2026):** las pruebas cubren completion web en estados completado/fallido, recuento JSON y filtro SQL de `/estado`, worker web en modo voz, reclamación/revalidación de demora y migración. Antes de implementar, completion envía ambos avisos, `/estado` cuenta el trabajo web y su SQL no filtra por canal; el worker también llama a `typing`. El control existente de Telegram para texto/voz pasa al aislar `COACH_ANALYSIS_V3_ENABLED=false`, que el `.env` local activa por defecto; los tests del worker fijan ahora esa bandera para no depender del entorno. El caso SQL de demora usa marcas de tiempo idénticas e IDs que hacen que `web` gane el desempate sin filtro.
+
+Las dos pruebas SQL se ejecutaron contra una base PostgreSQL local creada y eliminada para esta ejecución, sin producción. Ambas alcanzaron `FileNotFoundError` para `migrations/20261204_add_ai_job_delivery_channel.sql`, que aún no existe y corresponde a 6.2; por ello no llegaron a las aserciones de esquema/canal. No se ha modificado código de producción.
 
 ## 6.2 Migración y API
 
-- [ ] Añadir la migración SQL aditiva e idempotente. Probarla sobre un esquema desechable que reproduzca la tabla ya desplegada, incluidas las columnas del aviso de demora. Verificar default, `NOT NULL`, `CHECK`, recuentos y ausencia de modificaciones en `document` o `status`.
-- [ ] Hacer explícito `delivery_channel='telegram'` en `create_ai_job_postgres` y en la creación de documentos del backend de archivos. Mantener el default SQL para código antiguo durante el despliegue.
-- [ ] Al reclamar un trabajo PostgreSQL, devolver el canal desde la columna, no inferirlo solo de `chat_id`. No añadir aún la lógica de expiración web de la Tarea 8.
-- [ ] Al completar, conservar el canal del trabajo guardado. La petición del worker no puede elegirlo ni convertir `web` en `telegram`. El endpoint envía a Telegram solo si el canal guardado es `telegram`, existe `chat_id` y se cumplen las condiciones actuales de estado/reintento.
-- [ ] Añadir `delivery_channel='telegram'` al SQL que reclama avisos y a la comprobación inmediatamente anterior al envío. No depender únicamente del `chat_id` no vacío.
-- [ ] Añadir el filtro de canal a la consulta PostgreSQL de `/estado`; mantener la lectura de archivos compatible con documentos antiguos.
-- [ ] Repetir pruebas de completion, avisos y `/estado`, incluidas carreras de reintento y trabajo ya completado. Confirmar que el canal no cambia en la fila ni en el documento.
+- [x] Añadir la migración SQL aditiva e idempotente. Probarla sobre un esquema desechable que reproduzca la tabla ya desplegada, incluidas las columnas del aviso de demora. Verificar default, `NOT NULL`, `CHECK`, recuentos y ausencia de modificaciones en `document` o `status`.
+- [x] Hacer explícito `delivery_channel='telegram'` en `create_ai_job_postgres` y en la creación de documentos del backend de archivos. Mantener el default SQL para código antiguo durante el despliegue.
+- [x] Al reclamar un trabajo PostgreSQL, devolver el canal desde la columna, no inferirlo solo de `chat_id`. No añadir aún la lógica de expiración web de la Tarea 8.
+- [x] Al completar, conservar el canal del trabajo guardado. La petición del worker no puede elegirlo ni convertir `web` en `telegram`. El endpoint envía a Telegram solo si el canal guardado es `telegram`, existe `chat_id` y se cumplen las condiciones actuales de estado/reintento.
+- [x] Añadir `delivery_channel='telegram'` al SQL que reclama avisos y a la comprobación inmediatamente anterior al envío. No depender únicamente del `chat_id` no vacío.
+- [x] Añadir el filtro de canal a la consulta PostgreSQL de `/estado`; mantener la lectura de archivos compatible con documentos antiguos.
+- [x] Repetir pruebas de completion, avisos y `/estado`, incluidas carreras de reintento y trabajo ya completado. Confirmar que el canal no cambia en la fila ni en el documento.
+
+**Verificación local de 6.2 (04/12/2026):** PostgreSQL temporal y desechable: migración + avisos, 11 pruebas correctas. API completion + `/estado`: 20 pruebas correctas (una omitida por su propia condición). La prueba de migración ejecuta dos veces el SQL, comprueba default, `NOT NULL`, rechazo de canal inválido/`NULL`, preservación del trabajo anterior y autoridad de la columna al reclamar y completar. No se modificó producción.
 
 ## 6.3 Worker del Mac
 
-- [ ] Normalizar el canal recibido: ausencia en un trabajo antiguo equivale a `telegram`; valor `web` permanece `web`. Si llega un valor desconocido, fallar cerrado para entrega Telegram y registrar el ID, sin imprimir la consulta.
-- [ ] Condicionar `start_telegram_processing_indicator` al canal, además de `chat_id`.
-- [ ] Condicionar voz directa y mensaje de respaldo al canal. Para `web`, completar mediante API y dejar la respuesta en la cola; no hacer llamadas a Telegram. No cambiar todavía generación de contexto ni priorización.
-- [ ] Añadir pruebas de trabajo web con `chat_id` artificial y `response_mode='voice'`, con mocks que fallen si se llama a Telegram. Añadir regresión de Telegram texto y voz.
-- [ ] Ejecutar la suite enfocada del worker y las pruebas de la API con PostgreSQL desechable. Revisar de nuevo con `rg` todas las llamadas de salida a Telegram.
+- [x] Normalizar el canal recibido: ausencia en un trabajo antiguo equivale a `telegram`; valor `web` permanece `web`. Si llega un valor desconocido, fallar cerrado para entrega Telegram y registrar el ID, sin imprimir la consulta.
+- [x] Condicionar `start_telegram_processing_indicator` al canal, además de `chat_id`.
+- [x] Condicionar voz directa y mensaje de respaldo al canal. Para `web`, completar mediante API y dejar la respuesta en la cola; no hacer llamadas a Telegram. No cambiar todavía generación de contexto ni priorización.
+- [x] Añadir pruebas de trabajo web con `chat_id` artificial y `response_mode='voice'`, con mocks que fallen si se llama a Telegram. Añadir regresión de Telegram texto y voz.
+- [x] Ejecutar la suite enfocada del worker y las pruebas de la API con PostgreSQL desechable. Revisar de nuevo con `rg` todas las llamadas de salida a Telegram.
+
+**Verificación local de 6.3 (04/12/2026):** `COACH_ANALYSIS_V3_ENABLED=false` para aislar la suite del `.env` local: 33 pruebas correctas, incluidos web, canal desconocido y controles Telegram. Revisión de llamadas de salida con `rg`: completion de API, aviso de demora y voz/`typing`/respaldo del worker tienen filtros de canal; webhook Telegram crea trabajos Telegram.
 
 ## 6.4 Despliegue y comprobaciones
 
 - [ ] Antes de tocar producción, registrar SHA de API y versión del worker. Preparar cómo desactivar solo la creación de trabajos web; el dashboard e histórico pueden seguir activos. No insertar trabajos web antes de terminar el despliegue.
-- [ ] Desplegar API primero. Aplicar la migración explícitamente en PostgreSQL de producción y comprobar por lectura: columna/default/restricción presentes, todos los trabajos anteriores `telegram`, cero canales inesperados. Verificar `/health`, `/version`, `/estado`, webhook y finalización de un trabajo Telegram normal.
+- [ ] Aplicar la migración explícitamente en PostgreSQL de producción antes de activar la API nueva; comprobar por lectura: columna/default/restricción presentes, todos los trabajos anteriores `telegram`, cero canales inesperados.
+- [ ] Desplegar la API después de la migración y verificar `/health`, `/version`, `/estado`, webhook y finalización de un trabajo Telegram normal.
 - [ ] Actualizar después el worker del Mac y verificar que reclama y completa un trabajo Telegram sin cambios. Mantener observable el barrido de avisos.
 - [ ] Probar los casos `web` solo en PostgreSQL desechable o entorno aislado; en producción no crear trabajo web de prueba hasta que la Tarea 7 prepare el contexto por `owner_id` y la Tarea 8 defina endpoints, caducidad e idempotencia.
 - [ ] Documentar resultado y rollback: si falla el worker, detener su consumo y volver a la versión anterior únicamente mientras no existan trabajos web; si ya los hay, detener primero su creación y drenar/aislar la cola antes de revertir. No eliminar la columna en un rollback rápido.
+
+**Preflight local (04/12/2026):** 56 pruebas API/SQL pasaron con PostgreSQL desechable y 33 pruebas del worker pasaron con `COACH_ANALYSIS_V3_ENABLED=false`; `git diff --check` pasó. La búsqueda de código confirma que los trabajos actuales se crean desde el webhook Telegram y no hay creación de trabajos `web`. Se corrigió el orden del checklist: la API nueva inserta explícitamente `delivery_channel`, mientras que la API antigua es compatible con la columna nueva gracias a su `DEFAULT`; por ello, migrar antes de activar la API evita fallos de encolado. No se ejecutó migración ni despliegue productivo; el SHA/versiones de destino siguen sin fijarse porque los cambios locales no están en un commit.
 
 ## Criterios de cierre
 

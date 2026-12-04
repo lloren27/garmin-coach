@@ -446,6 +446,7 @@ def create_ai_job(
     now = datetime.now(timezone.utc).isoformat()
     document = {
         "id": str(uuid.uuid4()),
+        "delivery_channel": "telegram",
         "chat_id": str(chat_id),
         "user_id": user_id,
         "text": text.strip(),
@@ -1384,6 +1385,7 @@ def create_ai_job_postgres(document: dict[str, Any]) -> None:
     import psycopg
     from psycopg.types.json import Jsonb
 
+    document["delivery_channel"] = "telegram"
     with psycopg.connect(DATABASE_URL) as conn:
         ensure_schema(conn)
         row = conn.execute("select id from training_plans where owner_id = %s and status = 'active' for share",
@@ -1392,8 +1394,8 @@ def create_ai_job_postgres(document: dict[str, Any]) -> None:
         _bind_job_plan(document, plan)
         conn.execute(
             """
-            insert into coach_ai_jobs (id, status, document, created_at)
-            values (%s, %s, %s, %s)
+            insert into coach_ai_jobs (id, status, document, created_at, delivery_channel)
+            values (%s, %s, %s, %s, 'telegram')
             """,
             (document["id"], document["status"], Jsonb(document), document["created_at"]),
         )
@@ -1409,7 +1411,7 @@ def claim_next_ai_job_postgres() -> dict[str, Any] | None:
         with conn.transaction():
             row = conn.execute(
                 """
-                select id, document
+                select id, document, delivery_channel
                 from coach_ai_jobs
                 where status = 'pending'
                    or (status = 'running' and updated_at < now() - interval '15 minutes')
@@ -1423,6 +1425,7 @@ def claim_next_ai_job_postgres() -> dict[str, Any] | None:
             job = row[1]
             if isinstance(job, str):
                 job = json.loads(job)
+            job["delivery_channel"] = row[2]
             job["status"] = "running"
             job["claimed_at"] = now
             conn.execute(
@@ -1452,6 +1455,7 @@ def claim_next_delay_notice_job(*, threshold_seconds: int) -> DelayNoticeClaim |
                     select id
                     from coach_ai_jobs
                     where status in ('pending', 'running')
+                      and delivery_channel = 'telegram'
                       and created_at <= now() - (%s * interval '1 second')
                       and delay_notified_at is null
                       and coalesce(delay_notice_attempts, 0) < %s
@@ -1519,6 +1523,7 @@ def prepare_delay_notice_send(job_id: str, claim_token: str) -> DelayNoticeClaim
             where id = %s
               and delay_notice_claim_token = %s
               and status in ('pending', 'running')
+              and delivery_channel = 'telegram'
               and delay_notified_at is null
               and coalesce(delay_notice_attempts, 0) between 1 and %s
               and delay_notice_claimed_at >= now() - ((%s - %s) * interval '1 second')
@@ -1591,7 +1596,7 @@ def complete_ai_job_postgres(
         ensure_schema(conn)
 
         row = conn.execute(
-            "select document from coach_ai_jobs where id = %s for update",
+            "select document, delivery_channel from coach_ai_jobs where id = %s for update",
             (job_id,),
         ).fetchone()
 
@@ -1602,6 +1607,7 @@ def complete_ai_job_postgres(
 
         if isinstance(job, str):
             job = json.loads(job)
+        job["delivery_channel"] = row[1]
 
         if output_source == 'ollama':
             proposal = create_pending_change(structured_output, job, PostgresProposalRepository(conn))

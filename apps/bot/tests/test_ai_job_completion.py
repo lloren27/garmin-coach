@@ -17,6 +17,17 @@ from app.response_timing import format_late_delivery
 
 
 class AiJobCompletionTests(unittest.TestCase):
+    def test_web_job_with_chat_id_never_notifies_telegram(self):
+        for status in ("completed", "failed"):
+            document = {"id": "web-job", "delivery_channel": "web", "chat_id": "chat-1", "status": status}
+            payload = {"status": status, "notify_telegram": True}
+            payload["answer" if status == "completed" else "error"] = "Resultado privado"
+            with self.subTest(status=status), patch.object(main, "require_sync_secret"), patch.object(
+                main, "complete_ai_job", return_value=document
+            ), patch.object(main, "send_telegram_message", new_callable=AsyncMock) as send:
+                asyncio.run(main.complete_ai_job_endpoint("web-job", payload))
+                send.assert_not_awaited()
+
     def deterministic_payload(self):
         answer = 'No puedo valorar si es seguro hacerla. ¿La molestia continúa?'
         return {'status': 'completed', 'answer': answer, 'output_source': 'deterministic',
@@ -304,6 +315,12 @@ class CompletionTimestampBackendTests(unittest.TestCase):
         self.addCleanup(lambda: conn.execute("DROP SCHEMA " + schema + " CASCADE"))
         conn.execute("SET search_path TO " + schema)
         store.ensure_schema(conn)
+        migration = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "20261204_add_ai_job_delivery_channel.sql"
+        )
+        conn.execute(migration.read_text(encoding="utf-8"))
         database_url = url + "?options=-csearch_path%3D" + schema
 
         with patch.object(store, "DATABASE_URL", database_url), patch.object(

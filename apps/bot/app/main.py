@@ -614,7 +614,8 @@ async def complete_ai_job_endpoint(
 
     chat_id = document.get("chat_id")
 
-    if chat_id and notify_telegram and not document.get('_completion_replayed'):
+    if (document.get("delivery_channel", "telegram") == "telegram"
+            and chat_id and notify_telegram and not document.get('_completion_replayed')):
         if status == "completed" and answer:
             delivery_answer = format_late_delivery(
                 answer,

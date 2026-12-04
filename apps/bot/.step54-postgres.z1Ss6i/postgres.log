@@ -1,0 +1,51 @@
+2026-12-04 11:04:18.339 CET [20532] LOG:  iniciando PostgreSQL 16.15 (Homebrew) on aarch64-apple-darwin27.0.0, compiled by Apple clang version 21.0.0 (clang-2100.3.34.2), 64-bit
+2026-12-04 11:04:18.340 CET [20532] LOG:  escuchando en la dirección IPv4 «127.0.0.1», port 55439
+2026-12-04 11:04:18.340 CET [20532] LOG:  escuchando en el socket Unix «/tmp/.s.PGSQL.55439»
+2026-12-04 11:04:18.343 CET [20535] LOG:  el sistema de bases de datos fue apagado en 2026-12-04 11:04:18 CET
+2026-12-04 11:04:18.346 CET [20532] LOG:  el sistema de bases de datos está listo para aceptar conexiones
+2026-12-04 11:04:30.073 CET [20657] FATAL:  no existe la base de datos «lloren27»
+2026-12-04 11:04:30.809 CET [20693] FATAL:  terminando la conexión debido a que se agotó el tiempo de espera para transacciones abiertas inactivas
+2026-12-04 11:04:31.236 CET [20713] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de candados (locks) en carácter 15
+2026-12-04 11:04:31.236 CET [20713] SENTENCIA:  select * from timeout_probe
+2026-12-04 11:04:31.365 CET [20719] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:04:31.365 CET [20719] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_1"
+2026-12-04 11:04:31.470 CET [20720] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:04:31.470 CET [20720] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_2"
+2026-12-04 11:04:31.598 CET [20753] ERROR:  no se puede ejecutar INSERT en una transacción de sólo lectura
+2026-12-04 11:04:31.598 CET [20753] SENTENCIA:  insert into sync_history (document, received_at) values ('{}', now())
+2026-12-04 11:04:32.316 CET [20905] ERROR:  cancelando la sentencia debido a una petición del usuario
+2026-12-04 11:04:32.316 CET [20905] SENTENCIA:  DECLARE "activity_backfill_scan" CURSOR FOR select document, received_at from sync_history order by received_at, id
+2026-12-04 11:09:18.344 CET [20533] LOG:  empezando checkpoint: time
+2026-12-04 11:11:22.608 CET [20533] LOG:  checkpoint completo: escritos 1227 búfers (7.5%); 1 archivos WAL añadidos, 0 eliminados, 0 reciclados; write=124.195 s, sync=0.001 s, total=124.262 s; archivos sincronizados=0, más largo=0.000 s, promedio=0.000 s; distancia=9148 kB, estimación=9148 kB; lsn=0/1E0CB98, lsn de redo=0/1E0CB60
+2026-12-04 11:13:21.997 CET [24413] FATAL:  no existe la base de datos «lloren27»
+2026-12-04 11:13:45.312 CET [24658] FATAL:  terminando la conexión debido a que se agotó el tiempo de espera para transacciones abiertas inactivas
+2026-12-04 11:13:45.840 CET [24678] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de candados (locks) en carácter 15
+2026-12-04 11:13:45.840 CET [24678] SENTENCIA:  select * from timeout_probe
+2026-12-04 11:13:46.015 CET [24684] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:13:46.015 CET [24684] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_1"
+2026-12-04 11:13:46.126 CET [24685] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:13:46.126 CET [24685] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_2"
+2026-12-04 11:13:46.368 CET [24718] ERROR:  no se puede ejecutar INSERT en una transacción de sólo lectura
+2026-12-04 11:13:46.368 CET [24718] SENTENCIA:  insert into sync_history (document, received_at) values ('{}', now())
+2026-12-04 11:13:47.101 CET [24866] ERROR:  cancelando la sentencia debido a una petición del usuario
+2026-12-04 11:13:47.101 CET [24866] SENTENCIA:  DECLARE "activity_backfill_scan" CURSOR FOR select document, received_at from sync_history order by received_at, id
+2026-12-04 11:14:18.613 CET [20533] LOG:  empezando checkpoint: time
+2026-12-04 11:14:41.696 CET [20533] LOG:  checkpoint completo: escritos 228 búfers (1.4%); 0 archivos WAL añadidos, 0 eliminados, 1 reciclados; write=23.011 s, sync=0.001 s, total=23.083 s; archivos sincronizados=0, más largo=0.000 s, promedio=0.000 s; distancia=3529 kB, estimación=8586 kB; lsn=0/232BDF8, lsn de redo=0/217F088
+2026-12-04 11:19:18.698 CET [20533] LOG:  empezando checkpoint: time
+2026-12-04 11:19:34.417 CET [26691] FATAL:  terminando la conexión debido a que se agotó el tiempo de espera para transacciones abiertas inactivas
+2026-12-04 11:19:34.920 CET [26710] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de candados (locks) en carácter 15
+2026-12-04 11:19:34.920 CET [26710] SENTENCIA:  select * from timeout_probe
+2026-12-04 11:19:35.076 CET [26722] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:19:35.076 CET [26722] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_1"
+2026-12-04 11:19:35.188 CET [26725] ERROR:  cancelando la sentencia debido a que se agotó el tiempo de espera de sentencias
+2026-12-04 11:19:35.188 CET [26725] SENTENCIA:  FETCH FORWARD 25 FROM "timeout_pass_2"
+2026-12-04 11:19:35.351 CET [26759] ERROR:  no se puede ejecutar INSERT en una transacción de sólo lectura
+2026-12-04 11:19:35.351 CET [26759] SENTENCIA:  insert into sync_history (document, received_at) values ('{}', now())
+2026-12-04 11:19:36.167 CET [26907] ERROR:  cancelando la sentencia debido a una petición del usuario
+2026-12-04 11:19:36.167 CET [26907] SENTENCIA:  DECLARE "activity_backfill_scan" CURSOR FOR select document, received_at from sync_history order by received_at, id
+2026-12-04 11:19:51.777 CET [20533] LOG:  checkpoint completo: escritos 327 búfers (2.0%); 0 archivos WAL añadidos, 0 eliminados, 0 reciclados; write=33.054 s, sync=0.001 s, total=33.080 s; archivos sincronizados=0, más largo=0.000 s, promedio=0.000 s; distancia=2094 kB, estimación=7937 kB; lsn=0/2810E40, lsn de redo=0/238AA10
+2026-12-04 11:20:27.708 CET [27212] ERROR:  el nuevo registro para la relación «coach_ai_jobs» viola la restricción «check» «coach_ai_jobs_delay_notice_attempts_nonnegative»
+2026-12-04 11:20:27.708 CET [27212] DETALLE:  La fila que falla contiene (synthetic-f4-2b-pending, pending, {"id": "synthetic-f4-2b-pending", "status": "pending", "chat_id"..., 2026-10-13 14:00:00+02, 2026-12-04 11:20:27.694415+01, null, null, null, -1).
+2026-12-04 11:20:27.708 CET [27212] SENTENCIA:  update coach_ai_jobs set delay_notice_attempts = -1 where id = $1
+2026-12-04 11:24:18.784 CET [20533] LOG:  empezando checkpoint: time
+2026-12-04 11:24:45.542 CET [20533] LOG:  checkpoint completo: escritos 265 búfers (1.6%); 0 archivos WAL añadidos, 0 eliminados, 0 reciclados; write=26.678 s, sync=0.001 s, total=26.759 s; archivos sincronizados=0, más largo=0.000 s, promedio=0.000 s; distancia=4648 kB, estimación=7608 kB; lsn=0/2814B18, lsn de redo=0/2814AE0

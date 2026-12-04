@@ -59,7 +59,7 @@ a{color:inherit}
 .overview,.activity-panel,.source-panel{background:#14242d;border:1px solid #30414b;border-radius:16px}
 .overview{padding:30px}
 .overview-heading,.panel-heading{display:flex;align-items:end;justify-content:space-between;gap:20px}
-.overview h2,.lower-grid h2{font-size:1.45rem;letter-spacing:-.035em;margin:8px 0 0}
+.overview h2,.lower-grid h2{font-size:1.45rem;line-height:1.3;letter-spacing:normal;margin:8px 0 0}
 .overview-meta{color:#9fb3bb;font-size:.9rem}
 .sport-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px}
 .sport-card{min-height:230px;background:#192d37;border:1px solid #35515b;border-radius:13px;padding:23px;display:flex;flex-direction:column}

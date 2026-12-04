@@ -74,7 +74,7 @@ watch(() => [props.activityId, retryCount.value], async ([activityId], _previous
     <div class="page-heading">
       <div>
         <div class="eyebrow">REGISTRO DE ACTIVIDAD</div>
-        <h1 id="detail-title" tabindex="-1">Detalle<span class="accent-dot">.</span></h1>
+        <h1 id="detail-title" tabindex="-1">Detalle</h1>
       </div>
       <button class="secondary-button" type="button" @click="$emit('navigate', 'back')">Volver</button>
     </div>

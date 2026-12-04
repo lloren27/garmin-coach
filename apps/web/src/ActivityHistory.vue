@@ -85,7 +85,7 @@ watch(() => [props.month, props.sport, props.offset, retryCount.value], async ([
     <div class="page-heading">
       <div>
         <div class="eyebrow">TU ENTRENAMIENTO, MES A MES</div>
-        <h1 id="history-title" tabindex="-1">Histórico<span class="accent-dot">.</span></h1>
+        <h1 id="history-title" tabindex="-1">Histórico</h1>
         <p class="intro-copy">Consulta las actividades guardadas y sus totales por deporte.</p>
       </div>
       <button class="secondary-button" type="button" @click="$emit('navigate', '/')">Volver al resumen</button>
@@ -106,7 +106,7 @@ watch(() => [props.month, props.sport, props.offset, retryCount.value], async ([
       <div><span class="section-kicker">ACTIVIDADES</span><strong>{{ page.total }}</strong></div>
       <div v-for="kind in ['running', 'cycling', 'strength', 'swimming', 'other']" :key="kind" class="history-sport-total">
         <span>{{ sportNames[kind] }}</span>
-        <strong>{{ page.sports?.[kind]?.sessions || 0 }} sesiones<span v-if="page.sports?.[kind]?.duration_minutes"> · {{ page.sports[kind].duration_minutes }} min</span><span v-if="kind !== 'strength' && page.sports?.[kind]?.sessions"> · {{ page.sports[kind].distance_km }} km</span></strong>
+        <strong>{{ page.sports?.[kind]?.sessions || 0 }} {{ page.sports?.[kind]?.sessions === 1 ? 'sesión' : 'sesiones' }}<span v-if="page.sports?.[kind]?.duration_minutes"> · {{ page.sports[kind].duration_minutes }} min</span><span v-if="kind !== 'strength' && page.sports?.[kind]?.sessions"> · {{ page.sports[kind].distance_km }} km</span></strong>
       </div>
     </div>
 

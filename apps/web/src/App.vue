@@ -281,7 +281,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <main v-else class="dashboard-layout">
       <div class="dashboard-top">
-        <div><div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div><h1 tabindex="-1">Resumen semanal<span class="accent-dot">.</span></h1><p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia escala.</p></div>
+        <div><div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div><h1 tabindex="-1">Resumen semanal</h1><p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia escala.</p></div>
         <div class="week-control" v-if="dashboard">
           <button aria-label="Semana anterior" @click="loadDashboard(addDays(selectedWeek, -7))">‹</button>
           <span>{{ dateLabel(dashboard.week.start) }} — {{ dateLabel(dashboard.week.end, { day: 'numeric', month: 'long', year: 'numeric' }) }}</span>

@@ -121,7 +121,7 @@ class DelayNoticeLifespanTests(unittest.TestCase):
                     json={
                         "message": {
                             "text": "/help",
-                            "chat": {"id": 12},
+                            "chat": {"id": 12, "type": "private"},
                             "from": {"id": "allowed"},
                         }
                     },

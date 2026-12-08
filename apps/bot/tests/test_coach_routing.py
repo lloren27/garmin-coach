@@ -25,6 +25,14 @@ class _TelegramUpdate:
 
 
 class CoachRoutingTests(unittest.TestCase):
+    def test_group_chat_is_ignored_before_queue_or_reply(self):
+        update = _TelegramUpdate({"text": "/coach hola", "chat": {"id": -99, "type": "group"},
+                                  "from": {"id": 42}})
+        with patch.object(main, "send_telegram_message", new_callable=AsyncMock) as send:
+            asyncio.run(main.telegram_webhook(update))
+        self.queue.assert_not_called()
+        send.assert_not_awaited()
+
     def setUp(self) -> None:
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -78,7 +86,7 @@ class CoachRoutingTests(unittest.TestCase):
                 update = _TelegramUpdate(
                     {
                         **message,
-                        "chat": {"id": 99},
+                        "chat": {"id": 99, "type": "private"},
                         "from": {"id": 42},
                     }
                 )
@@ -105,7 +113,7 @@ class CoachRoutingTests(unittest.TestCase):
 
         update = _TelegramUpdate({
             "document": {"file_id": "pdf-file", "file_name": "test.pdf", "mime_type": "application/pdf"},
-            "chat": {"id": 99},
+            "chat": {"id": 99, "type": "private"},
             "from": {"id": 42},
         })
         with patch.object(main, "create_ai_job", side_effect=create_job), patch.object(

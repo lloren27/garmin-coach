@@ -61,13 +61,14 @@ class StatusTests(unittest.TestCase):
             load.assert_not_called()
             self.assertEqual(main.route_message('/estado extra','u','-10'),'Uso: /estado')
 
-    def test_authorized_webhook_uses_group_scope(self):
+    def test_authorized_webhook_ignores_group_chat(self):
         from unittest.mock import AsyncMock
-        with patch.object(main,'settings',SimpleNamespace(telegram_allowed_user_id='allowed',telegram_bot_token=None)), patch.object(main,'load_operational_documents',return_value=(None,None)), patch.object(main,'load_queue_snapshot',return_value=empty_snapshot(True)) as load, patch.object(main,'send_telegram_message',new_callable=AsyncMock):
+        with patch.object(main,'settings',SimpleNamespace(telegram_allowed_user_id='allowed',telegram_bot_token=None)), patch.object(main,'load_operational_documents',return_value=(None,None)), patch.object(main,'load_queue_snapshot',return_value=empty_snapshot(True)) as load, patch.object(main,'send_telegram_message',new_callable=AsyncMock) as send:
             with TestClient(main.app) as client:
-                response = client.post('/telegram/webhook',json={'message':{'from':{'id':'allowed'},'chat':{'id':-20},'text':'/estado'}})
+                response = client.post('/telegram/webhook',json={'message':{'from':{'id':'allowed'},'chat':{'id':-20,'type':'group'},'text':'/estado'}})
             self.assertEqual(response.status_code,200)
-            self.assertEqual(load.call_args.args[0],'-20')
+            load.assert_not_called()
+            send.assert_not_awaited()
 
     def test_partial_disabled_and_old_provider_success(self):
         payload={'activity_provider_status':{'garmin':{'status':'partial'},'strava':{'status':'disabled'},'zepp':{'status':'ok','records_received':0,'last_success_at':'2026-10-10T10:00:00Z','period_start':'2026-10-09','period_end':'2026-10-10'}}}

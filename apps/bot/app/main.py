@@ -673,6 +673,9 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
     voice = message.get("voice") or message.get("audio")
     telegram_document = message.get("document")
 
+    if chat.get("type") != "private":
+        return {"ok": True}
+
     if settings.telegram_allowed_user_id:
         if str(user.get("id")) != settings.telegram_allowed_user_id:
             return {"ok": True}

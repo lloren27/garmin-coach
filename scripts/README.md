@@ -11,6 +11,8 @@ Utility scripts for local project setup.
   runs a full sync only when needed.
 - `sync_lock.sh`: shares a PID-backed lock between both sync scripts and
   recovers abandoned locks after the owning process exits.
+- Both sync scripts stop a run after 15 minutes (with a 30-second hard-kill
+  grace period) so a stalled provider request cannot hold the shared lock all day.
 - `run_ai_worker.sh`: checks Railway for natural-language jobs and processes
   them locally with Ollama.
 - `install_wattwise_core.py`: clones, builds, and starts wattwise-core locally

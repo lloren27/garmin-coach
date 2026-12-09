@@ -32,6 +32,6 @@ if ! .venv/bin/python -c "import garminconnect, httpx, dotenv" >/dev/null 2>&1; 
   .venv/bin/python -m pip install -r requirements.txt
 fi
 
-.venv/bin/python -m garmin_sync.sync
+/usr/bin/timeout -k 30s 15m .venv/bin/python -m garmin_sync.sync
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Garmin Coach sync finished"

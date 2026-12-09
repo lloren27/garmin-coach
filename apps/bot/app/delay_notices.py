@@ -13,7 +13,7 @@ import httpx
 
 from .config import settings
 from .experience import format_delay_notice
-from . import store
+from . import store, telegram_links
 
 
 logger = logging.getLogger(__name__)
@@ -165,6 +165,14 @@ def run_delay_notice_sweep_once(stop_event: threading.Event | None = None) -> in
                 prepared["job_id"], prepared["claim_token"]
             )
             if prepared is None:
+                continue
+            expected_owner_id = (
+                getattr(settings, "web_sync_owner_id", None)
+                or getattr(settings, "telegram_allowed_user_id", None)
+            )
+            if not telegram_links.is_authorized_telegram_job(
+                prepared, expected_owner_id
+            ):
                 continue
             if not send_delay_notice(prepared["chat_id"], notice):
                 continue

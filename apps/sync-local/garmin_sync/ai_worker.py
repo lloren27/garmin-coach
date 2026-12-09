@@ -14,6 +14,7 @@ from datetime import date as Date
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -190,7 +191,7 @@ def add_week_assessment_context(
     )
     if scope is None:
         return context
-    owner_id = str(job.get("chat_id") or "")
+    owner_id = str(job.get("owner_id") or (job.get("chat_id") if job.get("delivery_channel", "telegram") == "telegram" else "") or "")
     if not owner_id:
         raise ValueError("week assessment job has no owner")
     result = fetch_week_plans(str(job["id"]), scope.monday)
@@ -211,6 +212,14 @@ def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     return response.json()
 
 
+def require_telegram_delivery_authorization(job_id: str) -> None:
+    result = get_json(
+        f"/ai/jobs/{quote(str(job_id), safe='')}/delivery-authorized"
+    )
+    if result.get("authorized") is not True:
+        raise RuntimeError("Telegram delivery authorization denied")
+
+
 def telegram_api(method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is required for voice jobs")
@@ -226,7 +235,9 @@ def telegram_api(method: str, payload: dict[str, Any] | None = None) -> dict[str
     return data
 
 
-def start_telegram_processing_indicator(chat_id: str | None) -> tuple[threading.Event, threading.Thread] | None:
+def start_telegram_processing_indicator(
+    chat_id: str | None, job_id: str | None = None
+) -> tuple[threading.Event, threading.Thread] | None:
     if not chat_id or not TELEGRAM_BOT_TOKEN:
         return None
     stop = threading.Event()
@@ -234,9 +245,11 @@ def start_telegram_processing_indicator(chat_id: str | None) -> tuple[threading.
     def show_typing() -> None:
         while not stop.is_set():
             try:
+                if job_id:
+                    require_telegram_delivery_authorization(job_id)
                 telegram_api("sendChatAction", {"chat_id": str(chat_id), "action": "typing"})
             except Exception:
-                pass
+                break
             stop.wait(TELEGRAM_ACTION_INTERVAL_SECONDS)
 
     thread = threading.Thread(target=show_typing, name="telegram-coach-typing", daemon=True)
@@ -1440,9 +1453,13 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
         return
     transcript = None
     completing = False
-    indicator = (start_telegram_processing_indicator(str(job.get("chat_id") or "") or None)
-                 if telegram_delivery else None)
+    indicator = None
     try:
+        if telegram_delivery:
+            require_telegram_delivery_authorization(job_id)
+            indicator = start_telegram_processing_indicator(
+                str(job.get("chat_id") or "") or None, job_id
+            )
         question = str(job.get("text") or "").strip()
         if job.get("document_file_id"):
             with tempfile.TemporaryDirectory(prefix="garmin-coach-lab-") as tmp:
@@ -1526,12 +1543,14 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
                     if not voice_path:
                         payload["response_mode"] = "text"
                     if voice_path:
+                        require_telegram_delivery_authorization(job_id)
                         caption = delivery_answer
                         needs_text_backup = len(caption) > 1000
                         if needs_text_backup and spoken_note:
                             caption = f"{spoken_note.strip()} Respuesta completa en texto."
                         send_telegram_voice(str(job["chat_id"]), voice_path, caption)
                         if needs_text_backup:
+                            require_telegram_delivery_authorization(job_id)
                             telegram_api(
                                 "sendMessage",
                                 {"chat_id": str(job["chat_id"]), "text": delivery_answer},

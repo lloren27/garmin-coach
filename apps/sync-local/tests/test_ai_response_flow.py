@@ -48,6 +48,18 @@ def ollama_result(answer: str) -> worker.CoachRunResult:
 
 
 class ResponseFlowTests(unittest.TestCase):
+    def test_web_week_assessment_uses_owner_without_chat_id(self):
+        from datetime import date
+        scope = type("Scope", (), {"monday": date(2026, 12, 7), "sunday": date(2026, 12, 13),
+                                     "reference_day": date(2026, 12, 8)})()
+        with patch("garmin_sync.coach_intent.resolve_week_assessment", return_value=scope), \
+             patch.object(worker, "fetch_week_plans", return_value={"plans": []}):
+            result = worker.add_week_assessment_context(
+            "evalúa mi semana", {"id": "web-job", "owner_id": "owner-a", "chat_id": None}, {},
+            now=datetime(2026, 12, 8, tzinfo=timezone.utc),
+            )
+        self.assertEqual(result["week_owner_id"], "owner-a")
+
     @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
     def test_web_voice_job_with_chat_id_never_calls_telegram(self):
         job = {"id": "web-voice", "delivery_channel": "web", "chat_id": "chat",
@@ -86,6 +98,7 @@ class ResponseFlowTests(unittest.TestCase):
         self.tmp = stack.enter_context(tempfile.TemporaryDirectory())
         stack.enter_context(patch.object(worker, "VOICE_DIR", Path(self.tmp)))
         stack.enter_context(patch.object(worker, "fetch_wattwise_context", return_value=None))
+        stack.enter_context(patch.object(worker, "require_telegram_delivery_authorization"))
         stack.enter_context(redirect_stdout(io.StringIO()))
         self.post = stack.enter_context(patch.object(worker, "post_json"))
 
@@ -206,17 +219,63 @@ class ResponseFlowTests(unittest.TestCase):
             worker, "synthesize_voice", return_value=Path("voice.ogg")
         ) as synth, patch.object(
             worker, "send_telegram_voice", side_effect=lambda chat, path, caption: voice_sends.append(caption)
-        ), patch.object(worker, "telegram_api"):
+        ), patch.object(worker, "telegram_api"), patch.object(
+            worker, "require_telegram_delivery_authorization"
+        ) as authorize:
             worker.process_job(
                 {"id": "recent-voice", "text": "¿Qué hago?", "response_mode": "voice",
-                 "chat_id": "chat", "created_at": created_at},
+                 "chat_id": "chat", "delivery_channel": "telegram", "created_at": created_at},
                 {},
             )
 
         self.assertEqual(synth.call_args.args[0], answer)
         self.assertEqual(voice_sends, [answer])
+        authorize.assert_any_call("recent-voice")
         self.assertEqual(self.post.call_args.args[1]["answer"], answer)
         self.assertFalse(self.post.call_args.args[1]["notify_telegram"])
+
+    @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
+    def test_revoked_voice_job_is_blocked_before_direct_telegram_send(self):
+        with patch.object(worker, "call_ollama", return_value=ollama_result("Private answer")) as model, \
+             patch.object(worker, "synthesize_voice", return_value=Path("voice.ogg")), \
+             patch.object(worker, "require_telegram_delivery_authorization",
+                          side_effect=RuntimeError("delivery authorization denied")), \
+             patch.object(worker, "send_telegram_voice") as send_voice, \
+             patch.object(worker, "telegram_api") as telegram:
+            with self.assertRaisesRegex(RuntimeError, "authorization denied"):
+                worker.process_job(
+                    {"id": "revoked-voice", "delivery_channel": "telegram", "owner_id": "owner-a",
+                     "user_id": "telegram-user", "text": "¿Qué hago?", "response_mode": "voice",
+                     "chat_id": "chat", "created_at": datetime.now(timezone.utc).isoformat()},
+                    {},
+                )
+
+        send_voice.assert_not_called()
+        telegram.assert_not_called()
+        model.assert_not_called()
+        self.assertEqual(self.post.call_args.args[1]["status"], "failed")
+        self.assertIn("authorization denied", self.post.call_args.args[1]["error"])
+
+    @patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", False)
+    def test_voice_revoked_during_generation_has_no_direct_delivery(self):
+        with patch.object(worker, "call_ollama", return_value=ollama_result("Private answer")), \
+             patch.object(worker, "synthesize_voice", return_value=Path("voice.ogg")), \
+             patch.object(worker, "require_telegram_delivery_authorization",
+                          side_effect=[None, RuntimeError("delivery authorization denied")]) as authorize, \
+             patch.object(worker, "start_telegram_processing_indicator", return_value=None), \
+             patch.object(worker, "send_telegram_voice") as send_voice, \
+             patch.object(worker, "telegram_api") as telegram:
+            worker.process_job(
+                {"id": "revoked-during-generation", "delivery_channel": "telegram",
+                 "text": "¿Qué hago?", "response_mode": "voice", "chat_id": "chat",
+                 "created_at": datetime.now(timezone.utc).isoformat()},
+                {},
+            )
+        self.assertEqual(authorize.call_count, 2)
+        send_voice.assert_not_called()
+        telegram.assert_not_called()
+        self.assertNotEqual(self.post.call_args.args[1].get("response_mode"), "voice")
+        self.assertNotEqual(self.post.call_args.args[1].get("notify_telegram"), False)
 
     def test_long_late_voice_caption_and_text_backup_keep_full_answer(self):
         answer = "R" * 3500

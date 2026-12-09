@@ -56,6 +56,9 @@ class DelayNoticeClaim(TypedDict):
     claimed_at: datetime
     claim_token: str
     factual_scope: str | None
+    delivery_channel: str
+    owner_id: str | None
+    user_id: str | None
 
 
 def save_sync(payload: dict[str, Any]) -> dict[str, Any]:
@@ -442,6 +445,7 @@ def create_ai_job(
     response_mode: str = "text",
     required_engine: str | None = None,
     factual_scope: str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     if required_engine not in (None, "v3"):
         raise ValueError("unsupported required_engine")
@@ -453,6 +457,7 @@ def create_ai_job(
         "id": str(uuid.uuid4()),
         "delivery_channel": "telegram",
         "chat_id": str(chat_id),
+        "owner_id": str(owner_id or chat_id),
         "user_id": user_id,
         "text": text.strip(),
         "audio_file_id": audio_file_id,
@@ -483,7 +488,7 @@ def create_ai_job(
         create_ai_job_postgres(document)
         return document
 
-    _bind_job_plan(document, load_active_training_plan(str(chat_id)))
+    _bind_job_plan(document, load_active_training_plan(document["owner_id"]))
     jobs = load_ai_jobs_file()
     jobs.append(document)
     save_ai_jobs_file(jobs)
@@ -493,7 +498,7 @@ def create_ai_job(
 def _bind_job_plan(job, plan):
     requested = requests_plan_change(job['text']) and not job.get('document_file_id')
     job.update({
-        'owner_id': job['chat_id'],
+        'owner_id': job.get('owner_id') or job['chat_id'],
         'interaction_mode': 'PLAN_CHANGE' if requested else 'ANALYZE',
         'requested_change_proposal': bool(requested and plan),
         'plan_id': plan['id'] if plan else None,
@@ -506,7 +511,7 @@ def prepare_proposal_context(job, sources):
     """Return one effective permission; persist generation sources for validation."""
     def prepare(current, repo):
         plan = repo.read_plan(current.get('plan_id'))
-        effective = allowed_now(current, plan)
+        effective = current.get('delivery_channel', 'telegram') == 'telegram' and allowed_now(current, plan)
         current['proposal_execution_allowed'] = effective
         current['proposal_evidence_sources'] = sorted(sources)
         return {'training_plan': plan, 'change_proposal_allowed_now': effective}
@@ -608,6 +613,25 @@ def claim_next_ai_job() -> dict[str, Any] | None:
     if claimed:
         save_ai_jobs_file(jobs)
     return claimed
+
+
+def load_ai_job(job_id: str) -> dict[str, Any] | None:
+    if DATABASE_URL:
+        import psycopg
+
+        with psycopg.connect(DATABASE_URL) as conn:
+            row = conn.execute(
+                "select document, delivery_channel from coach_ai_jobs where id = %s",
+                (job_id,),
+            ).fetchone()
+        if not row:
+            return None
+        job = row[0]
+        if isinstance(job, str):
+            job = json.loads(job)
+        job["delivery_channel"] = row[1]
+        return job
+    return next((job for job in load_ai_jobs_file() if job.get("id") == job_id), None)
 
 
 def load_ai_jobs_file() -> list[dict[str, Any]]:
@@ -1394,7 +1418,7 @@ def create_ai_job_postgres(document: dict[str, Any]) -> None:
     with psycopg.connect(DATABASE_URL) as conn:
         ensure_schema(conn)
         row = conn.execute("select id from training_plans where owner_id = %s and status = 'active' for share",
-                           (document['chat_id'],)).fetchone()
+                           (document['owner_id'],)).fetchone()
         plan = PostgresProposalRepository(conn).read_plan(row[0]) if row else None
         _bind_job_plan(document, plan)
         conn.execute(
@@ -1486,7 +1510,10 @@ def claim_next_delay_notice_job(*, threshold_seconds: int) -> DelayNoticeClaim |
                           job.created_at,
                           job.delay_notice_claimed_at,
                           job.delay_notice_claim_token,
-                          job.document->>'factual_scope'
+                          job.document->>'factual_scope',
+                          job.delivery_channel,
+                          job.document->>'owner_id',
+                          job.document->>'user_id'
                 """,
                 (
                     threshold_seconds,
@@ -1506,6 +1533,9 @@ def claim_next_delay_notice_job(*, threshold_seconds: int) -> DelayNoticeClaim |
         "claimed_at": row[4],
         "claim_token": row[5],
         "factual_scope": row[6],
+        "delivery_channel": row[7],
+        "owner_id": row[8],
+        "user_id": row[9],
     }
 
 
@@ -1523,7 +1553,10 @@ def prepare_delay_notice_send(job_id: str, claim_token: str) -> DelayNoticeClaim
                    created_at,
                    delay_notice_claimed_at,
                    delay_notice_claim_token,
-                   document->>'factual_scope'
+                   document->>'factual_scope',
+                   delivery_channel,
+                   document->>'owner_id',
+                   document->>'user_id'
             from coach_ai_jobs
             where id = %s
               and delay_notice_claim_token = %s
@@ -1554,6 +1587,9 @@ def prepare_delay_notice_send(job_id: str, claim_token: str) -> DelayNoticeClaim
         "claimed_at": row[4],
         "claim_token": row[5],
         "factual_scope": row[6],
+        "delivery_channel": row[7],
+        "owner_id": row[8],
+        "user_id": row[9],
     }
 
 

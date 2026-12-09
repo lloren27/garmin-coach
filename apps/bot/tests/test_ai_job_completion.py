@@ -17,6 +17,13 @@ from app.response_timing import format_late_delivery
 
 
 class AiJobCompletionTests(unittest.TestCase):
+    def setUp(self):
+        authorization = patch.object(
+            main.telegram_links, "is_authorized_telegram_job", return_value=True
+        )
+        authorization.start()
+        self.addCleanup(authorization.stop)
+
     def test_web_job_with_chat_id_never_notifies_telegram(self):
         for status in ("completed", "failed"):
             document = {"id": "web-job", "delivery_channel": "web", "chat_id": "chat-1", "status": status}

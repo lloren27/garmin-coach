@@ -123,6 +123,7 @@ class WeeklyContextTests(unittest.TestCase):
              patch.object(worker, "fetch_wattwise_context", return_value=None), \
              patch.object(worker, "fetch_week_plans", return_value=week_payload()) as fetch, \
              patch.object(worker, "call_coach", return_value=result) as call, \
+             patch.object(worker, "require_telegram_delivery_authorization"), \
              patch.object(worker, "complete_coach_job"), \
              patch.object(worker, "start_telegram_processing_indicator", return_value=None), \
              patch.object(worker, "stop_telegram_processing_indicator"), \

@@ -12,6 +12,7 @@ class ProposalBoundaryTests(unittest.TestCase):
             seen.append(body.copy())
             raise httpx.ReadTimeout('ack lost')
         with patch.object(worker, 'post_json', side_effect=post), \
+             patch.object(worker, 'require_telegram_delivery_authorization'), \
              patch.object(worker, 'start_telegram_processing_indicator', return_value=None), \
              patch.object(worker, 'stop_telegram_processing_indicator'), \
              patch.object(worker, 'fetch_wattwise_context', return_value=None), \

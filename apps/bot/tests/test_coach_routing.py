@@ -25,6 +25,25 @@ class _TelegramUpdate:
 
 
 class CoachRoutingTests(unittest.TestCase):
+    def test_webhook_uses_linked_owner_for_telegram_job(self):
+        update = _TelegramUpdate({"text": "/coach analiza mi carrera", "chat": {"id": 99, "type": "private"},
+                                  "from": {"id": 42}})
+        with patch("app.telegram_links.resolve_telegram_owner", return_value="owner-a") as resolve, \
+             patch.object(main, "send_telegram_message", new_callable=AsyncMock):
+            asyncio.run(main.telegram_webhook(update))
+        resolve.assert_called_once_with("42")
+        self.assertEqual(self.queue.call_args.kwargs["chat_id"], "99")
+        self.assertEqual(self.queue.call_args.kwargs["owner_id"], "owner-a")
+
+    def test_webhook_without_active_link_does_not_queue(self):
+        update = _TelegramUpdate({"text": "/coach hola", "chat": {"id": 99, "type": "private"},
+                                  "from": {"id": 42}})
+        with patch.object(main.telegram_links, "resolve_telegram_owner", return_value=None), \
+             patch.object(main, "send_telegram_message", new_callable=AsyncMock) as send:
+            asyncio.run(main.telegram_webhook(update))
+        self.queue.assert_not_called()
+        self.assertIn("no está vinculada", send.await_args.args[1])
+
     def test_group_chat_is_ignored_before_queue_or_reply(self):
         update = _TelegramUpdate({"text": "/coach hola", "chat": {"id": -99, "type": "group"},
                                   "from": {"id": 42}})
@@ -39,6 +58,7 @@ class CoachRoutingTests(unittest.TestCase):
         for name in ("load_sync", "load_profile", "load_wattwise", "load_strength_state"):
             stack.enter_context(patch.object(main, name, return_value={}))
         self.queue = stack.enter_context(patch.object(main, "create_ai_job", return_value={"id": "job"}))
+        stack.enter_context(patch.object(main.telegram_links, "resolve_telegram_owner", return_value="chat"))
 
     def test_free_text_and_coach_questions_enter_the_queue(self) -> None:
         for text in ("/coach ¿Qué hago mañana?", "¿Qué hago mañana?"):
@@ -262,7 +282,7 @@ class CoachRoutingTests(unittest.TestCase):
     def test_job_context_includes_only_applied_lab_tests(self) -> None:
         self.enterContext(patch.object(main, 'prepare_proposal_context', return_value={
             'training_plan': None, 'change_proposal_allowed_now': False}))
-        with patch.object(main, "require_sync_secret"), patch.object(main, "claim_next_ai_job", return_value={"id": "job", "text": "¿Qué hago?"}), patch.object(main, "load_checkins", return_value=[]), patch.object(main, "load_sync_history", return_value=[]) as history, patch.object(main, "load_lab_tests", return_value=[{"id": "a", "status": "applied", "extracted": {"max_hr": 180}, "source": {"file_id": "private"}}, {"id": "b", "status": "pending"}]):
+        with patch.object(main, "require_sync_secret"), patch.object(main.telegram_links, "is_authorized_telegram_job", return_value=True), patch.object(main, "claim_next_ai_job", return_value={"id": "job", "text": "¿Qué hago?"}), patch.object(main, "load_checkins", return_value=[]), patch.object(main, "load_sync_history", return_value=[]) as history, patch.object(main, "load_lab_tests", return_value=[{"id": "a", "status": "applied", "extracted": {"max_hr": 180}, "source": {"file_id": "private"}}, {"id": "b", "status": "pending"}]):
             result = main.next_ai_job()
             history.assert_called_once_with(28)
             tests = result["context"]["lab_tests"]

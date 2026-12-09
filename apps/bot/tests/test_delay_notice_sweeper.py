@@ -112,6 +112,8 @@ class DelayNoticeLifespanTests(unittest.TestCase):
         ), patch.object(main, "missing_delay_notice_columns", return_value=()), patch.object(
             delay_notices, "run_delay_notice_sweep_once", side_effect=blocking_sweep
         ), patch.object(main, "create_ai_job", return_value={"id": "synthetic"}), patch.object(
+            main.telegram_links, "resolve_telegram_owner", return_value="12"
+        ), patch.object(
             main, "send_telegram_message", new_callable=AsyncMock
         ) as send:
             with TestClient(main.app) as client:
@@ -135,10 +137,21 @@ class DelayNoticeLifespanTests(unittest.TestCase):
 
 
 class DelayNoticeSweepTests(unittest.TestCase):
+    def setUp(self):
+        authorization = patch.object(
+            delay_notices.telegram_links,
+            "resolve_telegram_owner",
+            return_value="owner-a",
+        )
+        authorization.start()
+        self.addCleanup(authorization.stop)
+
     def settings(self, threshold="120", token="test-token"):
         return SimpleNamespace(
             coach_delay_notice_seconds=threshold,
             telegram_bot_token=token,
+            web_sync_owner_id="owner-a",
+            telegram_allowed_user_id="telegram-user",
         )
 
     def claim(self, job_id):
@@ -146,12 +159,15 @@ class DelayNoticeSweepTests(unittest.TestCase):
 
         return {
             "job_id": job_id,
-            "chat_id": "synthetic-chat",
+            "chat_id": "telegram-user",
             "source_kind": "text",
             "created_at": datetime.now(timezone.utc),
             "claimed_at": datetime.now(timezone.utc),
             "claim_token": f"token-{job_id}",
             "factual_scope": "today",
+            "delivery_channel": "telegram",
+            "owner_id": "owner-a",
+            "user_id": "telegram-user",
         }
 
     def test_stop_signal_is_checked_before_each_claim(self):
@@ -197,6 +213,24 @@ class DelayNoticeSweepTests(unittest.TestCase):
         ), patch.object(store, "mark_delay_notice_sent", return_value=True):
             self.assertEqual(delay_notices.run_delay_notice_sweep_once(), 1)
         self.assertEqual(format_notice.call_args.args[0]["factual_scope"], "today")
+
+    def test_revoked_link_prevents_delay_notice_delivery(self):
+        claim = self.claim("revoked-job")
+        with patch.object(delay_notices, "settings", self.settings()), patch.object(
+            store, "DATABASE_URL", "postgresql://local/test"
+        ), patch.object(store, "claim_next_delay_notice_job", side_effect=[claim, None]), patch.object(
+            store, "prepare_delay_notice_send", return_value=claim
+        ), patch.object(store, "load_sync", return_value={}), patch.object(
+            delay_notices, "format_delay_notice", return_value="private notice"
+        ), patch.object(
+            delay_notices.telegram_links, "resolve_telegram_owner", return_value=None
+        ), patch.object(delay_notices, "send_delay_notice") as send, patch.object(
+            store, "mark_delay_notice_sent"
+        ) as mark:
+            result = delay_notices.run_delay_notice_sweep_once()
+        self.assertEqual(result, 0)
+        send.assert_not_called()
+        mark.assert_not_called()
 
     def test_large_slow_batch_claims_and_finishes_one_job_at_a_time(self):
         events = []
@@ -447,6 +481,9 @@ class ConcurrentDelayNoticeSweepTests(unittest.TestCase):
                                 "id": job_id,
                                 "status": "pending",
                                 "chat_id": f"chat-{job_id}",
+                                "delivery_channel": "telegram",
+                                "owner_id": "owner-a",
+                                "user_id": "telegram-user",
                                 "source_kind": "text",
                             }),
                         ),
@@ -462,11 +499,14 @@ class ConcurrentDelayNoticeSweepTests(unittest.TestCase):
                 return delay_notices.run_delay_notice_sweep_once()
 
             with patch.object(delay_notices, "settings", SimpleNamespace(
-                coach_delay_notice_seconds="120", telegram_bot_token="fake-token"
+                coach_delay_notice_seconds="120", telegram_bot_token="fake-token",
+                web_sync_owner_id="owner-a", telegram_allowed_user_id="telegram-user",
             )), patch.object(store, "DATABASE_URL", database_url), patch.object(
                 store, "load_sync", return_value=None
             ), patch.object(delay_notices, "format_delay_notice", return_value="notice"), patch.object(
                 delay_notices, "send_delay_notice", side_effect=send
+            ), patch.object(
+                delay_notices.telegram_links, "is_authorized_telegram_job", return_value=True
             ):
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     results = list(pool.map(lambda _: run_sweep(), range(2)))

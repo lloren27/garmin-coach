@@ -235,13 +235,17 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 <template>
   <div class="app-shell">
     <header class="site-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>GARMIN <strong>COACH</strong></span></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>trAIner</span>
+      </div>
       <div class="header-right" v-if="account">
         <nav class="app-nav" aria-label="Navegación principal">
-          <a href="/" :aria-current="route.name === 'dashboard' ? 'page' : null" @click.prevent="navigateTo('/')">Resumen</a>
-          <a :href="historyNavigation()" :aria-current="route.name === 'history' || (route.name === 'detail' && route.fromHistory) ? 'page' : null" @click.prevent="navigateTo(historyNavigation())">Histórico</a>
+          <a href="/" :aria-current="route.name === 'dashboard' ? 'page' : null"
+            @click.prevent="navigateTo('/')">Resumen</a>
+          <a :href="historyNavigation()"
+            :aria-current="route.name === 'history' || (route.name === 'detail' && route.fromHistory) ? 'page' : null"
+            @click.prevent="navigateTo(historyNavigation())">Histórico</a>
         </nav>
-        <span class="private-label">Área privada</span><button class="text-button" @click="logout">Cerrar sesión</button>
+        <button class="text-button" @click="logout">Cerrar sesión</button>
       </div>
       <span v-else class="private-label">Tu espacio de entrenamiento</span>
     </header>
@@ -250,7 +254,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
       <section class="login-intro">
         <div class="eyebrow">ENTRENA CON PERSPECTIVA</div>
         <h1>Cada sesión<br><em>cuenta.</em></h1>
-        <p>Un lugar para entender tu semana de carrera, ciclismo y fuerza. Tus datos y tu coach, cuando los necesites.</p>
+        <p>Un lugar para entender tu semana de carrera, ciclismo y fuerza. Tus datos y tu coach, cuando los necesites.
+        </p>
         <div class="sport-track" aria-hidden="true"><span>CARRERA</span><span>CICLISMO</span><span>FUERZA</span></div>
       </section>
       <section class="login-panel">
@@ -262,9 +267,11 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
             <label for="email">Correo electrónico</label>
             <input id="email" v-model="email" type="email" autocomplete="username" required placeholder="tu@email.com">
             <label for="password">Contraseña</label>
-            <input id="password" v-model="password" type="password" autocomplete="current-password" required placeholder="Tu contraseña">
+            <input id="password" v-model="password" type="password" autocomplete="current-password" required
+              placeholder="Tu contraseña">
             <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-            <button class="primary-button" type="submit" :disabled="submitting">{{ submitting ? 'Entrando…' : 'Acceder' }}</button>
+            <button class="primary-button" type="submit" :disabled="submitting">{{ submitting ? 'Entrando…' : 'Acceder'
+            }}</button>
           </form>
           <div class="login-foot">Solo tú puedes ver tus entrenamientos.</div>
         </div>
@@ -272,7 +279,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
     </main>
 
     <main v-else-if="route.name === 'history'" :key="routeKey" class="dashboard-layout">
-      <ActivityHistory :month="route.month" :sport="route.sport" :offset="route.offset" @navigate="handleNavigate" @unauthorized="clearSession" />
+      <ActivityHistory :month="route.month" :sport="route.sport" :offset="route.offset" @navigate="handleNavigate"
+        @unauthorized="clearSession" />
     </main>
 
     <main v-else-if="route.name === 'detail'" :key="routeKey" class="dashboard-layout">
@@ -281,11 +289,20 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <main v-else class="dashboard-layout">
       <div class="dashboard-top">
-        <div><div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div><h1 tabindex="-1">Resumen semanal</h1><p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia escala.</p></div>
+        <div>
+          <div class="eyebrow">TU ENTRENAMIENTO EN CONTEXTO</div>
+          <h1 tabindex="-1">Resumen semanal</h1>
+          <p class="intro-copy">Correr, pedalear y ganar fuerza. Todo en una misma vista, cada deporte en su propia
+            escala.</p>
+        </div>
         <div class="week-control" v-if="dashboard">
           <button aria-label="Semana anterior" @click="loadDashboard(addDays(selectedWeek, -7))">‹</button>
-          <span>{{ dateLabel(dashboard.week.start) }} — {{ dateLabel(dashboard.week.end, { day: 'numeric', month: 'long', year: 'numeric' }) }}</span>
-          <button aria-label="Semana siguiente" :disabled="dashboard.week.in_progress" @click="loadDashboard(addDays(selectedWeek, 7))">›</button>
+          <span>{{ dateLabel(dashboard.week.start) }} — {{ dateLabel(dashboard.week.end, {
+            day: 'numeric', month:
+              'long', year: 'numeric'
+          }) }}</span>
+          <button aria-label="Semana siguiente" :disabled="dashboard.week.in_progress"
+            @click="loadDashboard(addDays(selectedWeek, 7))">›</button>
         </div>
       </div>
       <p v-if="error" role="alert" class="page-error">{{ error }}</p>
@@ -294,27 +311,67 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
         <div class="status-strip">
           <span class="week-badge">{{ dashboard.week.in_progress ? 'Semana en curso' : 'Semana completa' }}</span>
           <span v-if="dashboard.week.today_incomplete">El día de hoy aún puede cambiar</span>
-          <span class="sync-status" :class="dashboard.data_status">{{ dashboard.data_status === 'fresh' ? 'Sincronización recibida recientemente' : dashboard.data_status === 'stale' ? 'Datos pendientes de actualizar' : 'Frescura desconocida' }} · Última sincronización recibida: {{ dateTimeLabel(dashboard.last_sync_at) }}</span>
+          <span class="sync-status" :class="dashboard.data_status">{{ dashboard.data_status === 'fresh' ?
+            'Sincronización recibida recientemente' : dashboard.data_status === 'stale' ? 'Datos pendientes de
+            actualizar' : 'Frescura desconocida' }} · Última sincronización recibida: {{
+              dateTimeLabel(dashboard.last_sync_at) }}</span>
         </div>
-        <p v-if="dashboard.totals_provisional" role="status" class="conflict-warning">Hay actividades con coincidencias pendientes; los totales pueden incluir duplicados.</p>
+        <p v-if="dashboard.totals_provisional" role="status" class="conflict-warning">Hay actividades con coincidencias
+          pendientes; los totales pueden incluir duplicados.</p>
         <section class="overview" aria-label="Resumen de la semana">
-          <div class="overview-heading"><div><span class="section-kicker">LA SEMANA EN NÚMEROS</span><h2>Tu esfuerzo, de un vistazo</h2></div><span class="overview-meta">{{ totalSessions }} sesiones · {{ Math.round(totalMinutes / 60 * 10) / 10 }} h</span></div>
+          <div class="overview-heading">
+            <div><span class="section-kicker">LA SEMANA EN NÚMEROS</span>
+              <h2>Tu esfuerzo, de un vistazo</h2>
+            </div><span class="overview-meta">{{ totalSessions }} sesiones · {{ Math.round(totalMinutes / 60 * 10) / 10
+            }} h</span>
+          </div>
           <div class="sport-grid">
             <article v-for="sport in sportOrder" :key="sport" class="sport-card" :class="sport">
-              <div class="sport-card-top"><span class="sport-symbol">{{ sport === 'running' ? '↗' : sport === 'cycling' ? '◉' : '✳' }}</span><span class="sport-index">{{ sportNames[sport] }}</span></div>
-              <div class="sport-card-main"><span class="sport-number">{{ dashboard.sports[sport].sessions }}</span><span class="sport-unit">{{ dashboard.sports[sport].sessions === 1 ? 'sesión' : 'sesiones' }}</span></div>
+              <div class="sport-card-top"><span class="sport-symbol">{{ sport === 'running' ? '↗' : sport === 'cycling'
+                ? '◉' : '✳' }}</span><span class="sport-index">{{ sportNames[sport] }}</span></div>
+              <div class="sport-card-main"><span class="sport-number">{{ dashboard.sports[sport].sessions }}</span><span
+                  class="sport-unit">{{ dashboard.sports[sport].sessions === 1 ? 'sesión' : 'sesiones' }}</span></div>
               <p>{{ sportSubtitles[sport] }}</p>
-              <div class="sport-card-footer"><strong>{{ dashboard.sports[sport].duration_minutes }} min</strong><strong v-if="sport !== 'strength'">{{ dashboard.sports[sport].distance_km }} km</strong></div>
+              <div class="sport-card-footer"><strong>{{ dashboard.sports[sport].duration_minutes }} min</strong><strong
+                  v-if="sport !== 'strength'">{{ dashboard.sports[sport].distance_km }} km</strong></div>
             </article>
           </div>
         </section>
         <div class="lower-grid">
-          <section class="activity-panel"><div class="panel-heading"><div><span class="section-kicker">REGISTRO DE ACTIVIDAD</span><h2>Sesiones de la semana</h2></div><span class="count-pill">{{ dashboard.activities.length }}</span></div>
+          <section class="activity-panel">
+            <div class="panel-heading">
+              <div><span class="section-kicker">REGISTRO DE ACTIVIDAD</span>
+                <h2>Sesiones de la semana</h2>
+              </div><span class="count-pill">{{ dashboard.activities.length }}</span>
+            </div>
             <p v-if="!dashboard.activities.length" class="empty-state">No hay sesiones registradas en esta semana.</p>
-            <ul v-else class="activity-list"><li v-for="activity in dashboard.activities" :key="activity.id"><a class="activity-row dashboard-activity-row" :href="activityHref(activity.id)" @click.prevent="navigateTo(activityHref(activity.id))"><span class="activity-sport" :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span><span class="activity-date">{{ dateLabel(activity.date, { weekday: 'short', day: 'numeric', month: 'short' }) }}</span><span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' : `${activity.duration_minutes} min` }}<span v-if="activity.sport !== 'strength' && activity.distance_km != null"> · {{ activity.distance_km }} km</span></span><span class="row-arrow" aria-hidden="true">›</span></a></li></ul>
+            <ul v-else class="activity-list">
+              <li v-for="activity in dashboard.activities" :key="activity.id"><a
+                  class="activity-row dashboard-activity-row" :href="activityHref(activity.id)"
+                  @click.prevent="navigateTo(activityHref(activity.id))"><span class="activity-sport"
+                    :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span><span
+                    class="activity-date">{{ dateLabel(activity.date, {
+                      weekday: 'short', day: 'numeric', month: 'short'
+                    }) }}</span><span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' :
+                      `${activity.duration_minutes} min` }}<span
+                      v-if="activity.sport !== 'strength' && activity.distance_km != null"> · {{ activity.distance_km }}
+                      km</span></span><span class="row-arrow" aria-hidden="true">›</span></a></li>
+            </ul>
           </section>
-          <section class="source-panel"><div class="panel-heading"><div><span class="section-kicker">ORIGEN DE LOS DATOS</span><h2>Estado de las fuentes</h2></div></div>
-            <div v-for="kind in ['activity', 'wellness']" :key="kind" class="source-group"><h3>{{ kind === 'activity' ? 'Actividades' : 'Bienestar' }}</h3><p v-if="!Object.keys(dashboard.providers[kind]).length" class="source-empty">Sin información del proveedor</p><div v-for="(provider, name) in dashboard.providers[kind]" :key="name" class="source-row"><span class="source-name">{{ name }}</span><span class="source-detail">{{ provider.status }}<small>Último dato: {{ dateTimeLabel(provider.last_success_at) }}</small></span></div></div>
+          <section class="source-panel">
+            <div class="panel-heading">
+              <div><span class="section-kicker">ORIGEN DE LOS DATOS</span>
+                <h2>Estado de las fuentes</h2>
+              </div>
+            </div>
+            <div v-for="kind in ['activity', 'wellness']" :key="kind" class="source-group">
+              <h3>{{ kind === 'activity' ? 'Actividades' : 'Bienestar' }}</h3>
+              <p v-if="!Object.keys(dashboard.providers[kind]).length" class="source-empty">Sin información del
+                proveedor</p>
+              <div v-for="(provider, name) in dashboard.providers[kind]" :key="name" class="source-row"><span
+                  class="source-name">{{ name }}</span><span class="source-detail">{{ provider.status }}<small>Último
+                    dato: {{ dateTimeLabel(provider.last_success_at) }}</small></span></div>
+            </div>
           </section>
         </div>
       </template>

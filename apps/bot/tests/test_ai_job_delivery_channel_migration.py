@@ -57,7 +57,7 @@ class DeliveryChannelMigrationTests(unittest.TestCase):
                     completed = store.complete_ai_job_postgres("web-job", "completed", "privado", None)
                     self.assertEqual(completed["delivery_channel"], "web")
                     from datetime import datetime, timezone
-                    new_job = {"id": "new-telegram", "chat_id": "chat", "text": "hola",
+                    new_job = {"id": "new-telegram", "owner_id": "owner-a", "chat_id": "chat", "text": "hola",
                                "status": "pending", "created_at": datetime.now(timezone.utc).isoformat(),
                                "delivery_channel": "web"}
                     store.create_ai_job_postgres(new_job)

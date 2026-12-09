@@ -80,12 +80,14 @@ from .queue_status import empty_snapshot
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
+from . import telegram_links
 from .store import (
     claim_next_ai_job,
     complete_ai_job,
     complete_sync_request,
     create_ai_job,
     discard_lab_test,
+    load_ai_job,
     load_checkins,
     load_lab_tests,
     load_pending_lab_test,
@@ -416,13 +418,28 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     job = claim_next_ai_job()
     if not job:
         return {"job": None}
+    initial_owner = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    channel = job.get("delivery_channel", "telegram")
+    if channel == "telegram":
+        if not telegram_links.is_authorized_telegram_job(job, initial_owner):
+            raise HTTPException(status_code=403, detail="Telegram job link is not active for its owner")
+        owner_id = str(job.get("owner_id") or initial_owner)
+    elif channel == "web":
+        owner_id = str(job.get("owner_id") or "").strip()
+        if (
+            not initial_owner
+            or owner_id != initial_owner
+            or job.get("chat_id") is not None
+        ):
+            raise HTTPException(status_code=403, detail="Web job owner or delivery target is invalid")
+    else:
+        raise HTTPException(status_code=403, detail="Job owner cannot access global coach sources")
     sync = load_sync()
     profile = load_profile()
     checkins = load_checkins(5)
     history = load_sync_history(28)
     wattwise = load_wattwise()
     strength_state = load_strength_state()
-    owner_id = str(job.get("chat_id") or job.get("user_id") or "telegram")
     sources = {'backend'}
     for name, value in [('garmin', sync), ('profile', profile), ('checkin', checkins),
                         ('wattwise', wattwise), ('strength', strength_state)]:
@@ -476,6 +493,21 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
             "strength_owner_id": owner_id,
             "training_plan": training_plan,
         },
+    }
+
+
+@app.get("/ai/jobs/{job_id}/delivery-authorized")
+def ai_job_delivery_authorized(
+    job_id: str,
+    x_sync_secret: str | None = Header(default=None),
+) -> dict[str, bool]:
+    require_sync_secret(x_sync_secret)
+    job = load_ai_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+    initial_owner = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    return {
+        "authorized": telegram_links.is_authorized_telegram_job(job, initial_owner)
     }
 
 
@@ -614,7 +646,10 @@ async def complete_ai_job_endpoint(
 
     chat_id = document.get("chat_id")
 
+    initial_owner = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    delivery_authorized = telegram_links.is_authorized_telegram_job(document, initial_owner)
     if (document.get("delivery_channel", "telegram") == "telegram"
+            and delivery_authorized
             and chat_id and notify_telegram and not document.get('_completion_replayed')):
         if status == "completed" and answer:
             delivery_answer = format_late_delivery(
@@ -685,6 +720,14 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
         return {"ok": True}
 
     user_id = str(user.get("id")) if user.get("id") else None
+    owner_id = telegram_links.resolve_telegram_owner(user_id) if user_id else None
+    if not owner_id:
+        await send_telegram_message(chat_id, "Tu cuenta de Telegram no está vinculada a una cuenta activa.")
+        return {"ok": True}
+    initial_owner = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    if (initial_owner and owner_id != initial_owner) or (not initial_owner and store.DATABASE_URL):
+        await send_telegram_message(chat_id, "El contexto del coach aún no está disponible para esta cuenta.")
+        return {"ok": True}
     if telegram_document and telegram_document.get("file_id"):
         if not is_supported_lab_test_document(telegram_document):
             response = "Documento no soportado. Para pruebas de esfuerzo usa PDF o DOCX con /prueba_esfuerzo."
@@ -692,6 +735,7 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
             document = create_ai_job(
                 chat_id=str(chat_id),
                 user_id=user_id,
+                owner_id=owner_id,
                 text=caption,
                 document_file_id=str(telegram_document.get("file_id")),
                 document_unique_id=str(telegram_document.get("file_unique_id")) if telegram_document.get("file_unique_id") else None,
@@ -706,6 +750,7 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
         document = create_ai_job(
             chat_id=str(chat_id),
             user_id=user_id,
+            owner_id=owner_id,
             text=(message.get("caption") or "").strip(),
             audio_file_id=str(voice.get("file_id")),
             audio_unique_id=str(voice.get("file_unique_id")) if voice.get("file_unique_id") else None,
@@ -715,16 +760,16 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
         )
         response = format_voice_queued(document)
     else:
-        response = route_message(text, user_id, str(chat_id))
+        response = route_message(text, user_id, str(chat_id), owner_id=owner_id)
     await send_telegram_message(chat_id, response)
     return {"ok": True}
 
 
-def route_message(text: str, user_id: str | None = None, chat_id: str | None = None) -> str:
+def route_message(text: str, user_id: str | None = None, chat_id: str | None = None, owner_id: str | None = None) -> str:
     command = text.split(maxsplit=1)[0].lower().split("@", 1)[0] if text else ""
     args = text.split(maxsplit=1)[1].strip() if text and len(text.split(maxsplit=1)) > 1 else ""
     ai_chat_id = chat_id or user_id or "telegram"
-    owner_id = chat_id or user_id or "telegram"
+    owner_id = owner_id or chat_id or user_id or "telegram"
     alias_routing_enabled = parse_alias_routing_enabled(
         getattr(settings, "coach_alias_routing_enabled", None)
     ) is True
@@ -747,6 +792,7 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
             document = create_ai_job(
                 chat_id=ai_chat_id,
                 user_id=user_id,
+                owner_id=owner_id,
                 text=adapted["question"],
                 required_engine="v3",
                 factual_scope=adapted["scope"],
@@ -814,7 +860,7 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
     if command == "/feedback":
         return format_feedback(sync, load_checkins(5), profile, wattwise=load_wattwise())
     if command == "/ajustar":
-        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, text=text)
+        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, owner_id=owner_id, text=text)
         return format_ai_queued(document)
     if command == "/bici":
         return format_bike(sync, profile, load_wattwise())
@@ -825,7 +871,7 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
     if command == "/coach":
         if not args:
             return format_ai_help()
-        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, text=args)
+        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, owner_id=owner_id, text=args)
         return format_ai_queued(document)
     if command == "/sync":
         if not args:
@@ -901,7 +947,7 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
     if command == "/syncinfo":
         return format_syncinfo(sync, load_sync_request())
     if text and not command.startswith("/"):
-        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, text=text)
+        document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, owner_id=owner_id, text=text)
         return format_ai_queued(document)
     return "Te leo. Usa /help para ver los comandos disponibles."
 

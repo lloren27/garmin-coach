@@ -48,6 +48,32 @@ def resolve_telegram_owner(telegram_user_id: str) -> str | None:
     return str(row[0]) if row else None
 
 
+def is_authorized_telegram_job(job: dict, expected_owner_id: str | None) -> bool:
+    """Require a current active link and an explicit, matching job owner."""
+    expected_owner = str(expected_owner_id or "").strip()
+    owner_id = str(job.get("owner_id") or "").strip()
+    telegram_user_id = str(job.get("user_id") or "").strip()
+    if (
+        job.get("delivery_channel", "telegram") != "telegram"
+        or not job.get("chat_id")
+        or not expected_owner
+        or not telegram_user_id
+        or str(job.get("chat_id")) != telegram_user_id
+    ):
+        return False
+    if owner_id:
+        if owner_id != expected_owner:
+            return False
+    elif telegram_user_id != expected_owner:
+        # Historical Telegram jobs predate owner_id. Only the initial private
+        # chat may inherit that owner, and it still needs an active link.
+        return False
+    try:
+        return resolve_telegram_owner(telegram_user_id) == expected_owner
+    except Exception:
+        return False
+
+
 def revoke_telegram_link(telegram_user_id: str, account_id: str) -> bool:
     with psycopg.connect(_url()) as conn:
         row = conn.execute(

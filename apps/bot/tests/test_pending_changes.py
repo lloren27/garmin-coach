@@ -257,6 +257,7 @@ class PendingChangesTests(unittest.TestCase):
         with ExitStack() as stack:
             for name in ('require_sync_secret', 'load_sync', 'load_profile', 'load_wattwise', 'load_strength_state'):
                 stack.enter_context(patch.object(main, name, return_value=None))
+            stack.enter_context(patch.object(main.telegram_links, 'is_authorized_telegram_job', return_value=True))
             for name in ('load_checkins', 'load_sync_history', 'load_lab_tests'):
                 stack.enter_context(patch.object(main, name, return_value=[]))
             result = main.next_ai_job()

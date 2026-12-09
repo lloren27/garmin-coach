@@ -312,8 +312,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           <span class="week-badge">{{ dashboard.week.in_progress ? 'Semana en curso' : 'Semana completa' }}</span>
           <span v-if="dashboard.week.today_incomplete">El día de hoy aún puede cambiar</span>
           <span class="sync-status" :class="dashboard.data_status">{{ dashboard.data_status === 'fresh' ?
-            'Sincronización recibida recientemente' : dashboard.data_status === 'stale' ? 'Datos pendientes de
-            actualizar' : 'Frescura desconocida' }} · Última sincronización recibida: {{
+            'Sincronización recibida recientemente' : dashboard.data_status === 'stale' ? 'Datos pendientes de actualizar' : 'Frescura desconocida' }} · Última sincronización recibida: {{
               dateTimeLabel(dashboard.last_sync_at) }}</span>
         </div>
         <p v-if="dashboard.totals_provisional" role="status" class="conflict-warning">Hay actividades con coincidencias

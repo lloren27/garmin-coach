@@ -1438,12 +1438,28 @@ def claim_next_ai_job_postgres() -> dict[str, Any] | None:
     with psycopg.connect(DATABASE_URL) as conn:
         ensure_schema(conn)
         with conn.transaction():
+            conn.execute(
+                """update coach_ai_jobs
+                   set status = 'expired',
+                       document = jsonb_set(
+                           jsonb_set(
+                               jsonb_set(document, '{status}', '"expired"'::jsonb, true),
+                               '{answer}', 'null'::jsonb, true
+                           ),
+                           '{error}', 'null'::jsonb, true
+                       ),
+                       updated_at = now()
+                   where delivery_channel = 'web'
+                     and status in ('pending', 'running')
+                     and expires_at <= now()"""
+            )
             row = conn.execute(
                 """
                 select id, document, delivery_channel
                 from coach_ai_jobs
-                where status = 'pending'
-                   or (status = 'running' and updated_at < now() - interval '15 minutes')
+                where (status = 'pending'
+                   or (status = 'running' and updated_at < now() - interval '15 minutes'))
+                  and (delivery_channel <> 'web' or expires_at > now())
                 order by created_at asc
                 limit 1
                 for update skip locked
@@ -1637,7 +1653,10 @@ def complete_ai_job_postgres(
         ensure_schema(conn)
 
         row = conn.execute(
-            "select document, delivery_channel from coach_ai_jobs where id = %s for update",
+            """select document, delivery_channel, expires_at,
+                      (delivery_channel = 'web' and
+                       (expires_at is null or expires_at <= now())), status
+               from coach_ai_jobs where id = %s for update""",
             (job_id,),
         ).fetchone()
 
@@ -1649,8 +1668,31 @@ def complete_ai_job_postgres(
         if isinstance(job, str):
             job = json.loads(job)
         job["delivery_channel"] = row[1]
+        job["status"] = row[4]
 
-        if output_source == 'ollama':
+        if row[1] == "web":
+            if row[4] in {"completed", "failed", "expired"}:
+                return job
+            if row[3]:
+                job.update(
+                    {
+                        "status": "expired",
+                        "answer": None,
+                        "error": None,
+                        "structured_output": None,
+                        "output_source": None,
+                        "completed_at": None,
+                    }
+                )
+                conn.execute(
+                    """update coach_ai_jobs
+                       set status = 'expired', document = %s, updated_at = now()
+                       where id = %s""",
+                    (Jsonb(job), job_id),
+                )
+                return job
+
+        if output_source == 'ollama' and row[1] == "telegram":
             proposal = create_pending_change(structured_output, job, PostgresProposalRepository(conn))
             if proposal:
                 if job.get('status') == 'completed' and job.get('pending_change'):

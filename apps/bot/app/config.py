@@ -16,6 +16,8 @@ class Settings:
     web_public_origin: str | None = os.getenv("WEB_PUBLIC_ORIGIN")
     web_trusted_proxy_ips: str = os.getenv("WEB_TRUSTED_PROXY_IPS", "")
     web_sync_owner_id: str | None = os.getenv("WEB_SYNC_OWNER_ID")
+    web_chat_pending_limit: int = int(os.getenv("WEB_CHAT_PENDING_LIMIT", "2"))
+    web_chat_ttl_hours: int = int(os.getenv("WEB_CHAT_TTL_HOURS", "24"))
 
 
 settings = Settings()

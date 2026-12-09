@@ -133,6 +133,22 @@ test('direct monthly URL and popstate restore the requested view', async () => {
   wrapper.unmount()
 })
 
+test('direct chat URL restores authenticated chat history', async () => {
+  window.history.replaceState({}, '', '/chat')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, account)
+    if (url === '/api/web/chat/jobs') return response(200, { jobs: [], since: null })
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('Pregunta al coach')
+  expect(wrapper.find('.app-nav a[aria-current="page"]').text()).toBe('Coach')
+  expect(fetch).toHaveBeenCalledWith('/api/web/chat/jobs', expect.objectContaining({ credentials: 'same-origin' }))
+  wrapper.unmount()
+})
+
 test('direct detail URL renders the activity and a not-found response stays private', async () => {
   window.history.replaceState({}, '', `/activities/${activityId}?from=history&month=2026-11&sport=running&offset=50`)
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {

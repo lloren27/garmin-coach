@@ -17,6 +17,7 @@ class DeliveryChannelMigrationTests(unittest.TestCase):
         schema = "delivery_channel_" + uuid.uuid4().hex
         migration = (Path(__file__).resolve().parents[1] / "migrations"
                      / "20261204_add_ai_job_delivery_channel.sql")
+        migrations = Path(__file__).resolve().parents[1] / "migrations"
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute(sql.SQL("create schema {}").format(sql.Identifier(schema)))
             try:
@@ -33,6 +34,8 @@ class DeliveryChannelMigrationTests(unittest.TestCase):
                 before_count = conn.execute("select count(*) from coach_ai_jobs").fetchone()[0]
                 for _ in range(2):
                     conn.execute(migration.read_text(encoding="utf-8"))
+                conn.execute((migrations / "20261129_create_web_accounts.sql").read_text())
+                conn.execute((migrations / "20261209_create_web_chat.sql").read_text())
                 self.assertEqual(conn.execute("select count(*) from coach_ai_jobs").fetchone()[0], before_count)
                 row = conn.execute("select delivery_channel,status,document from coach_ai_jobs where id='legacy'").fetchone()
                 self.assertEqual(row, ("telegram", "pending", original))
@@ -46,9 +49,22 @@ class DeliveryChannelMigrationTests(unittest.TestCase):
                         conn.execute("insert into coach_ai_jobs (id,status,document,delivery_channel) values (%s,'pending','{}',%s)",
                                      (str(uuid.uuid4()), value))
                 conn.execute("update coach_ai_jobs set status='completed' where id='legacy'")
+                account_id = str(uuid.uuid4())
+                conn.execute(
+                    "insert into web_accounts (id, owner_id, email, password_hash) "
+                    "values (%s, 'owner-a', 'owner@example.test', 'unused')",
+                    (account_id,),
+                )
                 conn.execute("""insert into coach_ai_jobs (id,status,document,delivery_channel)
                     values ('web-job','pending',%s,'web')""",
-                    (Jsonb({"id": "web-job", "chat_id": "chat", "delivery_channel": "telegram", "status": "pending"}),))
+                    (Jsonb({"id": "web-job", "owner_id": "owner-a", "web_account_id": account_id,
+                            "chat_id": None, "delivery_channel": "web", "status": "pending"}),))
+                conn.execute(
+                    """update coach_ai_jobs
+                       set web_account_id=%s, expires_at=now()+interval '1 day'
+                       where id='web-job'""",
+                    (account_id,),
+                )
                 from app import store
                 scoped_url = url + ("&" if "?" in url else "?") + "options=-csearch_path%3D" + schema
                 with patch.object(store, "DATABASE_URL", scoped_url):

@@ -4,6 +4,7 @@ Run only against the explicit disposable database in P03_TEST_DATABASE_URL.
 """
 import os
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,12 +16,56 @@ class DelayNoticeMigrationTests(unittest.TestCase):
         import psycopg
 
         cls.psycopg = psycopg
-        cls.database_url = os.environ["P03_TEST_DATABASE_URL"]
+        cls.base_url = os.environ["P03_TEST_DATABASE_URL"]
         cls.migration_path = (
             Path(__file__).resolve().parents[1]
             / "migrations"
             / "20261012_add_delay_notice_columns.sql"
         )
+
+    def setUp(self):
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+
+        self.schema = "delay_notice_test_" + uuid.uuid4().hex
+        with self.psycopg.connect(self.base_url, autocommit=True) as conn:
+            conn.execute(sql.SQL("create schema {}").format(sql.Identifier(self.schema)))
+        self.addCleanup(self.drop_schema)
+        self.database_url = self.psycopg.conninfo.make_conninfo(
+            self.base_url, options=f"-csearch_path={self.schema}"
+        )
+        migrations = Path(__file__).resolve().parents[1] / "migrations"
+        with self.psycopg.connect(self.database_url) as conn:
+            from app import store
+
+            store.ensure_schema(conn)
+            conn.execute((migrations / "20261129_create_web_accounts.sql").read_text())
+            conn.execute(
+                (migrations / "20261204_add_ai_job_delivery_channel.sql").read_text()
+            )
+            conn.execute((migrations / "20261209_create_web_chat.sql").read_text())
+            document = {
+                "id": "synthetic-f4-2b-pending",
+                "chat_id": "synthetic-f4-2b",
+                "status": "pending",
+                "created_at": "2026-12-01T10:00:00+00:00",
+                "delivery_channel": "telegram",
+            }
+            conn.execute(
+                """insert into coach_ai_jobs (id, status, document, delivery_channel)
+                   values (%s, 'pending', %s, 'telegram')""",
+                (document["id"], Jsonb(document)),
+            )
+
+    def drop_schema(self):
+        from psycopg import sql
+
+        with self.psycopg.connect(self.base_url, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("drop schema if exists {} cascade").format(
+                    sql.Identifier(self.schema)
+                )
+            )
 
     def snapshot(self, conn):
         jobs = conn.execute(
@@ -35,25 +80,6 @@ class DelayNoticeMigrationTests(unittest.TestCase):
 
     def apply_migration(self, conn):
         conn.execute(self.migration_path.read_text(encoding="utf-8"))
-
-    def reset_synthetic_job(self):
-        with self.psycopg.connect(self.database_url) as conn:
-            conn.execute(
-                """update coach_ai_jobs
-                   set status = 'pending',
-                       document = jsonb_build_object(
-                           'id', 'synthetic-f4-2b-pending',
-                           'chat_id', 'synthetic-f4-2b',
-                           'status', 'pending',
-                           'created_at', created_at::text
-                       ),
-                       delay_notified_at = null,
-                       delay_notice_claimed_at = null,
-                       delay_notice_claim_token = null,
-                       delay_notice_attempts = null,
-                       updated_at = now()
-                   where id = 'synthetic-f4-2b-pending'"""
-            )
 
     def test_migration_is_additive_idempotent_and_preserves_existing_rows(self):
         with self.psycopg.connect(self.database_url) as conn:
@@ -127,7 +153,6 @@ class DelayNoticeMigrationTests(unittest.TestCase):
 
         from app import store
 
-        self.addCleanup(self.reset_synthetic_job)
         with patch.object(store, "DATABASE_URL", self.database_url):
             with self.psycopg.connect(self.database_url) as conn:
                 self.apply_migration(conn)

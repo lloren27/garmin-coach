@@ -328,6 +328,18 @@ class CompletionTimestampBackendTests(unittest.TestCase):
             / "20261204_add_ai_job_delivery_channel.sql"
         )
         conn.execute(migration.read_text(encoding="utf-8"))
+        account_migration = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "20261129_create_web_accounts.sql"
+        )
+        conn.execute(account_migration.read_text(encoding="utf-8"))
+        web_chat_migration = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "20261209_create_web_chat.sql"
+        )
+        conn.execute(web_chat_migration.read_text(encoding="utf-8"))
         database_url = url + "?options=-csearch_path%3D" + schema
 
         with patch.object(store, "DATABASE_URL", database_url), patch.object(

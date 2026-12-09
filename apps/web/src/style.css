@@ -132,6 +132,27 @@ a{color:inherit}
 .detail-sources ul{display:flex;gap:10px;flex-wrap:wrap;list-style:none;padding:0;margin:0}
 .detail-sources li{border-radius:100px;background:#25404a;padding:7px 12px;text-transform:capitalize}
 .detail-sources p{color:#91a8b0;margin:0}
+.chat-composer,.chat-item{background:#14242d;border:1px solid #30414b;border-radius:14px;padding:24px}
+.chat-composer{display:flex;flex-direction:column;gap:12px;margin-bottom:24px}
+.chat-composer label{font-weight:700}
+.chat-composer textarea{resize:vertical;min-height:110px;border:1px solid #41515a;background:#0d1b23;color:#f5ffff;border-radius:9px;padding:14px;font:inherit;line-height:1.55}
+.chat-composer-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;color:#91a8b0;font-size:.85rem}
+.chat-composer-footer .primary-button{margin:0;padding:12px 18px}
+.chat-empty{padding:24px;color:#91a8b0;background:#14242d;border:1px solid #30414b;border-radius:12px}
+.chat-list{display:flex;flex-direction:column;gap:16px;list-style:none;padding:0;margin:0}
+.chat-item{display:flex;flex-direction:column;gap:14px}
+.chat-question,.chat-answer{max-width:850px;padding:16px 18px;border-radius:12px;background:#1a303a;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-question p,.chat-answer p{margin:8px 0 0}
+.chat-answer{align-self:flex-end;background:#183a3b;border:1px solid #37726e}
+.chat-message-label{display:flex;justify-content:space-between;gap:16px;color:#9fb3bb;font-size:.78rem;font-weight:750}
+.chat-message-label time{font-weight:400}
+.chat-job-status{align-self:flex-start;border-radius:100px;background:#25404a;padding:6px 10px;color:#add8d9;font-size:.8rem}
+.chat-job-error{margin:0;color:#ffc3ae}
+.factual-control{border-top:1px solid #30414b;padding-top:14px}
+.factual-control>p{color:#ffc3ae}
+.factual-view{margin-top:16px;padding:18px;border:1px solid #8a6743;border-radius:10px;background:#332b20}
+.factual-view h2{font-size:1rem;margin:0 0 12px;color:#f5d5a5}
+.factual-view pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55}
 @media(max-width:960px){.login-layout{grid-template-columns:1fr}
 .login-intro{min-height:330px;padding:55px 7vw}
 .sport-track{margin-top:20px}

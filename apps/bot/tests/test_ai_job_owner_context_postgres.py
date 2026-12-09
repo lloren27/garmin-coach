@@ -33,6 +33,7 @@ class AiJobOwnerContextPostgresTests(unittest.TestCase):
                 "20261129_create_web_accounts.sql",
                 "20261204_create_telegram_account_links.sql",
                 "20261204_add_ai_job_delivery_channel.sql",
+                "20261209_create_web_chat.sql",
             ):
                 conn.execute((migrations / name).read_text(encoding="utf-8"))
             self.account_a, self.account_b = str(uuid.uuid4()), str(uuid.uuid4())
@@ -96,12 +97,17 @@ class AiJobOwnerContextPostgresTests(unittest.TestCase):
             "created_at": created_at.isoformat(),
             "plan_id": "plan-owner-a" if owner_id == "owner-a" else "plan-owner-b",
         }
+        web_account_id = (
+            self.account_a if owner_id == "owner-a" else self.account_b
+        ) if channel == "web" else None
+        expires_at = created_at + timedelta(hours=24) if channel == "web" else None
         with self.psycopg.connect(self.scoped_url) as conn:
             conn.execute(
                 """insert into coach_ai_jobs
-                   (id, status, document, created_at, delivery_channel)
-                   values (%s, 'pending', %s, %s, %s)""",
-                (job_id, Jsonb(document), created_at, channel),
+                   (id, status, document, created_at, delivery_channel,
+                    web_account_id, expires_at)
+                   values (%s, 'pending', %s, %s, %s, %s, %s)""",
+                (job_id, Jsonb(document), created_at, channel, web_account_id, expires_at),
             )
         return document
 

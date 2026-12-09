@@ -80,7 +80,7 @@ from .queue_status import empty_snapshot
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
-from . import telegram_links
+from . import telegram_links, web_chat
 from .store import (
     claim_next_ai_job,
     complete_ai_job,
@@ -315,6 +315,119 @@ async def web_activity_detail(
     if activity is None:
         raise HTTPException(status_code=404, detail="Not found")
     return activity
+
+
+def _web_chat_owner(account: dict) -> str:
+    owner_id = account.get("owner_id")
+    initial_owner = getattr(settings, "web_sync_owner_id", None)
+    if not owner_id or not initial_owner or owner_id != initial_owner:
+        raise HTTPException(status_code=404, detail="Not found")
+    return owner_id
+
+
+@app.post("/api/web/chat/jobs")
+async def create_web_chat_job(
+    payload: dict,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    account: dict = Depends(require_web_account),
+) -> dict:
+    owner_id = _web_chat_owner(account)
+    if "owner_id" in payload or not isinstance(payload.get("text"), str):
+        raise HTTPException(status_code=422, detail="Invalid chat request")
+    if not idempotency_key:
+        raise HTTPException(status_code=400, detail="Idempotency-Key is required")
+    try:
+        job, created = await asyncio.to_thread(
+            web_chat.enqueue_job,
+            account_id=account["account_id"],
+            owner_id=owner_id,
+            text=payload["text"],
+            idempotency_key=idempotency_key,
+        )
+    except web_chat.QueueFull as exc:
+        raise HTTPException(status_code=429, detail="Chat queue is full") from exc
+    except web_chat.IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail="Idempotency key conflict") from exc
+    except web_chat.WebChatError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        logger.exception("Could not enqueue web chat job")
+        raise HTTPException(status_code=503, detail="Chat queue is unavailable")
+    response.status_code = 202 if created else 200
+    return job
+
+
+@app.get("/api/web/chat/jobs")
+async def list_web_chat_jobs(
+    request: Request,
+    since: str | None = None,
+    account: dict = Depends(require_web_account),
+) -> dict:
+    if "owner_id" in request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid chat query")
+    owner_id = _web_chat_owner(account)
+    try:
+        since_at = web_chat.parse_since(since)
+        jobs = await asyncio.to_thread(
+            web_chat.list_jobs,
+            account_id=account["account_id"],
+            owner_id=owner_id,
+            since=since_at,
+        )
+    except web_chat.WebChatError as exc:
+        raise HTTPException(status_code=422, detail="Invalid chat query") from exc
+    except Exception:
+        logger.exception("Could not list web chat jobs")
+        raise HTTPException(status_code=503, detail="Chat history is unavailable")
+    next_since = max((job["updated_at"] for job in jobs), default=since)
+    return {"jobs": jobs, "since": next_since}
+
+
+@app.get("/api/web/chat/jobs/{job_id}/factual")
+async def web_chat_factual_read(
+    job_id: str, account: dict = Depends(require_web_account)
+) -> dict:
+    owner_id = _web_chat_owner(account)
+    try:
+        sync = await asyncio.to_thread(load_sync)
+        factual = await asyncio.to_thread(
+            web_chat.factual_read,
+            account_id=account["account_id"],
+            owner_id=owner_id,
+            job_id=job_id,
+            sync=sync,
+        )
+    except web_chat.FactualNotReady as exc:
+        raise HTTPException(status_code=425, detail="Factual view is not available yet") from exc
+    except web_chat.FactualUnavailable as exc:
+        raise HTTPException(status_code=409, detail="Factual view is unavailable") from exc
+    except Exception:
+        logger.exception("Could not load web chat factual view")
+        raise HTTPException(status_code=503, detail="Factual view is unavailable")
+    if factual is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return factual
+
+
+@app.get("/api/web/chat/jobs/{job_id}")
+async def get_web_chat_job(
+    job_id: str, account: dict = Depends(require_web_account)
+) -> dict:
+    owner_id = _web_chat_owner(account)
+    try:
+        job = await asyncio.to_thread(
+            web_chat.get_job,
+            account_id=account["account_id"],
+            owner_id=owner_id,
+            job_id=job_id,
+        )
+    except Exception:
+        logger.exception("Could not load web chat job")
+        raise HTTPException(status_code=503, detail="Chat job is unavailable")
+    if job is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return job
 
 
 @app.get("/health")

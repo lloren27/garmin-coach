@@ -4,6 +4,7 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 import uuid
@@ -17,8 +18,23 @@ from test_pending_changes import response
 class PostgresProposalTests(unittest.TestCase):
     def setUp(self):
         import psycopg
+        from psycopg import sql
+
         self.psycopg = psycopg
-        self.url = os.environ['P03_TEST_DATABASE_URL']
+        self.base_url = os.environ['P03_TEST_DATABASE_URL']
+        self.schema = 'pending_changes_test_' + uuid.uuid4().hex
+        with psycopg.connect(self.base_url, autocommit=True) as conn:
+            conn.execute(sql.SQL('create schema {}').format(sql.Identifier(self.schema)))
+        self.addCleanup(self.drop_schema)
+        self.url = psycopg.conninfo.make_conninfo(
+            self.base_url, options=f'-csearch_path={self.schema}'
+        )
+        migrations = Path(__file__).resolve().parents[1] / 'migrations'
+        with psycopg.connect(self.url) as conn:
+            store.ensure_schema(conn)
+            conn.execute((migrations / '20261129_create_web_accounts.sql').read_text())
+            conn.execute((migrations / '20261204_add_ai_job_delivery_channel.sql').read_text())
+            conn.execute((migrations / '20261209_create_web_chat.sql').read_text())
         self.enterContext(patch.object(store, 'DATABASE_URL', self.url))
         self.owner = 'p03-test-' + str(uuid.uuid4())
         day = (datetime.now(ZoneInfo('Europe/Madrid')).date() + timedelta(days=1)).isoformat()
@@ -28,6 +44,16 @@ class PostgresProposalTests(unittest.TestCase):
         self.job = store.create_ai_job(self.owner, '/ajustar mañana')
         store.prepare_proposal_context(self.job, {'training_plan'})
         self.payload = response(self.plan['sessions'][0]['id'])
+
+    def drop_schema(self):
+        from psycopg import sql
+
+        with self.psycopg.connect(self.base_url, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL('drop schema if exists {} cascade').format(
+                    sql.Identifier(self.schema)
+                )
+            )
 
     def complete(self):
         return store.complete_ai_job(self.job['id'], structured_output=self.payload,

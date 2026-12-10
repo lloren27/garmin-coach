@@ -182,6 +182,21 @@ class WebChatTests(unittest.TestCase):
         conflict = self.post_job(key=key, text="Otra pregunta con la misma clave.")
         self.assertEqual(conflict.status_code, 409)
 
+    def test_chat_history_returns_more_than_one_hundred_jobs(self):
+        with psycopg.connect(self.url) as conn:
+            for index in range(101):
+                job_id = f"history-{index}"
+                conn.execute(
+                    """insert into coach_ai_jobs
+                       (id, status, document, delivery_channel, web_account_id, expires_at)
+                       values (%s, 'completed', %s, 'web', %s, now() + interval '1 day')""",
+                    (job_id, Jsonb({"owner_id": "owner-a", "text": job_id}), self.account_a),
+                )
+
+        response = self.client_a.get("/api/web/chat/jobs")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["jobs"]), 101)
+
     def test_web_chat_migration_is_idempotent_and_preserves_telegram_job(self):
         legacy = {
             "id": "legacy-telegram",

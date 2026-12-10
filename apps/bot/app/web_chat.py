@@ -231,7 +231,7 @@ def list_jobs(
                    where delivery_channel = 'web' and web_account_id = %s
                      and document->>'owner_id' = %s
                      and (%s::timestamptz is null or updated_at > %s)
-                   order by updated_at asc, id asc limit 100""",
+                   order by updated_at asc, id asc""",
                 (account_id, owner_id, since, since),
             ).fetchall()
             return [_public_job(row) for row in rows]

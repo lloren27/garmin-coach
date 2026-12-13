@@ -147,6 +147,7 @@ class PostgresWeekPlanTests(unittest.TestCase):
         ))
         self.conn.execute(sql.SQL("set search_path to {}").format(sql.Identifier(self.schema)))
         store.ensure_schema(self.conn)
+        self.conn.execute("alter table planned_sessions add column if not exists completed_activity_id text")
         schema_url = os.environ["P03_TEST_DATABASE_URL"] + "?options=-csearch_path%3D" + self.schema
         self.enterContext(patch.object(store, "DATABASE_URL", schema_url))
         self.enterContext(patch.object(main, "settings", Settings(sync_secret="test-secret")))

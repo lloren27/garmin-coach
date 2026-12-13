@@ -69,7 +69,19 @@ class Phase3ClosureTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('P03_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
     def test_e15_postgres(self):
-        with patch.object(store,'DATABASE_URL',os.environ['P03_TEST_DATABASE_URL']):
+        import psycopg
+
+        database_url = os.environ['P03_TEST_DATABASE_URL']
+        migrations = Path(__file__).resolve().parents[1] / 'migrations'
+        with patch.object(store, 'DATABASE_URL', database_url):
+            with psycopg.connect(database_url) as conn:
+                store.ensure_schema(conn)
+                for name in (
+                    '20261129_create_web_accounts.sql',
+                    '20261204_add_ai_job_delivery_channel.sql',
+                    '20261209_create_web_chat.sql',
+                ):
+                    conn.execute((migrations / name).read_text(encoding='utf-8'))
             self.check_authorization()
 
     def test_e14_real_aliases_remain_local_for_all_flags(self):

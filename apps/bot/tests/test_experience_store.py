@@ -113,6 +113,13 @@ class QueuePostgresTests(unittest.TestCase):
         self.addCleanup(lambda: self.conn.execute('DROP SCHEMA ' + self.schema + ' CASCADE'))
         self.conn.execute('SET search_path TO ' + self.schema)
         store.ensure_schema(self.conn)
+        migrations = Path(__file__).resolve().parents[1] / 'migrations'
+        for name in (
+            '20261129_create_web_accounts.sql',
+            '20261204_add_ai_job_delivery_channel.sql',
+            '20261209_create_web_chat.sql',
+        ):
+            self.conn.execute((migrations / name).read_text(encoding='utf-8'))
         self.enterContext(patch.object(store, 'DATABASE_URL', self.url + '?options=-csearch_path%3D' + self.schema))
 
     def test_aggregate_matches_files_at_scale_and_is_read_only(self):

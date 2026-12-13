@@ -149,6 +149,30 @@ test('direct chat URL restores authenticated chat history', async () => {
   wrapper.unmount()
 })
 
+test('direct plan URL loads the authenticated plan view', async () => {
+  window.history.replaceState({}, '', '/plan')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, account)
+    if (url === '/api/web/training-plan') return response(200, {
+      state: 'current',
+      plan: {
+        start_date: '2026-12-01', end_date: '2026-12-07', objective: 'Preparar una carrera',
+        sessions: [{ id: 's1', date: '2026-12-02', session_type: 'easy', status: 'planned', title: 'Rodaje suave' }],
+      },
+    })
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  expect(fetch).toHaveBeenCalledWith('/api/web/training-plan', expect.objectContaining({ credentials: 'same-origin' }))
+  expect(wrapper.text()).toContain('Plan de entrenamiento')
+  expect(wrapper.text()).toContain('Preparar una carrera')
+  expect(wrapper.text()).toContain('Rodaje suave')
+  expect(wrapper.find('.app-nav a[aria-current="page"]').text()).toBe('Plan')
+  wrapper.unmount()
+})
+
 test('direct detail URL renders the activity and a not-found response stays private', async () => {
   window.history.replaceState({}, '', `/activities/${activityId}?from=history&month=2026-11&sport=running&offset=50`)
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {

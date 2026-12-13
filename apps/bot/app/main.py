@@ -80,7 +80,7 @@ from .queue_status import empty_snapshot
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
-from . import telegram_links, web_chat
+from . import telegram_links, web_chat, web_training_plans
 from .store import (
     claim_next_ai_job,
     complete_ai_job,
@@ -278,6 +278,25 @@ async def web_dashboard(week: str | None = None, account: dict = Depends(require
         logger.exception("Could not load persisted dashboard data")
         raise HTTPException(status_code=503, detail="Dashboard data is unavailable")
     return await asyncio.to_thread(build_dashboard, activities, sync_metadata, week, now)
+
+
+@app.get("/api/web/training-plan")
+async def web_training_plan(
+    request: Request,
+    account: dict = Depends(require_web_account),
+) -> dict:
+    if "owner_id" in request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid training plan query")
+    initial_owner = getattr(settings, "web_sync_owner_id", None)
+    if not initial_owner:
+        raise HTTPException(status_code=503, detail="Training plan owner is not configured")
+    if account.get("owner_id") != initial_owner:
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        return await asyncio.to_thread(web_training_plans.get_web_training_plan, account["owner_id"])
+    except Exception:
+        logger.exception("Could not load persisted training plan")
+        raise HTTPException(status_code=503, detail="Training plan is unavailable")
 
 
 @app.get("/api/web/activities")

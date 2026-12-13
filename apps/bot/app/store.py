@@ -1120,11 +1120,16 @@ def load_active_training_plan(
 
 def load_active_training_plan_postgres(
     owner_id: str,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
     import psycopg
 
     with psycopg.connect(DATABASE_URL) as conn:
-        ensure_schema(conn)
+        if read_only:
+            conn.execute("SET TRANSACTION READ ONLY")
+        else:
+            ensure_schema(conn)
 
         row = conn.execute(
             """
@@ -1176,9 +1181,10 @@ def load_active_training_plan_postgres(
                 updated_at
             from planned_sessions
             where training_plan_id = %s
+              and owner_id = %s
             order by session_date asc, sequence asc
             """,
-            (row[0],),
+            (row[0], str(owner_id)),
         ).fetchall()
 
     result = dict(metadata)

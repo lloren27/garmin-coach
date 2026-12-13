@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import ActivityDetail from './ActivityDetail.vue'
 import ActivityHistory from './ActivityHistory.vue'
+import TrainingPlan from './TrainingPlan.vue'
 import WebChat from './WebChat.vue'
 
 const account = ref(null)
@@ -40,6 +41,7 @@ function readRoute() {
   const pathname = window.location.pathname
   if (pathname === '/' || pathname === '/index.html') return { name: 'dashboard' }
   if (pathname === '/chat') return { name: 'chat' }
+  if (pathname === '/plan') return { name: 'plan' }
   const historyMatch = pathname.match(/^\/history\/(\d{4}-\d{2})$/)
   if (historyMatch && validMonth(historyMatch[1])) {
     const params = new URLSearchParams(window.location.search)
@@ -248,6 +250,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
             @click.prevent="navigateTo(historyNavigation())">Histórico</a>
           <a href="/chat" :aria-current="route.name === 'chat' ? 'page' : null"
             @click.prevent="navigateTo('/chat')">Coach</a>
+          <a href="/plan" :aria-current="route.name === 'plan' ? 'page' : null"
+            @click.prevent="navigateTo('/plan')">Plan</a>
         </nav>
         <button class="text-button" @click="logout">Cerrar sesión</button>
       </div>
@@ -293,6 +297,10 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <main v-else-if="route.name === 'chat'" :key="routeKey" class="dashboard-layout">
       <WebChat :account="account" @unauthorized="clearSession" />
+    </main>
+
+    <main v-else-if="route.name === 'plan'" :key="routeKey" class="dashboard-layout">
+      <TrainingPlan :account="account" @unauthorized="clearSession" />
     </main>
 
     <main v-else class="dashboard-layout">

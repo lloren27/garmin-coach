@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import math
+from datetime import date, datetime
+from numbers import Real
+from zoneinfo import ZoneInfo
+
+from .store import load_active_training_plan_postgres
+
+MADRID = ZoneInfo("Europe/Madrid")
+
+PLAN_FIELDS = ("id", "revision", "start_date", "end_date", "objective", "mode")
+SESSION_TEXT_FIELDS = ("sport", "session_type", "title", "description", "status", "intensity", "target_pace")
+SESSION_NUMERIC_FIELDS = (
+    "duration_min", "duration_max", "distance_km", "target_power_w",
+)
+
+
+def _iso_date(value: object) -> date | None:
+    if isinstance(value, datetime):
+        return None
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == value else None
+
+
+def _project_phases(value: object) -> list[dict[str, str]] | None:
+    if not isinstance(value, list) or not value:
+        return None
+
+    phases = []
+    for phase in value:
+        if not isinstance(phase, dict):
+            return None
+        name = phase.get("name")
+        start = _iso_date(phase.get("start_date"))
+        end = _iso_date(phase.get("end_date"))
+        if not isinstance(name, str) or not name.strip() or start is None or end is None or start > end:
+            return None
+        phases.append({"name": name, "start_date": start.isoformat(), "end_date": end.isoformat()})
+    return phases
+
+
+def _project_session(value: object) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    session_id = value.get("id")
+    session_date = _iso_date(value.get("date"))
+    if (
+        not isinstance(session_id, str) or not session_id
+        or session_date is None
+        or not isinstance(value.get("sport"), str)
+        or not isinstance(value.get("session_type"), str)
+        or not isinstance(value.get("status"), str)
+    ):
+        return None
+
+    sequence = value.get("sequence")
+    projected = {
+        "id": session_id,
+        "date": session_date.isoformat(),
+        "sequence": sequence if isinstance(sequence, int) and not isinstance(sequence, bool) else 0,
+        "sport": value["sport"],
+        "session_type": value["session_type"],
+        "status": value["status"],
+        "optional": value.get("optional") if isinstance(value.get("optional"), bool) else False,
+    }
+    for key in SESSION_TEXT_FIELDS:
+        item = value.get(key)
+        if isinstance(item, str):
+            projected[key] = item
+    for key in SESSION_NUMERIC_FIELDS:
+        item = value.get(key)
+        if isinstance(item, Real) and not isinstance(item, bool) and math.isfinite(item):
+            projected[key] = item
+    return projected
+
+
+def _project_plan(plan: dict | None, now: datetime | None = None) -> dict:
+    if plan is None:
+        return {"state": "none", "plan": None}
+
+    start = _iso_date(plan.get("start_date"))
+    end = _iso_date(plan.get("end_date"))
+    if start is None or end is None or start > end:
+        raise ValueError("Invalid training plan date range")
+
+    reference = now if now is not None else datetime.now(MADRID)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=MADRID)
+    today = reference.astimezone(MADRID).date()
+    state = "not_started" if today < start else "finished" if today > end else "current"
+
+    sessions = [_project_session(item) for item in plan.get("sessions", [])]
+    sessions = [item for item in sessions if item is not None]
+    sessions.sort(key=lambda item: (item["date"], item["sequence"]))
+
+    projected = {key: plan.get(key) for key in PLAN_FIELDS}
+    projected["start_date"] = start.isoformat()
+    projected["end_date"] = end.isoformat()
+    projected["sessions"] = sessions
+    phases = _project_phases(plan.get("phases"))
+    if phases is not None:
+        projected["phases"] = phases
+    return {"state": state, "plan": projected}
+
+
+def get_web_training_plan(owner_id: str, now: datetime | None = None) -> dict:
+    plan = load_active_training_plan_postgres(owner_id, read_only=True)
+    return _project_plan(plan, now)

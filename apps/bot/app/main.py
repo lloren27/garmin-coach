@@ -80,7 +80,7 @@ from .queue_status import empty_snapshot
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
-from . import telegram_links, web_chat, web_training_plans
+from . import telegram_links, web_chat, web_training_plans, web_training_plan_editor
 from .store import (
     claim_next_ai_job,
     complete_ai_job,
@@ -293,10 +293,82 @@ async def web_training_plan(
     if account.get("owner_id") != initial_owner:
         raise HTTPException(status_code=404, detail="Not found")
     try:
-        return await asyncio.to_thread(web_training_plans.get_web_training_plan, account["owner_id"])
+        result = await asyncio.to_thread(web_training_plans.get_web_training_plan, account["owner_id"])
+        enabled = settings.training_plan_activity_links_enabled
+        if enabled and result["plan"] is not None:
+            result = await asyncio.to_thread(web_training_plan_editor.detail, account["owner_id"], result["plan"]["id"])
+        return {**result, "capabilities": {"activity_links": enabled}}
     except Exception:
         logger.exception("Could not load persisted training plan")
         raise HTTPException(status_code=503, detail="Training plan is unavailable")
+
+
+def _training_plan_owner(request: Request, account: dict) -> str:
+    if "owner_id" in request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid training plan query")
+    if not settings.web_sync_owner_id:
+        raise HTTPException(status_code=503, detail="Training plan owner is not configured")
+    if account.get("owner_id") != settings.web_sync_owner_id:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not settings.training_plan_activity_links_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+    return account["owner_id"]
+
+
+async def _training_plan_call(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except web_training_plan_editor.NotFound:
+        raise HTTPException(status_code=404, detail="Not found")
+    except web_training_plan_editor.Conflict:
+        raise HTTPException(status_code=409, detail="Training plan conflict")
+    except web_training_plan_editor.Invalid:
+        raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    except Exception:
+        logger.exception("Training plan operation failed")
+        raise HTTPException(status_code=503, detail="Training plan is unavailable")
+
+
+@app.get("/api/web/training-plan/history")
+async def web_plan_history(request: Request, account: dict = Depends(require_web_account)):
+    owner = _training_plan_owner(request, account)
+    return await _training_plan_call(web_training_plan_editor.history, owner)
+
+
+@app.get("/api/web/training-plan/{plan_id}")
+async def web_plan_detail(plan_id: str, request: Request, account: dict = Depends(require_web_account)):
+    owner = _training_plan_owner(request, account)
+    return await _training_plan_call(web_training_plan_editor.detail, owner, plan_id)
+
+
+@app.get("/api/web/training-plan/{plan_id}/sessions/{session_id}/activity-suggestions")
+async def web_plan_suggestions(plan_id: str, session_id: str, request: Request, account: dict = Depends(require_web_account)):
+    owner = _training_plan_owner(request, account)
+    return await _training_plan_call(web_training_plan_editor.suggestions, owner, plan_id, session_id)
+
+
+async def _web_plan_mutate(request, account, plan_id, session_id, payload, action, field):
+    owner = _training_plan_owner(request, account)
+    expected_keys = {"expected_revision"} | ({field} if field else set())
+    if not isinstance(payload, dict) or set(payload) != expected_keys:
+        raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    value = payload[field] if field else request.path_params["activity_id"]
+    return await _training_plan_call(web_training_plan_editor.mutate, owner, account["account_id"], plan_id, session_id, payload["expected_revision"], action, value)
+
+
+@app.post("/api/web/training-plan/{plan_id}/sessions/{session_id}/activities")
+async def web_plan_link(plan_id: str, session_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    return await _web_plan_mutate(request, account, plan_id, session_id, payload, "linked", "activity_id")
+
+
+@app.delete("/api/web/training-plan/{plan_id}/sessions/{session_id}/activities/{activity_id}")
+async def web_plan_unlink(plan_id: str, session_id: str, activity_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    return await _web_plan_mutate(request, account, plan_id, session_id, payload, "unlinked", None)
+
+
+@app.patch("/api/web/training-plan/{plan_id}/sessions/{session_id}/result")
+async def web_plan_result(plan_id: str, session_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    return await _web_plan_mutate(request, account, plan_id, session_id, payload, "result_changed", "status")
 
 
 @app.get("/api/web/activities")

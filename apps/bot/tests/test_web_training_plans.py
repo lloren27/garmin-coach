@@ -127,7 +127,7 @@ class TrainingPlanRouteTests(unittest.TestCase):
              patch.object(main, "save_training_plan") as save_plan:
             response = self.client.get("/api/web/training-plan")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), expected)
+        self.assertEqual(response.json(), {**expected, "capabilities": {"activity_links": False}})
         get_plan.assert_called_once_with("owner-a")
         load_sync.assert_not_called()
         save_plan.assert_not_called()
@@ -233,5 +233,5 @@ class TrainingPlanStageOneCompatibilityTests(unittest.TestCase):
 
         self.client.cookies.set(main.WEB_SESSION_COOKIE, self.tokens["empty-owner"])
         with patch.object(main, "settings", replace(main.settings, web_sync_owner_id="empty-owner")):
-            self.assertEqual(self.client.get("/api/web/training-plan").json(), {"state": "none", "plan": None})
+            self.assertEqual(self.client.get("/api/web/training-plan").json(), {"state": "none", "plan": None, "capabilities": {"activity_links": False}})
         self.assertEqual(self.snapshot(), before)

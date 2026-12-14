@@ -705,6 +705,9 @@ def save_training_plan(
     if DATABASE_URL:
         save_training_plan_postgres(plan_document, sessions)
     else:
+        from .config import settings
+        if settings.training_plan_activity_links_enabled:
+            raise RuntimeError("Training plan revision storage is unavailable")
         save_training_plan_file(plan_document, sessions)
 
     return {
@@ -774,6 +777,17 @@ def save_training_plan_postgres(
         ensure_schema(conn)
 
         with conn.transaction():
+            from .config import settings
+            if settings.training_plan_activity_links_enabled:
+                from .web_training_plan_editor import snapshot
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(plan["owner_id"]),))
+                previous = conn.execute(
+                    "SELECT id, revision FROM training_plans WHERE owner_id=%s AND status='active' FOR UPDATE",
+                    (plan["owner_id"],),
+                ).fetchone()
+                if previous:
+                    snapshot(conn, plan["owner_id"], previous[0], previous[1], str(plan["owner_id"]), "Plan superseded")
+                    conn.execute("UPDATE training_plans SET revision=revision+1 WHERE owner_id=%s AND id=%s", (plan["owner_id"], previous[0]))
             # Solo puede haber un plan activo por usuario.
             conn.execute(
                 """

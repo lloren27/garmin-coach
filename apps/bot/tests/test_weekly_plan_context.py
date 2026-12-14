@@ -151,6 +151,7 @@ class PostgresWeekPlanTests(unittest.TestCase):
         self.conn.execute("alter table planned_sessions add column if not exists completed_activity_id text")
         schema_url = os.environ["P03_TEST_DATABASE_URL"] + "?options=-csearch_path%3D" + self.schema
         self.enterContext(patch.object(store, "DATABASE_URL", schema_url))
+        self.enterContext(patch.object(config, "settings", replace(config.settings, training_plan_activity_links_enabled=False, training_plan_activity_writes_enabled=False)))
         self.enterContext(patch.object(main, "settings", Settings(sync_secret="test-secret")))
         self.client = TestClient(main.app)
 

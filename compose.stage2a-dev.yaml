@@ -1,0 +1,76 @@
+name: garmin-coach-stage2a-dev
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: garmin_coach_stage2a
+      POSTGRES_USER: stage2a_dev
+      POSTGRES_PASSWORD: ${STAGE2A_DB_PASSWORD:?Set STAGE2A_DB_PASSWORD in .env.stage2a-dev}
+    volumes:
+      - stage2a_postgres_data:/var/lib/postgresql/data
+      - ./apps/bot/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - stage2a_internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://stage2a_dev:${STAGE2A_DB_PASSWORD:?Set STAGE2A_DB_PASSWORD in .env.stage2a-dev}@postgres:5432/garmin_coach_stage2a
+      WEB_ENABLED: "true"
+      WEB_PUBLIC_ORIGIN: https://localhost:5175
+      WEB_SYNC_OWNER_ID: ${STAGE2A_OWNER_ID:-stage2a-dev-owner}
+      WEB_TRUSTED_PROXY_IPS: ""
+      OLLAMA_URL: http://127.0.0.1:9
+      TRAINING_PLAN_ACTIVITY_LINKS_ENABLED: ${TRAINING_PLAN_ACTIVITY_LINKS_ENABLED:-false}
+      TRAINING_PLAN_ACTIVITY_WRITES_ENABLED: ${TRAINING_PLAN_ACTIVITY_WRITES_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ""
+      SYNC_SECRET: ""
+      PUBLIC_BASE_URL: ""
+      COACH_DELAY_NOTICE_SECONDS: ""
+      COACH_ALIAS_ROUTING_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8002:8000"
+    networks:
+      - stage2a_internal
+
+  frontend:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile.stage2a-dev
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5175", "--strictPort"]
+    environment:
+      STAGE2A_TLS_CERT_FILE: /run/stage2a/tls.crt
+      STAGE2A_TLS_KEY_FILE: /run/stage2a/tls.key
+      STAGE2A_API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./apps/web/src:/web/src:ro
+      - ./apps/web/index.html:/web/index.html:ro
+      - ./apps/web/vite.config.js:/web/vite.config.js:ro
+      - ${STAGE2A_TLS_CERT_PATH:?Set STAGE2A_TLS_CERT_PATH in .env.stage2a-dev}:/run/stage2a/tls.crt:ro
+      - ${STAGE2A_TLS_KEY_PATH:?Set STAGE2A_TLS_KEY_PATH in .env.stage2a-dev}:/run/stage2a/tls.key:ro
+    ports:
+      - "127.0.0.1:5175:5175"
+    depends_on:
+      - backend
+    networks:
+      - stage2a_internal
+
+networks:
+  stage2a_internal:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  stage2a_postgres_data:

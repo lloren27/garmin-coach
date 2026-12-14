@@ -1,7 +1,10 @@
 .env
+.env.stage2a-dev
 .venv/
 apps/web/node_modules/
 apps/web/dist/
+apps/web/.cert/
+stage2a-dev-backups/
 .worktrees/
 __pycache__/
 *.pyc

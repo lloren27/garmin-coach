@@ -1,5 +1,7 @@
 """Immutable per-generation authority, detached from mutable worker context."""
 from __future__ import annotations
+
+from .coach_plan_links import has_links
 from dataclasses import dataclass, field
 from .provider_state import context_provider_states
 from datetime import date, datetime
@@ -107,7 +109,7 @@ FACT_FIELDS = frozenset({'distance_km', 'duration_s', 'duration_min', 'duration_
     'light_seconds', 'rem_seconds', 'awake_seconds', 'last_night_avg', 'weekly_avg',
     'baseline_low', 'baseline_high', 'charged', 'drained', 'current'})
 SESSION_FIELDS = frozenset({'id', 'date', 'status', 'sport', 'session_type', 'intensity',
-    'duration_min', 'duration_max', 'distance_km', 'target_pace', 'target_power_w', 'optional', 'completed_activity_id', 'owner_id', 'training_plan_id'})
+    'duration_min', 'duration_max', 'distance_km', 'target_pace', 'target_power_w', 'optional', 'completed_activity_id', 'activity_ids', 'activity_sources', 'owner_id', 'training_plan_id'})
 
 
 def _facts(row):
@@ -358,7 +360,7 @@ def generation_schema(snapshot: ContextSnapshot, *, enforce_intent: bool | None 
     scoped_dates = ({day.isoformat() for day in snapshot.intent.advice_dates} if enforce_intent else
                     {day.isoformat() for day in (*snapshot.intent.observed_dates, *snapshot.intent.advice_dates)})
     sessions = [key for key, s in snapshot.sessions.items() if s.get('date') in scoped_dates
-                and s.get('status') in (None, 'planned') and not s.get('completed_activity_id')]
+                and s.get('status') in (None, 'planned') and not has_links(s)]
     if sessions:
         schema['$defs']['KeepPlanDecision']['properties']['session_id']['enum'] = sessions
     else:
@@ -375,14 +377,14 @@ def generation_schema(snapshot: ContextSnapshot, *, enforce_intent: bool | None 
             CoachIntent.CLARIFY: ['ask_user', 'information_only'],
         }
         session_dates = {session.get('date') for session in snapshot.sessions.values()
-                         if session.get('status') in (None, 'planned') and not session.get('completed_activity_id')}
+                         if session.get('status') in (None, 'planned') and not has_links(session)}
         for index, component in enumerate(snapshot.intent.components):
             actions = list(allowed_by_intent[component.intent])
             component_advice = {day.isoformat() for day in component.advice_dates}
             component_sessions = {key for key, session in snapshot.sessions.items()
                                   if session.get('date') in component_advice
                                   and session.get('status') in (None, 'planned')
-                                  and not session.get('completed_activity_id')}
+                                  and not has_links(session)}
             if component.intent is CoachIntent.CONSULT_PLAN and component_advice and component_sessions:
                 actions.append('keep_plan')
             if component.intent is CoachIntent.RECOMMEND_NEXT and component.advice_dates:

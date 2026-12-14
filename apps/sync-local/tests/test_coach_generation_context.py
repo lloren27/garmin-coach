@@ -39,6 +39,14 @@ class ContextTests(unittest.TestCase):
         self.compact = compact_fixture()
         self.snapshot = build_snapshot('¿Qué hago mañana?', self.compact, now=NOW)
 
+    def test_linked_session_is_not_offered_for_future_decisions(self):
+        self.compact['extra_context']['training_plan']['sessions'][0]['activity_ids'] = ['db-uuid']
+        snapshot = build_snapshot('¿Qué hago mañana?', self.compact, now=NOW)
+        schema = generation_schema(snapshot)
+        self.assertNotIn('run', schema['$defs']['KeepPlanDecision']['properties']['session_id']['enum'])
+        with self.assertRaises(CoachValidationError):
+            resolve_generation(response(snapshot), snapshot)
+
     def test_snapshot_is_detached_and_recursively_immutable(self):
         self.compact['extra_context']['training_plan']['sessions'][0]['duration_min'] = 10
         self.assertEqual(self.snapshot.sessions['run']['duration_min'], 40)

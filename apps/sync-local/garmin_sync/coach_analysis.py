@@ -5,6 +5,8 @@ The validated snapshot is the sole authority; missing information stays missing.
 """
 from __future__ import annotations
 
+from .coach_plan_links import activity_ids, has_links, matches_activity, result_confirmed
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -33,6 +35,8 @@ class Unit(str, Enum):
 
 class MatchState(str, Enum):
     CONFIRMED = 'confirmed'
+    PENDING = 'pending_result'
+    RESULT_WITHOUT_ACTIVITY = 'result_without_activity'
     CANDIDATE = 'candidate'
     AMBIGUOUS_MULTIPLE = 'ambiguous_multiple'
     IMPLAUSIBLE_SINGLE = 'implausible_single'
@@ -79,6 +83,7 @@ class PlanMatch:
     activity_refs: tuple[str, ...]
     session_refs: tuple[str, ...]
     comparisons: tuple[MagnitudeComparison, ...] = ()
+    result_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -252,7 +257,7 @@ def _build(snapshot, index):
     sessions = {k: s for k, s in snapshot.sessions.items() if component.metric is None
                 and _day(s.get('date')) in dates
                 and (component.intent is not CoachIntent.CONSULT_PLAN
-                     or s.get('status') in (None, 'planned') and not s.get('completed_activity_id'))}
+                     or s.get('status') in (None, 'planned') and not has_links(s))}
     if component.intent is CoachIntent.CONSULT_PLAN and component.sport:
         requested_sport = component.sport.value
         scoped_sessions = [s for s in sessions.values() if _day(s.get('date')) in dates]
@@ -380,11 +385,21 @@ def _build(snapshot, index):
             matches.append(PlanMatch(day, sport, state, selected_refs,
                                      tuple('session:' + k for k in selected_keys), cs))
 
+        confirmed_without_links = [key for key in keys if 'activity_ids' in sessions[key]
+                                   and result_confirmed(sessions[key]) and not activity_ids(sessions[key])]
+        if confirmed_without_links:
+            for key in confirmed_without_links:
+                matches.append(PlanMatch(day, sport, MatchState.RESULT_WITHOUT_ACTIVITY, (),
+                                         ('session:' + key,), (), sessions[key].get('status')))
+            remaining = [key for key in keys if key not in confirmed_without_links]
+            if activities or remaining:
+                match(day, sport, activities, remaining)
+            return
+
         linked = []
         for key in keys:
-            link = sessions[key].get('completed_activity_id')
-            if link:
-                selected = [a for a in activities if a.id in (str(link), f'activity:{link}')]
+            for link in activity_ids(sessions[key]):
+                selected = [a for a in activities if matches_activity(sessions[key], link, a.id, a.source_records)]
                 if len(selected) != 1:
                     append(MatchState.INSUFFICIENT_DATA)
                     limits.add('INVALID_CONFIRMED_LINK')
@@ -395,8 +410,10 @@ def _build(snapshot, index):
             return
         if linked:
             for activity, key in linked:
-                cs = final_comparisons(comparisons(activity, key), MatchState.CONFIRMED, day, sport, key)
-                append(MatchState.CONFIRMED, cs, (activity.id,), (key,))
+                state = MatchState.CONFIRMED if result_confirmed(sessions[key]) else MatchState.PENDING
+                cs = final_comparisons(comparisons(activity, key), state, day, sport, key)
+                matches.append(PlanMatch(day, sport, state, (activity.id,), ('session:' + key,), cs,
+                                         sessions[key].get('status') if 'activity_ids' in sessions[key] else None))
             remaining_a = [a for a in activities if a.id not in {a.id for a, _ in linked}]
             remaining_s = [k for k in keys if k not in {k for _, k in linked}]
             if remaining_a or remaining_s:
@@ -418,7 +435,7 @@ def _build(snapshot, index):
             append(state, final_comparisons(cs, state, day, sport, keys[0]))
 
     def final_comparisons(cs, state, day, sport, key):
-        if state not in (MatchState.CANDIDATE, MatchState.CONFIRMED):
+        if state not in (MatchState.CANDIDATE, MatchState.CONFIRMED, MatchState.PENDING):
             return cs
         result = []
         for c in cs:

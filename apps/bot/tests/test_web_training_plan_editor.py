@@ -1,0 +1,224 @@
+import os
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Barrier
+from unittest.mock import patch
+
+import psycopg
+from fastapi.testclient import TestClient
+
+from app import config, main, store, web_auth, web_training_plan_editor as editor
+from tests import test_training_plan_activity_migration as migration_fixture
+
+
+@unittest.skipUnless(os.getenv('STAGE2A_TEST_DATABASE_URL'), 'requires disposable PostgreSQL')
+class EditorTests(unittest.TestCase):
+    setUp = migration_fixture.TrainingPlanActivityMigrationTests.setUp
+    drop_schema = migration_fixture.TrainingPlanActivityMigrationTests.drop_schema
+    run_migration = migration_fixture.TrainingPlanActivityMigrationTests.run_migration
+    add_plan = migration_fixture.TrainingPlanActivityMigrationTests.add_plan
+    add_session = migration_fixture.TrainingPlanActivityMigrationTests.add_session
+    add_activity = migration_fixture.TrainingPlanActivityMigrationTests.add_activity
+    fetchall = migration_fixture.TrainingPlanActivityMigrationTests.fetchall
+
+    def prepare(self):
+        self.add_plan('p')
+        self.add_session('s', 'p')
+        self.activity = uuid.uuid4()
+        self.add_activity(self.activity)
+        self.run_migration()
+        self.enterContext(patch.object(store, 'DATABASE_URL', self.database_url))
+
+    def mutate(self, rev, action, value, plan='p', session='s'):
+        return editor.mutate('owner-a', 'account-a', plan, session, rev, action, value)
+
+    def counts(self):
+        with psycopg.connect(self.database_url) as conn:
+            return (conn.execute("SELECT revision FROM training_plans WHERE id='p'").fetchone()[0],
+                    conn.execute('SELECT count(*) FROM training_plan_revisions').fetchone()[0],
+                    conn.execute('SELECT count(*) FROM training_plan_activity_audit').fetchone()[0],
+                    conn.execute('SELECT count(*) FROM planned_session_activities').fetchone()[0])
+
+    def test_link_result_reopen_unlink_and_noops(self):
+        self.prepare()
+        self.assertEqual(self.mutate(1, 'linked', str(self.activity)), {'revision': 2})
+        self.assertEqual(self.fetchall("SELECT status FROM planned_sessions WHERE id='s'")[0][0], 'planned')
+        self.assertEqual(self.mutate(2, 'result_changed', 'completed_as_planned'), {'revision': 3})
+        before = self.counts()
+        with self.assertRaises(editor.Conflict): self.mutate(3, 'unlinked', str(self.activity))
+        with self.assertRaises(editor.Invalid): self.mutate(3, 'result_changed', 'skipped')
+        self.assertEqual(self.mutate(3, 'result_changed', 'completed_as_planned'), {'revision': 3})
+        with self.assertRaises(editor.Conflict): self.mutate(2, 'result_changed', 'planned')
+        self.assertEqual(self.counts(), before)
+        self.mutate(3, 'result_changed', 'planned')
+        self.mutate(4, 'unlinked', str(self.activity))
+        self.mutate(5, 'result_changed', 'skipped')
+        self.assertEqual(self.counts(), (6, 5, 5, 0))
+        self.assertEqual([x[0] for x in self.fetchall('SELECT revision FROM training_plan_revisions ORDER BY revision')], [1, 2, 3, 4, 5])
+
+    def test_transition_matrix(self):
+        self.prepare()
+        with self.assertRaises(editor.Invalid): self.mutate(1, 'result_changed', 'completed_as_planned')
+        self.mutate(1, 'result_changed', 'partially_completed')
+        self.mutate(2, 'result_changed', 'manually_completed')
+        with self.assertRaises(editor.Invalid): self.mutate(3, 'result_changed', 'skipped')
+        self.mutate(3, 'result_changed', 'planned')
+        self.mutate(4, 'linked', str(self.activity))
+        self.mutate(5, 'result_changed', 'completed_as_planned')
+        self.mutate(6, 'result_changed', 'partially_completed')
+        self.mutate(7, 'result_changed', 'completed_as_planned')
+        self.assertEqual(self.counts(), (8, 7, 7, 1))
+
+    def test_audit_failure_rolls_back_everything(self):
+        self.prepare()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("CREATE FUNCTION reject_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'failure'; END $$")
+            conn.execute('CREATE TRIGGER reject_audit BEFORE INSERT ON training_plan_activity_audit FOR EACH ROW EXECUTE FUNCTION reject_audit()')
+        with self.assertRaises(psycopg.Error): self.mutate(1, 'linked', str(self.activity))
+        self.assertEqual(self.counts(), (1, 0, 0, 0))
+
+    def test_competing_same_plan_writes_have_one_winner(self):
+        self.prepare()
+        other = uuid.uuid4()
+        self.add_activity(other)
+        barrier = Barrier(2)
+        def run(value):
+            barrier.wait()
+            try:
+                self.mutate(1, 'linked', str(value))
+                return 'ok'
+            except editor.Conflict:
+                return 'conflict'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(run, [self.activity, other])), ['ok', 'conflict'])
+        self.assertEqual(self.counts(), (2, 1, 1, 1))
+
+    def test_competing_across_plans_unique_activity(self):
+        self.prepare()
+        self.add_plan('q')
+        self.add_session('t', 'q')
+        barrier = Barrier(2)
+        def run(pair):
+            barrier.wait()
+            try:
+                self.mutate(1, 'linked', str(self.activity), *pair)
+                return 'ok'
+            except editor.Conflict:
+                return 'conflict'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(run, [('p', 's'), ('q', 't')])), ['ok', 'conflict'])
+        self.assertEqual(self.fetchall('SELECT count(*) FROM training_plan_activity_audit')[0][0], 1)
+        self.assertEqual(self.fetchall('SELECT sum(revision) FROM training_plans')[0][0], 3)
+
+    def test_owner_and_sport_rejections_do_not_mutate(self):
+        self.prepare()
+        foreign = uuid.uuid4()
+        wrong_sport = uuid.uuid4()
+        self.add_activity(foreign, owner_id='owner-b')
+        self.add_activity(wrong_sport, sport='cycling')
+        with self.assertRaises(editor.NotFound): self.mutate(1, 'linked', str(foreign))
+        with self.assertRaises(editor.Conflict): self.mutate(1, 'linked', str(wrong_sport))
+        with self.assertRaises(editor.NotFound): editor.detail('owner-b', 'p')
+        self.assertEqual(self.counts(), (1, 0, 0, 0))
+
+    def test_active_plan_context_exposes_links_only_when_enabled(self):
+        self.prepare()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        self.mutate(1, 'linked', str(self.activity))
+        with patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)):
+            session = store.load_active_training_plan_postgres('owner-a', read_only=True)['sessions'][0]
+            self.assertEqual(session['activity_ids'], [str(self.activity)])
+            self.assertEqual(session['status'], 'planned')
+        with patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=False)):
+            self.assertNotIn('activity_ids', store.load_active_training_plan_postgres('owner-a', read_only=True)['sessions'][0])
+
+    def test_historical_context_reconstructs_links_and_result_at_job_time(self):
+        from datetime import datetime, timezone
+        self.prepare()
+        self.mutate(1, 'linked', str(self.activity))
+        self.mutate(2, 'result_changed', 'completed_as_planned')
+        self.mutate(3, 'result_changed', 'planned')
+        self.mutate(4, 'unlinked', str(self.activity))
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plan_activity_audit SET created_at='2026-12-01 00:00+00'::timestamptz + ((details->>'revision')::int * interval '1 hour')")
+            with patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)):
+                session = {'id': 's', 'status': 'planned'}
+                store._attach_session_activity_ids(conn, 'owner-a', [session], as_of=datetime(2026, 12, 1, 2, 30, tzinfo=timezone.utc))
+                self.assertEqual(session['activity_ids'], [str(self.activity)])
+                self.assertEqual(session['status'], 'planned')
+                session = {'id': 's', 'status': 'planned'}
+                store._attach_session_activity_ids(conn, 'owner-a', [session], as_of=datetime(2026, 12, 1, 3, 30, tzinfo=timezone.utc))
+                self.assertEqual(session['status'], 'completed_as_planned')
+                self.assertEqual(session['activity_ids'], [str(self.activity)])
+
+    def test_suggestions_use_madrid_date_at_window_boundary(self):
+        self.prepare()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE activities SET activity_date='2026-12-10', started_at_utc='2026-12-09 23:30:00+00' WHERE id=%s", (self.activity,))
+        self.assertEqual(editor.suggestions('owner-a', 'p', 's')['activities'], [])
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE activities SET activity_date='2026-12-09', started_at_utc='2026-12-09 22:30:00+00' WHERE id=%s", (self.activity,))
+        self.assertEqual(editor.suggestions('owner-a', 'p', 's')['activities'][0]['date'], '2026-12-09')
+
+    def test_new_plan_preserves_previous_snapshot_and_rolls_back_on_insert_failure(self):
+        self.prepare()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        self.enterContext(patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)))
+        with self.assertRaises(psycopg.Error):
+            store.save_training_plan({'start_date': 'invalid', 'end_date': '2026-12-10', 'sessions': []}, 'owner-a')
+        self.assertEqual(self.fetchall("SELECT status, revision FROM training_plans WHERE id='p'"), [('active', 1)])
+        self.assertEqual(self.counts(), (1, 0, 0, 0))
+        store.save_training_plan({'start_date': '2026-12-03', 'end_date': '2026-12-10', 'sessions': []}, 'owner-a')
+        self.assertEqual(self.fetchall("SELECT status, revision FROM training_plans WHERE id='p'"), [('superseded', 2)])
+        self.assertEqual(self.fetchall("SELECT snapshot->'plan'->>'status' FROM training_plan_revisions WHERE plan_id='p'"), [('active',)])
+
+    def test_new_plan_fails_closed_without_revision_store(self):
+        self.add_plan('p')
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        self.enterContext(patch.object(store, 'DATABASE_URL', self.database_url))
+        self.enterContext(patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)))
+        with self.assertRaises(psycopg.Error):
+            store.save_training_plan({'start_date': '2026-12-03', 'end_date': '2026-12-10', 'sessions': []}, 'owner-a')
+        self.assertEqual(self.fetchall("SELECT status, revision FROM training_plans WHERE id='p'"), [('active', 1)])
+
+    def test_api_security_capability_and_contracts(self):
+        self.prepare()
+        self.enterContext(patch.object(main, 'settings', replace(main.settings, web_enabled=True, web_public_origin='https://coach.test', web_sync_owner_id='owner-a', training_plan_activity_links_enabled=True)))
+        self.enterContext(patch.object(web_auth, 'DATABASE_URL', self.database_url))
+        account = {'account_id': 'a', 'owner_id': 'owner-a', 'csrf_token': 'token'}
+        read = self.enterContext(patch.object(web_auth, 'read_web_session', return_value=account))
+        client = TestClient(main.app, base_url='https://coach.test')
+        self.addCleanup(client.close)
+        headers = {'origin': 'https://coach.test', 'x-csrf-token': 'token'}
+        base = '/api/web/training-plan/p/sessions/s'
+        self.assertTrue(client.get('/api/web/training-plan').json()['capabilities']['activity_links'])
+        self.assertEqual(client.get('/api/web/training-plan/history').json()['plans'][0]['id'], 'p')
+        self.assertEqual(client.get('/api/web/training-plan/p').status_code, 200)
+        self.assertEqual(len(client.get(base + '/activity-suggestions').json()['activities']), 1)
+        self.assertEqual(client.post(base + '/activities', json={'expected_revision': 1, 'activity_id': str(self.activity)}).status_code, 403)
+        self.assertEqual(client.post(base + '/activities', headers={'origin': 'https://evil.test', 'x-csrf-token': 'token'}, json={'expected_revision': 1, 'activity_id': str(self.activity)}).status_code, 403)
+        self.assertEqual(client.post(base + '/activities', headers=headers, json={'expected_revision': 1, 'activity_id': str(self.activity), 'owner_id': 'owner-a'}).status_code, 422)
+        response = client.post(base + '/activities', headers=headers, json={'expected_revision': 1, 'activity_id': str(self.activity)})
+        self.assertEqual(response.json(), {'revision': 2})
+        self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 1, 'status': 'planned'}).status_code, 409)
+        self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 2, 'status': []}).status_code, 422)
+        self.assertEqual(client.get('/api/web/training-plan/p').json()['plan']['sessions'][0]['activities'][0]['id'], str(self.activity))
+        self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 2, 'status': 'completed_as_planned'}).json(), {'revision': 3})
+        self.assertEqual(client.request('DELETE', base + '/activities/' + str(self.activity), headers=headers, json={'expected_revision': 3}).status_code, 409)
+        self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 3, 'status': 'planned'}).json(), {'revision': 4})
+        self.assertEqual(client.request('DELETE', base + '/activities/' + str(self.activity), headers=headers, json={'expected_revision': 4}).json(), {'revision': 5})
+        self.assertEqual(client.get('/api/web/training-plan/p?owner_id=owner-a').status_code, 422)
+        read.return_value = {'account_id': 'b', 'owner_id': 'owner-b', 'csrf_token': 'token'}
+        self.assertEqual(client.get('/api/web/training-plan/p').status_code, 404)
+        read.return_value = None
+        self.assertEqual(client.get('/api/web/training-plan/p').status_code, 401)
+        read.return_value = account
+        with patch.object(main, 'settings', replace(main.settings, training_plan_activity_links_enabled=False)):
+            self.assertFalse(client.get('/api/web/training-plan').json()['capabilities']['activity_links'])
+            self.assertEqual(client.get('/api/web/training-plan/history').status_code, 404)
+            self.assertEqual(client.post(base + '/activities', headers=headers, json={'expected_revision': 2, 'activity_id': str(self.activity)}).status_code, 404)

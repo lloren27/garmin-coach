@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+from .coach_plan_links import activity_ids as session_activity_ids, has_links, matches_activity, result_confirmed
 
 
 @dataclass(frozen=True)
@@ -332,6 +333,7 @@ def compare_day(
     sessions: Sequence[Mapping],
     activities: Sequence[Mapping],
     provider_status: Mapping,
+    *, linked_activities: Sequence[Mapping] | None = None,
 ) -> tuple[DailyRelation, ...]:
     """Compare the day's planned sessions against recorded activities.
 
@@ -428,6 +430,33 @@ def compare_day(
 
         # Base limitations from selection.
         rel_limitations: list[str] = list(selection_limitations)
+
+        # Stage 2 evidence is authoritative, including an explicitly empty list.
+        # Describe each activity separately; never sum several activities.
+        if 'activity_ids' in session and session_activity_ids(session):
+            for link in session_activity_ids(session):
+                pool = day_activities if linked_activities is None else linked_activities
+                candidates = [a for a in pool if matches_activity(session, link, a['id'], a.get('source_records'))]
+                linked = candidates[0] if len(candidates) == 1 else None
+                if linked:
+                    identifier = linked['id']
+                    used_activity_ids.add(identifier)
+                    relations.append(DailyRelation(day, 'insufficient_data',
+                        'confirmed' if result_confirmed(session) else 'pending_result', 'n/a',
+                        (session_id,), (identifier,), (session_id, identifier),
+                        tuple(rel_limitations + ['explicit_result:' + str(session.get('status') or 'planned')])))
+                else:
+                    relations.append(DailyRelation(day, 'insufficient_data', 'unconfirmed', 'n/a',
+                        (session_id,), (), (session_id,), tuple(rel_limitations + ['completed_activity_id_not_found'])))
+            continue
+
+        if 'activity_ids' in session:
+            completed_id = None
+            if result_confirmed(session):
+                relations.append(DailyRelation(day, 'insufficient_data', 'confirmed', 'n/a',
+                    (session_id,), (), (session_id,),
+                    tuple(rel_limitations + ['explicit_result:' + str(session.get('status'))])))
+                continue
 
         # --- Explicit link check ---
         if completed_id:
@@ -801,6 +830,26 @@ def assess_week(snapshot) -> WeekAssessment:
         raise ValueError("WEEK_CONTEXT_REQUIRED")
 
     plans = snapshot.week_plans
+    # Reserve explicitly linked activities for their session's day, including
+    # links made across calendar days, so they are not also reported as extras.
+    linked_session_day: dict[str, date] = {}
+    probe_day = scope.monday
+    while probe_day <= scope.reference_day:
+        on_day = [a for a in activities.values() if a['local_date'] == probe_day.isoformat()]
+        instants = tuple(datetime.fromisoformat(a['started_at_utc'].replace('Z', '+00:00'))
+                         for a in on_day if a['started_at_utc'])
+        selected = select_day_plan(plans, probe_day, instants, snapshot.now)
+        for plan in plans:
+            if plan['id'] != selected.plan_id:
+                continue
+            for session in plan['sessions']:
+                if session['date'] != probe_day.isoformat() or 'activity_ids' not in session:
+                    continue
+                for link in session_activity_ids(session):
+                    matches = [a for a in activities.values() if matches_activity(session, link, a['id'], a.get('source_records'))]
+                    if len(matches) == 1:
+                        linked_session_day[matches[0]['id']] = probe_day
+        probe_day += timedelta(days=1)
     day_plans: list[DayPlanSelection] = []
     relations: list[DailyRelation] = []
     future_sessions: list[Mapping] = []
@@ -808,10 +857,11 @@ def assess_week(snapshot) -> WeekAssessment:
     refs: list[str] = []
     day = scope.monday
     while day <= scope.sunday:
-        day_activities = [a for a in activities.values() if a["local_date"] == day.isoformat()]
+        observed_activities = [a for a in activities.values() if a["local_date"] == day.isoformat()]
+        day_activities = [a for a in observed_activities if linked_session_day.get(a['id'], day) == day]
         activity_times = tuple(
             datetime.fromisoformat(a["started_at_utc"].replace("Z", "+00:00"))
-            for a in day_activities if a["started_at_utc"]
+            for a in observed_activities if a["started_at_utc"]
         )
         selection = select_day_plan(plans, day, activity_times, snapshot.now)
         if day <= scope.reference_day:
@@ -823,7 +873,8 @@ def assess_week(snapshot) -> WeekAssessment:
                 for session in plan["sessions"] if session["date"] == day.isoformat()
             )
             selected_sessions.update((session["id"], session) for session in sessions)
-            daily = compare_day(day, selection, sessions, day_activities, snapshot.provider_status)
+            daily = compare_day(day, selection, sessions, day_activities, snapshot.provider_status,
+                                linked_activities=tuple(activities.values()))
             relations.extend(daily)
             refs.extend("session:" + identifier for relation in daily
                         for identifier in relation.session_ids)
@@ -832,6 +883,7 @@ def assess_week(snapshot) -> WeekAssessment:
             sessions = tuple(
                 session for plan in plans if plan["id"] == selection.plan_id
                 for session in plan["sessions"] if session["date"] == day.isoformat()
+                and session.get('status') in (None, 'planned') and not has_links(session)
             )
             future_sessions.extend(sessions)
             selected_sessions.update((session["id"], session) for session in sessions)
@@ -877,13 +929,17 @@ def _relation_description(relation: DailyRelation, assessment: WeekAssessment) -
     plan = next((p for p in assessment.day_plans if p.day == relation.day), None)
     activities = [assessment.activities[identifier] for identifier in relation.activity_ids
                   if identifier in assessment.activities]
-    performed = " y ".join(_activity_description(a) for a in activities)
+    performed = " y ".join(_activity_description(a) + (f" el {a['local_date']}" if a.get('local_date') and a['local_date'] != day else '') for a in activities)
     planned = [assessment.sessions[identifier] for identifier in relation.session_ids
                if identifier in assessment.sessions]
     planned_text = " y ".join(
         _SPORT_LABELS.get(s.get("sport"), "sesión") + " " + str(s.get("session_type") or "")
         for s in planned
     )
+    result = next((value.split(':', 1)[1] for value in relation.limitations if value.startswith('explicit_result:')), None)
+    if result is not None:
+        label = 'resultado pendiente de confirmación' if relation.link_status == 'pending_result' else f'resultado confirmado: {result}'
+        return f"{day}: previsto {planned_text}; registrado {performed or 'sin actividad verificable'}. Actividad vinculada; {label}."
     if planned and plan and "plan_created_after_activity" in plan.limitations:
         return (f"{day}: {performed or 'sin actividad verificable'}; el plan se creó después "
                 "de la actividad y no permite comparar lo previsto.")

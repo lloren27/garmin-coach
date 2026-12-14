@@ -994,6 +994,57 @@ def _aware_timestamp(value: Any) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _attach_session_activity_ids(conn: Any, owner_id: str, sessions: list[dict[str, Any]], *, as_of: Any = None) -> None:
+    from .config import settings
+    if not settings.training_plan_activity_links_enabled or not sessions:
+        return
+    by_id = {session['id']: session for session in sessions}
+    for session in sessions:
+        session['activity_ids'] = []
+        session['activity_sources'] = {}
+    rows = conn.execute(
+        "SELECT l.session_id, l.activity_id, COALESCE((SELECT jsonb_agg(jsonb_build_object('source', r.source, 'source_activity_id', r.source_activity_id)) "
+        "FROM activity_source_records r WHERE r.owner_id=l.owner_id AND r.activity_id=l.activity_id), '[]'::jsonb) "
+        'FROM planned_session_activities l WHERE l.owner_id=%s AND l.session_id = ANY(%s) AND (%s::timestamptz IS NULL OR l.created_at <= %s) '
+        'ORDER BY l.session_id, l.position',
+        (owner_id, list(by_id), as_of, as_of),
+    ).fetchall()
+    for session_id, activity_id, sources in rows:
+        identifier = str(activity_id)
+        by_id[session_id]['activity_ids'].append(identifier)
+        by_id[session_id]['activity_sources'][identifier] = sources
+    if as_of is not None:
+        # Links can have been deleted after a job was queued. Reconstruct them
+        # from the audit rather than treating the current link table as history.
+        events = conn.execute(
+            "SELECT a.session_id, a.activity_id, a.action, a.created_at, a.details, "
+            "COALESCE((SELECT jsonb_agg(jsonb_build_object('source', r.source, 'source_activity_id', r.source_activity_id)) "
+            "FROM activity_source_records r WHERE r.owner_id=a.owner_id AND r.activity_id=a.activity_id), '[]'::jsonb) "
+            "FROM training_plan_activity_audit a WHERE a.owner_id=%s AND a.session_id=ANY(%s) "
+            "ORDER BY a.session_id, COALESCE((a.details->>'revision')::integer, 0), a.created_at, a.id",
+            (owner_id, list(by_id)),
+        ).fetchall()
+        event_sessions = {row[0] for row in events if row[2] in ('legacy_import', 'linked', 'unlinked')}
+        for session_id in event_sessions:
+            by_id[session_id]['activity_ids'] = []
+            by_id[session_id]['activity_sources'] = {}
+        future_result_seen = set()
+        for session_id, activity_id, action, created_at, details, sources in events:
+            session = by_id[session_id]
+            if action == 'result_changed' and created_at > as_of and session_id not in future_result_seen:
+                session['status'] = details.get('previous_status', session.get('status'))
+                future_result_seen.add(session_id)
+            if action not in ('legacy_import', 'linked', 'unlinked') or (action != 'legacy_import' and created_at > as_of):
+                continue
+            identifier = str(activity_id)
+            if action in ('legacy_import', 'linked') and identifier not in session['activity_ids']:
+                session['activity_ids'].append(identifier)
+                session['activity_sources'][identifier] = sources
+            elif action == 'unlinked' and identifier in session['activity_ids']:
+                session['activity_ids'].remove(identifier)
+                session['activity_sources'].pop(identifier, None)
+
+
 def load_week_plans_for_job_postgres(
     job_id: str, monday: date, sunday: date,
 ) -> dict[str, Any] | None:
@@ -1201,6 +1252,10 @@ def load_active_training_plan_postgres(
             (row[0], str(owner_id)),
         ).fetchall()
 
+        link_context = [{'id': session_row[0]} for session_row in session_rows]
+        _attach_session_activity_ids(conn, str(owner_id), link_context)
+        activity_links_by_session = {item['id']: item for item in link_context if 'activity_ids' in item}
+
     result = dict(metadata)
 
     result.update(
@@ -1251,6 +1306,10 @@ def load_active_training_plan_postgres(
         )
 
         sessions.append(session)
+
+        if session_row[0] in activity_links_by_session:
+            links = activity_links_by_session[session_row[0]]
+            session.update(activity_ids=links['activity_ids'], activity_sources=links['activity_sources'])
 
     result["sessions"] = sessions
 

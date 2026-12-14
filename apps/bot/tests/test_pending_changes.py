@@ -178,6 +178,8 @@ class PendingChangesTests(unittest.TestCase):
     def test_domain_rejects_completed_wrong_owner_wrong_plan_and_duplicate(self):
         cases = [({'status': 'completed'}, 'session_not_modifiable'),
                  ({'completed_activity_id': 'garmin-1'}, 'session_not_modifiable'),
+                 ({'activity_ids': ['activity-1']}, 'session_not_modifiable'),
+                 ({'status': 'completed_as_planned', 'activity_ids': []}, 'session_not_modifiable'),
                  ({'owner_id': 'other'}, 'wrong_owner'),
                  ({'training_plan_id': 'other'}, 'wrong_plan'),
                  ({'date': '2000-01-01'}, 'session_in_past')]

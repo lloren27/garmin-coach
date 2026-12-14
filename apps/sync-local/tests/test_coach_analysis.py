@@ -32,6 +32,33 @@ def snapshot(name='E01', question='analiza hoy', mutate=None, now=None):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_explicit_links_override_legacy_and_pending_is_not_confirmed(self):
+        def mutate(x):
+            x['training_plan']['sessions'][0].update(status='planned', activity_ids=['synthetic-g1', 'activity:synthetic-g1'], completed_activity_id='synthetic-g1')
+        result = build_analysis_facts(snapshot(mutate=mutate))
+        self.assertEqual(len(result.matches), 1)
+        self.assertEqual(result.matches[0].state, MatchState.PENDING)
+        def confirmed(x):
+            mutate(x)
+            x['training_plan']['sessions'][0]['status'] = 'completed_as_planned'
+        self.assertEqual(build_analysis_facts(snapshot(mutate=confirmed)).matches[0].state, MatchState.CONFIRMED)
+
+    def test_database_uuid_matches_provider_activity_identity(self):
+        def mutate(x):
+            activity = x['recent_activities'][0]
+            x['training_plan']['sessions'][0].update(
+                status='planned', activity_ids=['db-uuid'],
+                activity_sources={'db-uuid': [{'source': activity['source'], 'source_activity_id': str(activity['id'])}]})
+        self.assertEqual(build_analysis_facts(snapshot(mutate=mutate)).matches[0].state, MatchState.PENDING)
+
+    def test_confirmed_result_without_links_is_not_matched_to_a_random_activity(self):
+        def mutate(x):
+            x['training_plan']['sessions'][0].update(status='skipped', activity_ids=[])
+        matches = build_analysis_facts(snapshot(mutate=mutate)).matches
+        self.assertEqual(matches[0].state, MatchState.RESULT_WITHOUT_ACTIVITY)
+        self.assertEqual(matches[0].result_status, 'skipped')
+        self.assertFalse(matches[0].activity_refs)
+
     def test_frozen_protocol_unchanged(self):
         self.assertEqual(verify(), [])
 

@@ -394,6 +394,27 @@ class CompareDayTests(unittest.TestCase):
             date(2026, 10, 27), selection, sessions, activities, provider)
         self.assertTrue(any(r.link_status == "confirmed" for r in relations))
 
+    def test_multiple_stage2_links_are_separate_and_pending_until_result(self):
+        session = _session('s1', 'p1', '2026-10-27', 'running', 'easy', 30, 40, completed_activity_id='a1')
+        session['activity_ids'] = ['a1', 'activity:a1', 'a2']
+        activities = (_activity('a1', '2026-10-27', 'running', 1200), _activity('a2', '2026-10-27', 'running', 900))
+        selection = DayPlanSelection(date(2026, 10, 27), 'p1', 'available', ())
+        relations = compare_day(date(2026, 10, 27), selection, (session,), activities, _provider_status())
+        self.assertEqual([r.activity_ids for r in relations], [('a1',), ('a2',)])
+        self.assertTrue(all(r.link_status == 'pending_result' for r in relations))
+        session['status'] = 'partially_completed'
+        relations = compare_day(date(2026, 10, 27), selection, (session,), activities, _provider_status())
+        self.assertTrue(all(r.link_status == 'confirmed' for r in relations))
+
+    def test_explicit_activity_can_be_on_a_different_day(self):
+        session = _session('s1', 'p1', '2026-10-27', 'running', 'easy')
+        session['activity_ids'] = ['a1']
+        selection = DayPlanSelection(date(2026, 10, 27), 'p1', 'available', ())
+        activity = _activity('a1', '2026-10-28', 'running', 1200)
+        relations = compare_day(date(2026, 10, 27), selection, (session,), (), _provider_status(), linked_activities=(activity,))
+        self.assertEqual(relations[0].activity_ids, ('a1',))
+        self.assertEqual(relations[0].link_status, 'pending_result')
+
     def test_linked_session_with_later_updated_at(self):
         """A valid link preserves confirmation even if session updated_at is later."""
         plan = _plan("p1", "2026-10-26", "2026-11-01", "2026-10-25T08:00:00", sessions=[

@@ -1,4 +1,6 @@
 """Resolve model choices against Python-owned authority, never model-supplied copies."""
+
+from .coach_plan_links import has_links
 from dataclasses import dataclass
 from datetime import date
 import re
@@ -87,7 +89,7 @@ def _component_allowed_actions(component, snapshot):
     if component.intent is CoachIntent.CONSULT_PLAN and component.advice_dates:
         plan_dates = {day.isoformat() for day in component.advice_dates}
         if any(session.get('date') in plan_dates and session.get('status') in (None, 'planned')
-               and not session.get('completed_activity_id') for session in snapshot.sessions.values()):
+               and not has_links(session) for session in snapshot.sessions.values()):
             actions.add('keep_plan')
     if component.intent is CoachIntent.RECOMMEND_NEXT and component.advice_dates:
         actions.update({'rest', 'modify_session', 'recovery', 'cross_training', 'strength'})
@@ -171,7 +173,7 @@ def resolve_generation(response: CoachGenerationResponse, snapshot: ContextSnaps
         if item.action == 'keep_plan':
             session = snapshot.sessions.get(item.session_id)
             if (not session or session.get('status') not in (None, 'planned')
-                or session.get('completed_activity_id') or item.session_id in seen):
+                or has_links(session) or item.session_id in seen):
                 fail(Code.UNKNOWN_PLAN_SESSION, Phase.RESOLUTION, path + '.session_id')
             if any(session.get(k) is None for k in ('sport', 'session_type', 'intensity')) or session.get('intensity') == 'unknown':
                 fail(Code.INVALID_CONTEXT, Phase.RESOLUTION, path, fatal=True)
@@ -234,7 +236,7 @@ def resolve_generation(response: CoachGenerationResponse, snapshot: ContextSnaps
                                      allowed_values=tuple(sorted(required_dates))))
     if seen:
         expected = {k for k, s in snapshot.sessions.items() if s.get('status') in (None, 'planned')
-                    and not s.get('completed_activity_id') and s.get('date') in advice_date_set}
+                    and not has_links(s) and s.get('date') in advice_date_set}
         if seen != expected:
             fail(Code.INVALID_DECISION, Phase.DOMAIN, 'decisions', hint=RepairHint(rule='Include every planned session in the requested scope, or ask for clarification.'))
     rests = {d.date for d in decisions if d.action == 'rest'}
@@ -268,7 +270,7 @@ def resolve_generation(response: CoachGenerationResponse, snapshot: ContextSnaps
         changes, changed = [], set()
         for change in value.changes:
             session = snapshot.sessions.get(change.session_id)
-            if not session or session.get('status') != 'planned' or change.session_id in changed:
+            if not session or session.get('status') != 'planned' or has_links(session) or change.session_id in changed:
                 fail(Code.UNKNOWN_PLAN_SESSION, Phase.RESOLUTION, 'change_proposal.changes')
             changed.add(change.session_id)
             changes.append(dict(operation=change.operation, session_id=change.session_id,

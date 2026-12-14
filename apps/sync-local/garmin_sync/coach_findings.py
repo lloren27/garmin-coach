@@ -1,4 +1,6 @@
 """Admissible findings, frozen keyword baseline and shared deterministic renderer."""
+
+from .coach_plan_links import has_links
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -116,6 +118,13 @@ def build_catalog(snapshot, component_index, question):
 
     for match in facts.matches:
         state = match.state
+        if match.result_status and state in (MatchState.CONFIRMED, MatchState.RESULT_WITHOUT_ACTIVITY):
+            labels = {'completed_as_planned': 'completada según lo previsto', 'partially_completed': 'completada parcialmente',
+                      'manually_completed': 'completada manualmente', 'skipped': 'omitida',
+                      'completed': 'completada', 'partial': 'completada parcialmente'}
+            label = labels.get(match.result_status, match.result_status)
+            add('PLAN_RESULT_CONFIRMED', f'Resultado confirmado: sesión {label}.', day=match.date,
+                sources=match.activity_refs + match.session_refs)
         if state is MatchState.AMBIGUOUS_MULTIPLE:
             options = f' Actividades: {", ".join(match.activity_refs)}. Sesiones: {", ".join(match.session_refs)}.'
             add('PLAN_MATCH_AMBIGUOUS', 'Hay varias correspondencias posibles entre actividades y sesiones; falta identificar cuál corresponde.' + options, day=match.date, sources=match.activity_refs + match.session_refs)
@@ -137,6 +146,8 @@ def build_catalog(snapshot, component_index, question):
             add('NO_PLAN_FOR_SCOPE', text,
                 refs, day=match.date, sources=match.activity_refs)
         dependency = ()
+        if state is MatchState.PENDING:
+            dependency = (add('PLAN_RESULT_PENDING', 'La actividad está vinculada; el resultado de la sesión aún está pendiente de confirmación.', day=match.date, sources=match.activity_refs + match.session_refs, certainty='candidate'),)
         if state is MatchState.CANDIDATE:
             dependency = (add('PLAN_MATCH_UNCONFIRMED', 'La correspondencia con el plan todavía no está confirmada.', day=match.date, sources=match.activity_refs + match.session_refs, certainty='candidate'),)
         for comp in match.comparisons:
@@ -156,14 +167,14 @@ def build_catalog(snapshot, component_index, question):
             if state is MatchState.IMPLAUSIBLE_SINGLE:
                 if comp.outside_band:
                     add('PLAN_ACTIVITY_MAGNITUDE_MISMATCH', base + ' La diferencia es grande; puede no tratarse de la misma sesión.', comp.operand_refs, match.date, certainty='uncertain')
-            elif state in (MatchState.CONFIRMED, MatchState.CANDIDATE):
+            elif state in (MatchState.CONFIRMED, MatchState.CANDIDATE, MatchState.PENDING):
                 position = 'BELOW' if comp.delta < 0 else 'ABOVE' if comp.delta > 0 else 'WITHIN'
                 code = (f'DURATION_{position}_PLAN_RANGE' if comp.metric == 'duration' else
                         f'DISTANCE_{"AT" if position == "WITHIN" else position}_PLAN')
                 change = ('Dentro del objetivo previsto.' if comp.delta == 0 else
                           f'Diferencia: {"−" if comp.delta < 0 else "+"}{duration(abs(comp.delta)) if comp.metric == "duration" else number(abs(comp.delta)) + " km"} '
                           f'({"−" if comp.percent < 0 else "+"}{number(abs(comp.percent), 1)} % respecto al objetivo o límite más cercano).')
-                prefix = 'Si corresponde a la sesión prevista: ' if dependency else ''
+                prefix = ('Resultado pendiente de confirmación: ' if state is MatchState.PENDING else 'Si corresponde a la sesión prevista: ') if dependency else ''
                 add(code, prefix + base + ' ' + change,
                     comp.operand_refs + (tuple(f.id for f in duration_facts) if comp.metric == 'distance' else ()), match.date,
                     certainty='candidate' if dependency else 'confirmed', dependencies=dependency)
@@ -288,7 +299,7 @@ def build_catalog(snapshot, component_index, question):
         target_sessions = [s for s in snapshot.sessions.values()
                            if s.get('date') in {d.isoformat() for d in component.advice_dates}
                            and s.get('status') in (None, 'planned')
-                           and not s.get('completed_activity_id')]
+                           and not has_links(s)]
         for session in target_sessions:
             if session.get('intensity') == 'threshold':
                 symptom_text += f' La sesión prevista para {session["date"]} figura como umbral (plan); esto no avala realizarla.'

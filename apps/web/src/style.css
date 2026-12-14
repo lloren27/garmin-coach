@@ -148,6 +148,9 @@ a{color:inherit}
 .training-session-evidence p{margin:8px 0 12px}
 .training-session-evidence .training-plan-pending{color:#f5d5a5;font-weight:700}
 .training-activity-list{list-style:none;padding:0;margin:0 0 12px;display:grid;gap:8px}
+.training-activity-details{display:grid;gap:4px}
+.training-activity-metrics{display:flex;flex-wrap:wrap;gap:8px;color:#9fb3bb;font-size:.82rem}
+.training-activity-conflict{color:#f5d5a5;font-weight:700}
 .training-activity-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 10px;background:#192d37;border-radius:8px}
 .training-session-evidence button:disabled,.training-plan-controls select:disabled{opacity:.55;cursor:not-allowed}
 .detail-card{max-width:900px;margin:0 auto;background:#14242d;border:1px solid #30414b;border-radius:16px;padding:clamp(22px,5vw,40px)}

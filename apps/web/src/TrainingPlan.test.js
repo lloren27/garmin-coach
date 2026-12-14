@@ -87,7 +87,10 @@ function setupEditable(initial = editablePlan()) {
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
     if (url === '/api/web/training-plan') return response(200, current)
     if (url.endsWith('/history')) return response(200, history)
-    if (url.endsWith('/activity-suggestions')) return response(200, { activities: [{ id: 'activity-a', date: '2026-01-02', sport: 'running' }] })
+    if (url.endsWith('/activity-suggestions')) return response(200, { activities: [{
+      id: 'activity-a', date: '2026-01-02', started_at: '2026-01-01T23:30:00+00:00',
+      sport: 'running', duration_minutes: 60, distance_km: 10.13, has_conflict: true,
+    }] })
     if (options.method) {
       const body = JSON.parse(options.body)
       expect(body.expected_revision).toBe(current.plan.revision)
@@ -131,6 +134,18 @@ test('loads historical plans and their sessions', async () => {
   wrapper.unmount()
 })
 
+test('renders projected activity metrics and formats start time in Madrid', async () => {
+  setupEditable()
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await button(wrapper, 'Buscar actividades').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('60 min')
+  expect(wrapper.text()).toContain('10.13 km')
+  expect(wrapper.text()).toContain('Conflicto detectado')
+  expect(wrapper.text()).toMatch(/0:30/)
+  wrapper.unmount()
+})
 test('links, confirms, explicitly reopens and unlinks using revisions and CSRF', async () => {
   const { fetch } = setupEditable()
   const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })

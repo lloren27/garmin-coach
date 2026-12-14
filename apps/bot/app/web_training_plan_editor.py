@@ -7,6 +7,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import store
+from .web_activities import project_activity
 from .web_training_plans import _project_plan
 
 
@@ -20,6 +21,13 @@ class Conflict(Exception):
 
 class Invalid(Exception):
     pass
+
+
+def _activity_projection(row):
+    projected = project_activity(row)
+    return {key: projected[key] for key in (
+        'id', 'date', 'started_at', 'sport', 'duration_minutes', 'distance_km', 'has_conflict',
+    )}
 
 
 def snapshot(conn, owner, plan_id, revision, actor, summary):
@@ -80,8 +88,15 @@ def detail(owner, plan_id):
         result = _project_plan(data)
         result['plan']['status'] = row[6]
         for item in result['plan']['sessions']:
-            links = conn.execute("SELECT a.id, COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date), a.sport FROM planned_session_activities l JOIN activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id WHERE l.owner_id=%s AND l.session_id=%s ORDER BY l.position", (owner, item['id'])).fetchall()
-            item['activities'] = [{'id': str(a[0]), 'date': a[1].isoformat(), 'sport': a[2]} for a in links]
+            links = conn.execute("""SELECT a.id, COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date),
+                a.started_at_utc, a.sport, a.document, a.last_seen_at,
+                EXISTS (SELECT 1 FROM activity_conflicts c WHERE c.owner_id=a.owner_id AND a.id=ANY(c.activity_ids))
+                FROM planned_session_activities l JOIN activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id
+                WHERE l.owner_id=%s AND l.session_id=%s ORDER BY l.position""", (owner, item['id'])).fetchall()
+            item['activities'] = [_activity_projection({
+                'id': a[0], 'activity_date': a[1], 'started_at_utc': a[2], 'sport': a[3],
+                'document': a[4], 'last_seen_at': a[5], 'has_conflict': a[6],
+            }) for a in links]
         return result
 
 
@@ -89,13 +104,19 @@ def suggestions(owner, plan_id, session_id):
     with psycopg.connect(store.DATABASE_URL) as conn:
         _plan(conn, owner, plan_id)
         session = _session(conn, owner, plan_id, session_id)
-        rows = conn.execute('''SELECT a.id, COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date) AS madrid_date, a.sport FROM activities a
+        rows = conn.execute('''SELECT a.id, COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date) AS madrid_date,
+            a.started_at_utc, a.sport, a.document, a.last_seen_at,
+            EXISTS (SELECT 1 FROM activity_conflicts c WHERE c.owner_id=a.owner_id AND a.id=ANY(c.activity_ids))
+            FROM activities a
             WHERE a.owner_id=%s AND lower(trim(a.sport))=lower(trim(%s))
             AND COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date) BETWEEN %s AND %s
             AND NOT EXISTS (SELECT 1 FROM planned_session_activities l WHERE l.owner_id=a.owner_id AND l.activity_id=a.id)
             ORDER BY abs(COALESCE((a.started_at_utc AT TIME ZONE 'Europe/Madrid')::date, a.activity_date)-%s), madrid_date DESC, a.id''',
             (owner, session[2], session[3]-timedelta(days=7), session[3]+timedelta(days=7), session[3])).fetchall()
-        return {'activities': [{'id': str(r[0]), 'date': r[1].isoformat(), 'sport': r[2]} for r in rows]}
+        return {'activities': [_activity_projection({
+            'id': r[0], 'activity_date': r[1], 'started_at_utc': r[2], 'sport': r[3],
+            'document': r[4], 'last_seen_at': r[5], 'has_conflict': r[6],
+        }) for r in rows]}
 
 
 def mutate(owner, actor, plan_id, session_id, expected_revision, action, value):

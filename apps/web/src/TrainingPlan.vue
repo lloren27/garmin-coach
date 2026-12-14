@@ -40,6 +40,15 @@ function dateLabel(value) {
   }).format(new Date(`${value}T12:00:00Z`))
 }
 
+function startedAtLabel(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('es-ES', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Madrid',
+  }).format(date)
+}
+
 async function loadPlan() {
   controller?.abort()
   controller = new AbortController()
@@ -265,7 +274,14 @@ onBeforeUnmount(() => controller?.abort())
               <p v-if="!session.activities?.length">No hay actividades vinculadas.</p>
               <ul v-else class="training-activity-list">
                 <li v-for="activity in session.activities" :key="activity.id">
-                  <span>{{ activity.sport }} · {{ dateLabel(activity.date) }}</span>
+                  <div class="training-activity-details">
+                    <span>{{ activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span></span>
+                    <span class="training-activity-metrics">
+                      <span v-if="activity.duration_minutes != null">{{ activity.duration_minutes }} min</span>
+                      <span v-if="activity.distance_km != null">{{ activity.distance_km }} km</span>
+                      <span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span>
+                    </span>
+                  </div>
                   <button v-if="session.status === 'planned'" type="button" class="secondary-button" :disabled="busy" :aria-label="`Desvincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'DELETE', `/activities/${encodeURIComponent(activity.id)}`)">Desvincular</button>
                 </li>
               </ul>
@@ -278,7 +294,14 @@ onBeforeUnmount(() => controller?.abort())
                 <p v-if="!suggestions[session.id]?.length">No hay actividades disponibles en las fechas cercanas.</p>
                 <ul v-else class="training-activity-list">
                   <li v-for="activity in suggestions[session.id]" :key="activity.id">
-                    <span>{{ activity.sport }} · {{ dateLabel(activity.date) }}</span>
+                    <div class="training-activity-details">
+                      <span>{{ activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span></span>
+                      <span class="training-activity-metrics">
+                        <span v-if="activity.duration_minutes != null">{{ activity.duration_minutes }} min</span>
+                        <span v-if="activity.distance_km != null">{{ activity.distance_km }} km</span>
+                        <span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span>
+                      </span>
+                    </div>
                     <button type="button" class="secondary-button" :disabled="busy" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'POST', '/activities', { activity_id: activity.id })">Vincular</button>
                   </li>
                 </ul>

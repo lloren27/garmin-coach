@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import psycopg
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from app import config, main, store, web_auth, web_training_plan_editor as editor
 from tests import test_training_plan_activity_migration as migration_fixture
@@ -162,6 +163,31 @@ class EditorTests(unittest.TestCase):
         with psycopg.connect(self.database_url) as conn:
             conn.execute("UPDATE activities SET activity_date='2026-12-09', started_at_utc='2026-12-09 22:30:00+00' WHERE id=%s", (self.activity,))
         self.assertEqual(editor.suggestions('owner-a', 'p', 's')['activities'][0]['date'], '2026-12-09')
+
+    def test_suggestions_and_linked_activities_use_safe_projection(self):
+        self.prepare()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute(
+                "UPDATE activities SET activity_date='2026-12-02', started_at_utc='2026-12-01 23:30:00+00', "
+                "document=%s WHERE id=%s",
+                (Jsonb({'duration_s': 5400, 'km': 12.345, 'private': 'not projected'}), self.activity),
+            )
+            conn.execute(
+                "INSERT INTO activity_conflicts(id, owner_id, fingerprint, activity_ids, source_records) "
+                "VALUES (%s, 'owner-a', 'conflict-a', %s, '{}'::jsonb)",
+                (str(uuid.uuid4()), [self.activity]),
+            )
+
+        suggested = editor.suggestions('owner-a', 'p', 's')['activities'][0]
+        self.assertEqual(suggested, {
+            'id': str(self.activity), 'date': '2026-12-02', 'started_at': '2026-12-01T23:30:00+00:00',
+            'sport': 'running', 'duration_minutes': 90, 'distance_km': 12.35, 'has_conflict': True,
+        })
+        self.assertNotIn('private', suggested)
+
+        self.mutate(1, 'linked', str(self.activity))
+        linked = editor.detail('owner-a', 'p')['plan']['sessions'][0]['activities'][0]
+        self.assertEqual(linked, suggested)
 
     def test_new_plan_preserves_previous_snapshot_and_rolls_back_on_insert_failure(self):
         self.prepare()

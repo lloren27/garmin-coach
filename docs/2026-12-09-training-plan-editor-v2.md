@@ -145,6 +145,8 @@ R --> DB
 - Servicio único de escritura con revisión esperada.
 - `PendingChangeValidator` conserva la protección actual para sesiones completadas y añade el rechazo si existen vínculos nuevos.
 
+**Cierre de Stage 2a — 14/12/2026:** completada y validada en entorno aislado con PostgreSQL efímero y datos sintéticos. Se aprobaron Steps 1–4 y se ejecutó el cierre de Step 5: regresiones backend con y sin PostgreSQL, worker, migraciones y concurrencia, Vitest, build y comprobaciones integradas HTTPS en escritorio y móvil. Resultados, mediciones, orden de migraciones y reversión: [registro de validación](2026-12-13-stage2a-test-baseline.md). Se mantiene `completed_activity_id`; los trabajos legacy no disponen de la garantía temporal de las capturas nuevas. Las sugerencias todavía no distinguen visualmente actividades del mismo deporte y fecha. No se ha activado el flag ni aplicado migraciones en entornos persistentes, y Stage 2b no se ha iniciado.
+
 ### Stage 2b: Sustituciones, sesiones partidas y bricks
 
 - Componentes deportivos con orden estable.

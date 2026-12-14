@@ -7,13 +7,14 @@ import os
 import tempfile
 import unittest
 import uuid
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app import main, store
+from app import config, main, store
 from app.config import Settings
 
 
@@ -193,6 +194,22 @@ class PostgresWeekPlanTests(unittest.TestCase):
         self.assertEqual([session["id"] for session in data["plans"][1]["sessions"]], ["current-session"])
         self.assertEqual(data["plans"][1]["sessions"][0]["duration_min"], 30)
         self.assertEqual(before, self.conn.execute("select count(*) from planned_sessions").fetchone()[0])
+
+    def test_week_context_includes_owned_links_and_source_identity_when_enabled(self):
+        migrations = Path(__file__).resolve().parents[1] / 'migrations'
+        self.conn.execute((migrations / '20261130_create_activities.sql').read_text())
+        self.conn.execute((migrations / '20261211_create_training_plan_activity_links.sql').read_text())
+        identifier = uuid.uuid4()
+        self.conn.execute("INSERT INTO activities(id,owner_id,activity_date,sport,document,last_seen_at) VALUES (%s,'alice','2026-10-28','cycling','{}',now())", (identifier,))
+        self.conn.execute("INSERT INTO activity_source_records(owner_id,source,source_activity_id,activity_id) VALUES ('alice','garmin','provider-1',%s)", (identifier,))
+        self.conn.execute("INSERT INTO planned_session_activities(owner_id,session_id,activity_id,position,created_at) VALUES ('alice','current-session',%s,0,'2026-10-28 11:00+00')", (identifier,))
+        with patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)):
+            data = self.client.get('/ai/jobs/job-alice/week-plans?week_start=2026-10-26', headers={'X-Sync-Secret': 'test-secret'}).json()
+            session = data['plans'][1]['sessions'][0]
+            self.assertEqual(session['activity_ids'], [str(identifier)])
+            self.assertEqual(session['activity_sources'][str(identifier)], [{'source': 'garmin', 'source_activity_id': 'provider-1'}])
+            other = self.client.get('/ai/jobs/job-bob/week-plans?week_start=2026-10-26', headers={'X-Sync-Secret': 'test-secret'}).json()
+            self.assertNotIn(str(identifier), str(other))
 
     def test_postgres_missing_job_is_typed_404_and_other_owner_is_excluded(self):
         headers = {"X-Sync-Secret": "test-secret"}

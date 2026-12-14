@@ -1065,6 +1065,27 @@ def load_week_plans_for_job_postgres(
         if not owner_id:
             raise ValueError("job owner is unavailable")
 
+        version = job_document.get('week_plan_context_version')
+        if version is not None and (type(version) is not int or version != 1):
+            raise ValueError('unsupported captured plan context')
+        captured_context_required = version == 1
+        if conn.execute("SELECT to_regclass('training_plan_job_contexts')").fetchone()[0]:
+            captured = conn.execute(
+                'SELECT owner_id, plans FROM training_plan_job_contexts WHERE job_id=%s', (job_id,),
+            ).fetchone()
+            if captured is not None:
+                if captured[0] != owner_id or not isinstance(captured[1], list):
+                    raise ValueError('invalid captured plan context')
+                plans = [plan for plan in captured[1]
+                         if date.fromisoformat(plan['start_date']) <= sunday
+                         and date.fromisoformat(plan['end_date']) >= monday]
+                if any(plan.get('owner_id') != owner_id for plan in plans):
+                    raise ValueError('invalid captured plan owner')
+                return {'week_start': monday.isoformat(), 'week_end': sunday.isoformat(),
+                        'owner_id': owner_id, 'plans': plans}
+        if captured_context_required:
+            raise ValueError('captured plan context is unavailable')
+
         plan_rows = conn.execute(
             """
             select id, owner_id, status, start_date, end_date, objective, mode,
@@ -1136,6 +1157,7 @@ def load_week_plans_for_job_postgres(
                     "created_at": row[11].isoformat(),
                     "updated_at": row[12].isoformat(),
                 })
+            _attach_session_activity_ids(conn, owner_id, [session for plan in plans for session in plan['sessions']], as_of=job_row[1])
 
     return {
         "week_start": monday.isoformat(),
@@ -1496,10 +1518,13 @@ def create_ai_job_postgres(document: dict[str, Any]) -> None:
     document["delivery_channel"] = "telegram"
     with psycopg.connect(DATABASE_URL) as conn:
         ensure_schema(conn)
-        row = conn.execute("select id from training_plans where owner_id = %s and status = 'active' for share",
-                           (document['owner_id'],)).fetchone()
-        plan = PostgresProposalRepository(conn).read_plan(row[0]) if row else None
-        _bind_job_plan(document, plan)
+        from .config import settings
+        capture_context = settings.training_plan_activity_links_enabled and document.get('factual_scope') is None
+        if not capture_context:
+            row = conn.execute("select id from training_plans where owner_id = %s and status = 'active' for share",
+                               (document['owner_id'],)).fetchone()
+            plan = PostgresProposalRepository(conn).read_plan(row[0]) if row else None
+            _bind_job_plan(document, plan)
         conn.execute(
             """
             insert into coach_ai_jobs (id, status, document, created_at, delivery_channel)
@@ -1507,6 +1532,15 @@ def create_ai_job_postgres(document: dict[str, Any]) -> None:
             """,
             (document["id"], document["status"], Jsonb(document), document["created_at"]),
         )
+        if capture_context:
+            from .training_plan_job_context import capture
+            captured_at, plans = capture(conn, document['id'], document['owner_id'])
+            active = next((plan for plan in plans if plan.get('status') == 'active'), None)
+            _bind_job_plan(document, active)
+            document['created_at'] = captured_at.isoformat()
+            document['week_plan_context_version'] = 1
+            conn.execute('UPDATE coach_ai_jobs SET document=%s, created_at=%s WHERE id=%s',
+                         (Jsonb(document), captured_at, document['id']))
 
 
 def claim_next_ai_job_postgres() -> dict[str, Any] | None:

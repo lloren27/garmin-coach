@@ -4,6 +4,7 @@ import ActivityDetail from './ActivityDetail.vue'
 import ActivityHistory from './ActivityHistory.vue'
 import TrainingPlan from './TrainingPlan.vue'
 import WebChat from './WebChat.vue'
+import WellnessDashboard from './WellnessDashboard.vue'
 
 const account = ref(null)
 const dashboard = ref(null)
@@ -15,6 +16,57 @@ const password = ref('')
 const selectedWeek = ref(null)
 const route = ref(readRoute())
 let sessionVersion = 0
+
+const wellness = ref(null)
+const loadingWellness = ref(false)
+const errorWellness = ref('')
+const selectedWellnessDate = ref(currentMadridDate())
+const wellnessRefresh = ref(0)
+
+const WELLNESS_ENDPOINT = '/api/web/wellness'
+
+function currentMadridDate() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date())
+  return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-')
+}
+
+watch([account, () => route.value.name, selectedWellnessDate, wellnessRefresh], async ([session, name, date], _, onCleanup) => {
+  wellness.value = null
+  errorWellness.value = ''
+  loadingWellness.value = false
+  if (!session?.wellness_enabled || name !== 'wellness' || !date) return
+
+  const controller = new AbortController()
+  const version = sessionVersion
+  onCleanup(() => controller.abort())
+  const isCurrent = () => !controller.signal.aborted && version === sessionVersion
+  loadingWellness.value = true
+  try {
+    const response = await fetch(`${WELLNESS_ENDPOINT}?date=${encodeURIComponent(date)}`, {
+      credentials: 'same-origin', signal: controller.signal,
+    })
+    if (!isCurrent()) return
+    if (response.status === 401) {
+      clearSession()
+      return
+    }
+    if (!response.ok) throw new Error(response.status === 404
+      ? 'No se encontró el endpoint de bienestar o los datos solicitados (404).'
+      : 'No se pudo cargar el bienestar. Inténtalo de nuevo.')
+    const result = await response.json()
+    if (!isCurrent()) return
+    if (!result || typeof result !== 'object' || result.date !== date) {
+      throw new Error('El servidor no devolvió el formato diario de bienestar esperado.')
+    }
+    wellness.value = result
+  } catch (cause) {
+    if (isCurrent()) errorWellness.value = cause.message
+  } finally {
+    if (isCurrent()) loadingWellness.value = false
+  }
+})
 
 const sportNames = { running: 'Carrera', cycling: 'Ciclismo', strength: 'Fuerza' }
 const sportSubtitles = { running: 'Distancia y tiempo', cycling: 'Distancia y tiempo', strength: 'Sesiones y tiempo' }
@@ -42,6 +94,7 @@ function readRoute() {
   if (pathname === '/' || pathname === '/index.html') return { name: 'dashboard' }
   if (pathname === '/chat') return { name: 'chat' }
   if (pathname === '/plan') return { name: 'plan' }
+  if (pathname === '/wellness') return { name: 'wellness' }
   const historyMatch = pathname.match(/^\/history\/(\d{4}-\d{2})$/)
   if (historyMatch && validMonth(historyMatch[1])) {
     const params = new URLSearchParams(window.location.search)
@@ -132,6 +185,9 @@ function clearSession() {
   account.value = null
   dashboard.value = null
   selectedWeek.value = null
+  wellness.value = null
+  errorWellness.value = ''
+  selectedWellnessDate.value = currentMadridDate()
   loading.value = false
 }
 
@@ -248,6 +304,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           <a :href="historyNavigation()"
             :aria-current="route.name === 'history' || (route.name === 'detail' && route.fromHistory) ? 'page' : null"
             @click.prevent="navigateTo(historyNavigation())">Histórico</a>
+          <a v-if="account.wellness_enabled" href="/wellness" :aria-current="route.name === 'wellness' ? 'page' : null"
+            @click.prevent="navigateTo('/wellness')">Bienestar</a>
           <a href="/chat" :aria-current="route.name === 'chat' ? 'page' : null"
             @click.prevent="navigateTo('/chat')">Coach</a>
           <a href="/plan" :aria-current="route.name === 'plan' ? 'page' : null"
@@ -301,6 +359,24 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <main v-else-if="route.name === 'plan'" :key="routeKey" class="dashboard-layout">
       <TrainingPlan :account="account" @unauthorized="clearSession" />
+    </main>
+
+    <main v-else-if="route.name === 'wellness'" :key="routeKey" class="dashboard-layout">
+      <div v-if="account.wellness_enabled" class="dashboard-top">
+        <div>
+          <div class="eyebrow">RECUPERACIÓN Y SALUD DIARIA</div>
+          <h1 tabindex="-1">Bienestar</h1>
+          <p class="intro-copy">Sueño, estrés, frecuencia cardiaca y carga de entrenamiento.</p>
+        </div>
+        <div class="week-control wellness-date-control">
+          <label for="wellness-date">Fecha</label>
+          <input id="wellness-date" type="date" v-model="selectedWellnessDate" :max="currentMadridDate()" required>
+          <button type="button" @click="wellnessRefresh++"
+            :disabled="loadingWellness || !selectedWellnessDate">Actualizar</button>
+        </div>
+      </div>
+      <WellnessDashboard v-if="account.wellness_enabled" :data="wellness" :loading="loadingWellness" :error="errorWellness" />
+      <p v-else>Bienestar no está disponible.</p>
     </main>
 
     <main v-else class="dashboard-layout">

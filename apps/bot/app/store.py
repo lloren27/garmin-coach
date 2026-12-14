@@ -167,6 +167,28 @@ def load_wellness_history(limit: int = 10, owner_id: str = "default") -> dict[st
     return {day: owner[day] for day in dates}
 
 
+def load_wellness_day(owner_id: str, wellness_date: str) -> dict[str, Any] | None:
+    if DATABASE_URL:
+        import psycopg
+
+        with psycopg.connect(DATABASE_URL) as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            row = conn.execute(
+                "select document from wellness_daily "
+                "where owner_id = %s and wellness_date = %s and source = 'effective'",
+                (owner_id, wellness_date),
+            ).fetchone()
+        document = row[0] if row else None
+        if isinstance(document, str):
+            document = json.loads(document)
+        return document if isinstance(document, dict) else None
+
+    owner = _load_wellness_history_file().get(owner_id, {})
+    day = owner.get(wellness_date, {}) if isinstance(owner, dict) else {}
+    effective = day.get("effective") if isinstance(day, dict) else None
+    return effective if isinstance(effective, dict) else None
+
+
 def _load_wellness_history_file() -> dict[str, Any]:
     if not WELLNESS_HISTORY_FILE.exists():
         return {}

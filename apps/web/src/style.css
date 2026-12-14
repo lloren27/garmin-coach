@@ -233,3 +233,5 @@ a{color:inherit}
 .app-nav a{font-size:.72rem}
 .text-button{font-size:.7rem}
 }
+
+.wellness-date-control button{width:auto;padding:0 12px;font-size:.88rem}

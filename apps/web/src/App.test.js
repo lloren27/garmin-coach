@@ -249,3 +249,31 @@ test('a 401 from a private view returns to login and clears private content', as
   expect(wrapper.text()).not.toContain('Área privada')
   wrapper.unmount()
 })
+
+
+test('wellness navigation follows session capability', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, { ...account, wellness_enabled: false })
+    if (url === '/api/web/dashboard') return response(200, dashboard)
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  expect(wrapper.find('a[href="/wellness"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+test('wellness view loads the selected owner day when enabled', async () => {
+  window.history.replaceState({}, '', '/wellness')
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, { ...account, wellness_enabled: true })
+    if (url.startsWith('/api/web/wellness?date=')) return response(200, { date: url.split('=')[1], steps: { source: 'zepp', value: 42 } })
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  expect(wrapper.find('a[href="/wellness"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('42')
+  expect(wrapper.text()).toContain('Zepp')
+  wrapper.unmount()
+})

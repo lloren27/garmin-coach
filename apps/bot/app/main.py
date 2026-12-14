@@ -244,12 +244,13 @@ async def create_web_session(request: Request, response: Response, payload: dict
         WEB_SESSION_COOKIE, account["token"], max_age=30 * 24 * 3600,
         secure=True, httponly=True, samesite="lax", path="/",
     )
-    return {key: account[key] for key in ("account_id", "owner_id", "email", "csrf_token")}
+    return {**{key: account[key] for key in ("account_id", "owner_id", "email", "csrf_token")},
+            "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
 
 
 @app.get("/api/web/me")
 async def web_me(account: dict = Depends(require_web_account)) -> dict:
-    return account
+    return {**account, "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
 
 
 @app.delete("/api/web/session", status_code=204)
@@ -278,6 +279,57 @@ async def web_dashboard(week: str | None = None, account: dict = Depends(require
         logger.exception("Could not load persisted dashboard data")
         raise HTTPException(status_code=503, detail="Dashboard data is unavailable")
     return await asyncio.to_thread(build_dashboard, activities, sync_metadata, week, now)
+
+
+WELLNESS_METRICS = (
+    "sleep", "resting_hr", "steps", "stress", "atl", "ctl", "tsb",
+    "trimp", "sport_load", "recovery_factor", "vo2max",
+)
+
+
+def _wellness_for_date(effective: dict | None, requested_date: str) -> dict:
+    if not isinstance(effective, dict) or effective.get("date") != requested_date:
+        return {"date": requested_date}
+    return {
+        "date": requested_date,
+        **{
+            key: effective[key]
+            for key in WELLNESS_METRICS
+            if isinstance(effective.get(key), dict)
+            and effective[key].get("source") in {"zepp", "garmin"}
+        },
+    }
+
+
+def _load_web_wellness(owner_id: str, requested_date: str) -> dict:
+    return _wellness_for_date(store.load_wellness_day(owner_id, requested_date), requested_date)
+
+
+@app.get("/api/web/wellness")
+async def web_wellness(
+    request: Request,
+    wellness_date: date | None = Query(default=None, alias="date"),
+    account: dict = Depends(require_web_account),
+) -> dict:
+    if not getattr(settings, "web_wellness_enabled", False):
+        raise HTTPException(status_code=404, detail="Not found")
+    if set(request.query_params) - {"date"}:
+        raise HTTPException(status_code=422, detail="Invalid wellness query")
+    owner_id = getattr(settings, "web_sync_owner_id", None)
+    if not owner_id:
+        raise HTTPException(status_code=503, detail="Wellness owner is not configured")
+    if account.get("owner_id") != owner_id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    today = datetime.now(MADRID).date()
+    selected_date = wellness_date or today
+    if selected_date > today:
+        raise HTTPException(status_code=422, detail="Wellness date cannot be in the future")
+    try:
+        return await asyncio.to_thread(_load_web_wellness, owner_id, selected_date.isoformat())
+    except Exception:
+        logger.exception("Could not load persisted wellness data")
+        raise HTTPException(status_code=503, detail="Wellness data is unavailable")
 
 
 @app.get("/api/web/training-plan")

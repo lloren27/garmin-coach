@@ -596,3 +596,7 @@ Useful `/perfil` fields:
 - `marca_maraton`: marathon personal best, for example `3:40`.
 - `nota`: free profile note.
 # garmin-coach
+
+### Web wellness feature flag
+
+`WEB_WELLNESS_ENABLED` defaults to `false`. Set it to `true` to expose the authenticated wellness dashboard and its API. The dashboard reads the stored effective Garmin/Zepp values for the configured web owner; it does not change source resolution.

@@ -72,7 +72,7 @@ test('notifies the parent when the session expires', async () => {
 })
 function editablePlan(overrides = {}) {
   return {
-    state: 'current', capabilities: { activity_links: true },
+    state: 'current', capabilities: { activity_links: true, activity_writes: true },
     plan: { ...plan.plan, id: 'plan-a', revision: 1,
       sessions: [{ ...plan.plan.sessions[0], sport: 'running', activities: [], ...overrides }] },
   }
@@ -146,6 +146,28 @@ test('renders projected activity metrics and formats start time in Madrid', asyn
   expect(wrapper.text()).toMatch(/0:30/)
   wrapper.unmount()
 })
+
+test('keeps linked activities and suggestions readable when writes are disabled', async () => {
+  const initial = editablePlan({ activities: [{
+    id: 'linked-a', sport: 'running', date: '2026-01-02', started_at: null,
+    duration_minutes: null, distance_km: null, has_conflict: false,
+  }] })
+  initial.capabilities.activity_writes = false
+  const { fetch } = setupEditable(initial)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.text()).toContain('Actividades vinculadas')
+  expect(wrapper.text()).toContain('running')
+  expect(button(wrapper, 'Desvincular')).toBeUndefined()
+  expect(wrapper.find('#result-session-a').exists()).toBe(false)
+  await button(wrapper, 'Buscar actividades').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('10.13 km')
+  expect(button(wrapper, 'Vincular')).toBeUndefined()
+  expect(fetch.mock.calls.filter(([, options]) => options?.method)).toHaveLength(0)
+  wrapper.unmount()
+})
+
 test('links, confirms, explicitly reopens and unlinks using revisions and CSRF', async () => {
   const { fetch } = setupEditable()
   const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })

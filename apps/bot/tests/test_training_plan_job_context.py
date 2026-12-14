@@ -38,7 +38,19 @@ class JobContextConcurrencyTests(unittest.TestCase):
             conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
             conn.execute("INSERT INTO activity_source_records(owner_id,source,source_activity_id,activity_id) VALUES ('owner-a','garmin','provider-1',%s)", (self.activity,))
         self.enterContext(patch.object(store, 'DATABASE_URL', self.database_url))
-        self.enterContext(patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True)))
+        self.enterContext(patch.object(config, 'settings', replace(
+            config.settings,
+            training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=False,
+        )))
+
+    def mutate(self, *args):
+        with patch.object(config, 'settings', replace(
+            config.settings,
+            training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=True,
+        )):
+            return editor.mutate(*args)
 
     def job(self):
         return store.create_ai_job(chat_id='owner-a', owner_id='owner-a', text='¿Cómo fue mi semana?')
@@ -54,6 +66,8 @@ class JobContextConcurrencyTests(unittest.TestCase):
 
     def test_uncommitted_commit_before_after_and_immutable_context(self):
         self.prepare()
+        self.assertTrue(config.settings.training_plan_activity_links_enabled)
+        self.assertFalse(config.settings.training_plan_activity_writes_enabled)
         with psycopg.connect(self.database_url) as writer:
             self.write_pending_link(writer)
             before = self.job()  # The writer remains explicitly uncommitted.
@@ -91,12 +105,12 @@ class JobContextConcurrencyTests(unittest.TestCase):
     def test_real_link_confirm_reopen_unlink_and_correction_preserve_prior_jobs(self):
         self.prepare()
         before = self.job()
-        editor.mutate('owner-a', 'account-a', 'p', 's', 1, 'linked', str(self.activity))
-        editor.mutate('owner-a', 'account-a', 'p', 's', 2, 'result_changed', 'completed_as_planned')
+        self.mutate('owner-a', 'account-a', 'p', 's', 1, 'linked', str(self.activity))
+        self.mutate('owner-a', 'account-a', 'p', 's', 2, 'result_changed', 'completed_as_planned')
         confirmed = self.job()
-        editor.mutate('owner-a', 'account-a', 'p', 's', 3, 'result_changed', 'planned')
-        editor.mutate('owner-a', 'account-a', 'p', 's', 4, 'unlinked', str(self.activity))
-        editor.mutate('owner-a', 'account-a', 'p', 's', 5, 'result_changed', 'skipped')
+        self.mutate('owner-a', 'account-a', 'p', 's', 3, 'result_changed', 'planned')
+        self.mutate('owner-a', 'account-a', 'p', 's', 4, 'unlinked', str(self.activity))
+        self.mutate('owner-a', 'account-a', 'p', 's', 5, 'result_changed', 'skipped')
         corrected = self.job()
         for job, revision, status, links in (
             (before, 1, 'planned', []),
@@ -140,6 +154,11 @@ class JobContextConcurrencyTests(unittest.TestCase):
 
     def test_simultaneous_real_writers_do_not_block_or_mix_capture(self):
         self.prepare()
+        self.enterContext(patch.object(config, 'settings', replace(
+            config.settings,
+            training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=True,
+        )))
         self.add_plan('q')
         self.add_session('t', 'q')
         other = uuid.uuid4()
@@ -155,7 +174,7 @@ class JobContextConcurrencyTests(unittest.TestCase):
                 raise TimeoutError('writer was not released')
 
         def write(plan, session, activity):
-            return editor.mutate('owner-a', 'account-a', plan, session, 1, 'linked', str(activity))
+            return self.mutate('owner-a', 'account-a', plan, session, 1, 'linked', str(activity))
 
         with patch.object(editor, 'snapshot', side_effect=held_snapshot):
             with ThreadPoolExecutor(max_workers=2) as pool:

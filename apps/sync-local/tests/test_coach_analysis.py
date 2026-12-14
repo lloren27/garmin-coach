@@ -3,9 +3,11 @@ from dataclasses import FrozenInstanceError, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal, localcontext, ROUND_UP
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 from garmin_sync.coach_analysis import build_analysis_facts, MatchState, Unit
 from garmin_sync.coach_generation_context import build_snapshot, freeze
@@ -35,7 +37,11 @@ class AnalysisTests(unittest.TestCase):
     def test_explicit_links_override_legacy_and_pending_is_not_confirmed(self):
         def mutate(x):
             x['training_plan']['sessions'][0].update(status='planned', activity_ids=['synthetic-g1', 'activity:synthetic-g1'], completed_activity_id='synthetic-g1')
-        result = build_analysis_facts(snapshot(mutate=mutate))
+        with patch.dict(os.environ, {
+            'TRAINING_PLAN_ACTIVITY_LINKS_ENABLED': 'true',
+            'TRAINING_PLAN_ACTIVITY_WRITES_ENABLED': 'false',
+        }):
+            result = build_analysis_facts(snapshot(mutate=mutate))
         self.assertEqual(len(result.matches), 1)
         self.assertEqual(result.matches[0].state, MatchState.PENDING)
         def confirmed(x):

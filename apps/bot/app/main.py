@@ -297,7 +297,7 @@ async def web_training_plan(
         enabled = settings.training_plan_activity_links_enabled
         if enabled and result["plan"] is not None:
             result = await asyncio.to_thread(web_training_plan_editor.detail, account["owner_id"], result["plan"]["id"])
-        return {**result, "capabilities": {"activity_links": enabled}}
+        return {**result, "capabilities": _training_plan_capabilities()}
     except Exception:
         logger.exception("Could not load persisted training plan")
         raise HTTPException(status_code=503, detail="Training plan is unavailable")
@@ -315,6 +315,21 @@ def _training_plan_owner(request: Request, account: dict) -> str:
     return account["owner_id"]
 
 
+def _training_plan_capabilities() -> dict[str, bool]:
+    reads_enabled = settings.training_plan_activity_links_enabled
+    return {
+        "activity_links": reads_enabled,
+        "activity_writes": reads_enabled and settings.training_plan_activity_writes_enabled,
+    }
+
+
+def _training_plan_write_owner(request: Request, account: dict) -> str:
+    owner = _training_plan_owner(request, account)
+    if not settings.training_plan_activity_writes_enabled:
+        raise HTTPException(status_code=403, detail="Training plan activity writes are disabled")
+    return owner
+
+
 async def _training_plan_call(fn, *args):
     try:
         return await asyncio.to_thread(fn, *args)
@@ -324,6 +339,8 @@ async def _training_plan_call(fn, *args):
         raise HTTPException(status_code=409, detail="Training plan conflict")
     except web_training_plan_editor.Invalid:
         raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    except web_training_plan_editor.WritesDisabled:
+        raise HTTPException(status_code=403, detail="Training plan activity writes are disabled")
     except Exception:
         logger.exception("Training plan operation failed")
         raise HTTPException(status_code=503, detail="Training plan is unavailable")
@@ -338,7 +355,8 @@ async def web_plan_history(request: Request, account: dict = Depends(require_web
 @app.get("/api/web/training-plan/{plan_id}")
 async def web_plan_detail(plan_id: str, request: Request, account: dict = Depends(require_web_account)):
     owner = _training_plan_owner(request, account)
-    return await _training_plan_call(web_training_plan_editor.detail, owner, plan_id)
+    result = await _training_plan_call(web_training_plan_editor.detail, owner, plan_id)
+    return {**result, "capabilities": _training_plan_capabilities()}
 
 
 @app.get("/api/web/training-plan/{plan_id}/sessions/{session_id}/activity-suggestions")
@@ -348,7 +366,7 @@ async def web_plan_suggestions(plan_id: str, session_id: str, request: Request, 
 
 
 async def _web_plan_mutate(request, account, plan_id, session_id, payload, action, field):
-    owner = _training_plan_owner(request, account)
+    owner = _training_plan_write_owner(request, account)
     expected_keys = {"expected_revision"} | ({field} if field else set())
     if not isinstance(payload, dict) or set(payload) != expected_keys:
         raise HTTPException(status_code=422, detail="Invalid training plan operation")

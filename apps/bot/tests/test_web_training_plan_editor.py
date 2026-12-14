@@ -33,7 +33,12 @@ class EditorTests(unittest.TestCase):
         self.enterContext(patch.object(store, 'DATABASE_URL', self.database_url))
 
     def mutate(self, rev, action, value, plan='p', session='s'):
-        return editor.mutate('owner-a', 'account-a', plan, session, rev, action, value)
+        with patch.object(config, 'settings', replace(
+            config.settings,
+            training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=True,
+        )):
+            return editor.mutate('owner-a', 'account-a', plan, session, rev, action, value)
 
     def counts(self):
         with psycopg.connect(self.database_url) as conn:
@@ -189,6 +194,17 @@ class EditorTests(unittest.TestCase):
         linked = editor.detail('owner-a', 'p')['plan']['sessions'][0]['activities'][0]
         self.assertEqual(linked, suggested)
 
+    def test_mutation_service_rejects_writes_when_write_flag_is_off(self):
+        self.prepare()
+        with patch.object(config, 'settings', replace(
+            config.settings,
+            training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=False,
+        )):
+            with self.assertRaises(editor.WritesDisabled):
+                editor.mutate('owner-a', 'account-a', 'p', 's', 1, 'linked', str(self.activity))
+        self.assertEqual(self.counts(), (1, 0, 0, 0))
+
     def test_new_plan_preserves_previous_snapshot_and_rolls_back_on_insert_failure(self):
         self.prepare()
         with psycopg.connect(self.database_url) as conn:
@@ -214,7 +230,10 @@ class EditorTests(unittest.TestCase):
 
     def test_api_security_capability_and_contracts(self):
         self.prepare()
-        self.enterContext(patch.object(main, 'settings', replace(main.settings, web_enabled=True, web_public_origin='https://coach.test', web_sync_owner_id='owner-a', training_plan_activity_links_enabled=True)))
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        self.enterContext(patch.object(main, 'settings', replace(main.settings, web_enabled=True, web_public_origin='https://coach.test', web_sync_owner_id='owner-a', training_plan_activity_links_enabled=True, training_plan_activity_writes_enabled=True)))
+        self.enterContext(patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True, training_plan_activity_writes_enabled=True)))
         self.enterContext(patch.object(web_auth, 'DATABASE_URL', self.database_url))
         account = {'account_id': 'a', 'owner_id': 'owner-a', 'csrf_token': 'token'}
         read = self.enterContext(patch.object(web_auth, 'read_web_session', return_value=account))
@@ -238,13 +257,33 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(client.request('DELETE', base + '/activities/' + str(self.activity), headers=headers, json={'expected_revision': 3}).status_code, 409)
         self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 3, 'status': 'planned'}).json(), {'revision': 4})
         self.assertEqual(client.request('DELETE', base + '/activities/' + str(self.activity), headers=headers, json={'expected_revision': 4}).json(), {'revision': 5})
+
+        suggested = uuid.uuid4()
+        self.add_activity(suggested)
+        self.assertEqual(self.mutate(5, 'linked', str(self.activity)), {'revision': 6})
+        disabled_main_settings = replace(main.settings, training_plan_activity_writes_enabled=False)
+        disabled_config_settings = replace(config.settings, training_plan_activity_writes_enabled=False)
+        with patch.object(main, 'settings', disabled_main_settings), patch.object(config, 'settings', disabled_config_settings):
+            plan_response = client.get('/api/web/training-plan')
+            self.assertTrue(plan_response.json()['capabilities']['activity_links'])
+            self.assertFalse(plan_response.json()['capabilities']['activity_writes'])
+            detail_response = client.get('/api/web/training-plan/p')
+            self.assertEqual(detail_response.json()['plan']['sessions'][0]['activities'][0]['id'], str(self.activity))
+            self.assertEqual(len(client.get('/api/web/training-plan/history').json()['plans']), 1)
+            self.assertEqual(client.get(base + '/activity-suggestions').json()['activities'][0]['id'], str(suggested))
+            self.assertEqual(client.post(base + '/activities', headers=headers, json={'expected_revision': 6, 'activity_id': str(suggested)}).status_code, 403)
+            self.assertEqual(client.request('DELETE', base + '/activities/' + str(self.activity), headers=headers, json={'expected_revision': 6}).status_code, 403)
+            self.assertEqual(client.patch(base + '/result', headers=headers, json={'expected_revision': 6, 'status': 'completed_as_planned'}).status_code, 403)
+        self.assertEqual(self.counts(), (6, 5, 5, 1))
+
         self.assertEqual(client.get('/api/web/training-plan/p?owner_id=owner-a').status_code, 422)
         read.return_value = {'account_id': 'b', 'owner_id': 'owner-b', 'csrf_token': 'token'}
         self.assertEqual(client.get('/api/web/training-plan/p').status_code, 404)
         read.return_value = None
         self.assertEqual(client.get('/api/web/training-plan/p').status_code, 401)
         read.return_value = account
-        with patch.object(main, 'settings', replace(main.settings, training_plan_activity_links_enabled=False)):
+        with patch.object(main, 'settings', replace(main.settings, training_plan_activity_links_enabled=False, training_plan_activity_writes_enabled=False)), \
+             patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=False, training_plan_activity_writes_enabled=False)):
             self.assertFalse(client.get('/api/web/training-plan').json()['capabilities']['activity_links'])
             self.assertEqual(client.get('/api/web/training-plan/history').status_code, 404)
             self.assertEqual(client.post(base + '/activities', headers=headers, json={'expected_revision': 2, 'activity_id': str(self.activity)}).status_code, 404)

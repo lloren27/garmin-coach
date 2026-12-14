@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app import main, store, web_auth, web_training_plans
+from app import config, main, store, web_auth, web_training_plans
 
 MADRID = ZoneInfo("Europe/Madrid")
 
@@ -127,7 +127,7 @@ class TrainingPlanRouteTests(unittest.TestCase):
              patch.object(main, "save_training_plan") as save_plan:
             response = self.client.get("/api/web/training-plan")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {**expected, "capabilities": {"activity_links": False}})
+        self.assertEqual(response.json(), {**expected, "capabilities": {"activity_links": False, "activity_writes": False}})
         get_plan.assert_called_once_with("owner-a")
         load_sync.assert_not_called()
         save_plan.assert_not_called()
@@ -152,6 +152,14 @@ class TrainingPlanRouteTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/web/training-plan").status_code, 401)
         with patch.object(main, "settings", replace(main.settings, web_enabled=False)):
             self.assertEqual(self.client.get("/api/web/training-plan").status_code, 404)
+
+    def test_writes_cannot_be_enabled_without_activity_link_reads(self):
+        with self.assertRaises(ValueError):
+            replace(
+                config.settings,
+                training_plan_activity_links_enabled=False,
+                training_plan_activity_writes_enabled=True,
+            )
 
 
 @unittest.skipUnless(os.getenv("WEB_TEST_DATABASE_URL"), "requires disposable WEB_TEST_DATABASE_URL")
@@ -196,8 +204,14 @@ class TrainingPlanStageOneCompatibilityTests(unittest.TestCase):
                 )
         self.enterContext(patch.object(store, "DATABASE_URL", self.url))
         self.enterContext(patch.object(web_auth, "DATABASE_URL", self.url))
+        self.enterContext(patch.object(config, "settings", replace(
+            config.settings,
+            training_plan_activity_links_enabled=False,
+            training_plan_activity_writes_enabled=False,
+        )))
         self.enterContext(patch.object(main, "settings", replace(
             main.settings, web_enabled=True, web_public_origin="https://coach.example.test", web_sync_owner_id="owner-a",
+            training_plan_activity_links_enabled=False, training_plan_activity_writes_enabled=False,
         )))
         self.client = TestClient(main.app, base_url="https://coach.example.test")
         self.addCleanup(self.client.close)
@@ -233,5 +247,5 @@ class TrainingPlanStageOneCompatibilityTests(unittest.TestCase):
 
         self.client.cookies.set(main.WEB_SESSION_COOKIE, self.tokens["empty-owner"])
         with patch.object(main, "settings", replace(main.settings, web_sync_owner_id="empty-owner")):
-            self.assertEqual(self.client.get("/api/web/training-plan").json(), {"state": "none", "plan": None, "capabilities": {"activity_links": False}})
+            self.assertEqual(self.client.get("/api/web/training-plan").json(), {"state": "none", "plan": None, "capabilities": {"activity_links": False, "activity_writes": False}})
         self.assertEqual(self.snapshot(), before)

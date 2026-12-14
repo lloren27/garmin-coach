@@ -6,7 +6,7 @@ from datetime import timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import store
+from . import config, store
 from .web_activities import project_activity
 from .web_training_plans import _project_plan
 
@@ -20,6 +20,10 @@ class Conflict(Exception):
 
 
 class Invalid(Exception):
+    pass
+
+
+class WritesDisabled(Exception):
     pass
 
 
@@ -120,6 +124,8 @@ def suggestions(owner, plan_id, session_id):
 
 
 def mutate(owner, actor, plan_id, session_id, expected_revision, action, value):
+    if not config.settings.training_plan_activity_writes_enabled:
+        raise WritesDisabled()
     if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 1:
         raise Invalid()
     activity_id = _activity_id(value) if action in ('linked', 'unlinked') else None

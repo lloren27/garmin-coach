@@ -9,6 +9,7 @@ const error = ref('')
 const actionError = ref('')
 const notice = ref('')
 const capability = ref(false)
+const writeCapability = ref(false)
 const history = ref([])
 const selectedPlan = ref('')
 const activePlanId = ref('')
@@ -56,6 +57,8 @@ async function loadPlan() {
   loading.value = true
   error.value = ''
   result.value = null
+  capability.value = false
+  writeCapability.value = false
   try {
     const response = await fetch('/api/web/training-plan', {
       credentials: 'same-origin', signal: request.signal,
@@ -69,6 +72,7 @@ async function loadPlan() {
     if (!response.ok) throw new Error('No se pudo cargar el plan. Inténtalo de nuevo.')
     result.value = await response.json()
     capability.value = result.value?.capabilities?.activity_links === true
+    writeCapability.value = capability.value && result.value?.capabilities?.activity_writes === true
     activePlanId.value = result.value?.plan?.id || ''
     selectedPlan.value = activePlanId.value
     suggestions.value = {}
@@ -112,7 +116,9 @@ async function loadHistory(signal) {
 async function refreshSelected() {
   if (!selectedPlan.value) return
   const data = await api(`/api/web/training-plan/${encodeURIComponent(selectedPlan.value)}`)
-  result.value = { ...data, capabilities: { activity_links: true } }
+  result.value = data
+  capability.value = data?.capabilities?.activity_links === true
+  writeCapability.value = capability.value && data?.capabilities?.activity_writes === true
   suggestions.value = {}
   suggestionsOpen.value = {}
 }
@@ -151,7 +157,7 @@ async function showSuggestions(session) {
 }
 
 async function mutate(session, method, suffix, values = {}) {
-  if (busy.value) return
+  if (busy.value || !writeCapability.value) return
   busy.value = true
   actionError.value = ''
   notice.value = ''
@@ -271,6 +277,7 @@ onBeforeUnmount(() => controller?.abort())
             <div v-if="capability" class="training-session-evidence">
               <p v-if="session.status === 'planned' && session.activities?.length" class="training-plan-pending">Actividad vinculada · resultado pendiente de confirmar</p>
               <h4>Actividades vinculadas</h4>
+              <p v-if="!writeCapability">Los vínculos y resultados están en modo de solo lectura.</p>
               <p v-if="!session.activities?.length">No hay actividades vinculadas.</p>
               <ul v-else class="training-activity-list">
                 <li v-for="activity in session.activities" :key="activity.id">
@@ -282,7 +289,7 @@ onBeforeUnmount(() => controller?.abort())
                       <span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span>
                     </span>
                   </div>
-                  <button v-if="session.status === 'planned'" type="button" class="secondary-button" :disabled="busy" :aria-label="`Desvincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'DELETE', `/activities/${encodeURIComponent(activity.id)}`)">Desvincular</button>
+                  <button v-if="writeCapability && session.status === 'planned'" type="button" class="secondary-button" :disabled="busy" :aria-label="`Desvincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'DELETE', `/activities/${encodeURIComponent(activity.id)}`)">Desvincular</button>
                 </li>
               </ul>
               <p v-if="session.status !== 'planned' && session.activities?.length">Para desvincular, reabre primero la sesión.</p>
@@ -302,11 +309,11 @@ onBeforeUnmount(() => controller?.abort())
                         <span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span>
                       </span>
                     </div>
-                    <button type="button" class="secondary-button" :disabled="busy" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'POST', '/activities', { activity_id: activity.id })">Vincular</button>
+                    <button v-if="writeCapability" type="button" class="secondary-button" :disabled="busy" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'POST', '/activities', { activity_id: activity.id })">Vincular</button>
                   </li>
                 </ul>
               </div>
-              <div v-if="resultOptions(session).length" class="training-result-controls">
+              <div v-if="writeCapability && resultOptions(session).length" class="training-result-controls">
                 <label :for="`result-${session.id}`">{{ session.status === 'planned' ? 'Confirmar resultado' : 'Corregir resultado' }}</label>
                 <select :id="`result-${session.id}`" v-model="resultChoices[session.id]" :disabled="busy">
                   <option :value="undefined">Selecciona un resultado</option>
@@ -314,7 +321,7 @@ onBeforeUnmount(() => controller?.abort())
                 </select>
                 <button type="button" class="secondary-button" :disabled="busy || !resultChoices[session.id]" @click="mutate(session, 'PATCH', '/result', { status: resultChoices[session.id] }); resultChoices[session.id] = undefined">Guardar resultado</button>
               </div>
-              <button v-if="['completed_as_planned', 'partially_completed', 'manually_completed', 'skipped'].includes(session.status)" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'PATCH', '/result', { status: 'planned' })">Reabrir sesión</button>
+              <button v-if="writeCapability && ['completed_as_planned', 'partially_completed', 'manually_completed', 'skipped'].includes(session.status)" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'PATCH', '/result', { status: 'planned' })">Reabrir sesión</button>
             </div>
           </li>
         </ol>

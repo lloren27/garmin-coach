@@ -70,3 +70,202 @@ test('notifies the parent when the session expires', async () => {
   expect(wrapper.emitted('unauthorized')).toHaveLength(1)
   wrapper.unmount()
 })
+function editablePlan(overrides = {}) {
+  return {
+    state: 'current', capabilities: { activity_links: true },
+    plan: { ...plan.plan, id: 'plan-a', revision: 1,
+      sessions: [{ ...plan.plan.sessions[0], sport: 'running', activities: [], ...overrides }] },
+  }
+}
+
+function setupEditable(initial = editablePlan()) {
+  let current = structuredClone(initial)
+  const history = { plans: [
+    { id: 'plan-a', objective: 'Actual', start_date: '2026-01-01', end_date: '2026-01-07' },
+    { id: 'plan-b', objective: 'Anterior', start_date: '2025-12-01', end_date: '2025-12-07' },
+  ] }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+    if (url === '/api/web/training-plan') return response(200, current)
+    if (url.endsWith('/history')) return response(200, history)
+    if (url.endsWith('/activity-suggestions')) return response(200, { activities: [{ id: 'activity-a', date: '2026-01-02', sport: 'running' }] })
+    if (options.method) {
+      const body = JSON.parse(options.body)
+      expect(body.expected_revision).toBe(current.plan.revision)
+      current.plan.revision++
+      const session = current.plan.sessions[0]
+      if (options.method === 'POST') session.activities.push({ id: body.activity_id, date: '2026-01-02', sport: 'running' })
+      if (options.method === 'DELETE') session.activities = []
+      if (options.method === 'PATCH') session.status = body.status
+      return response(200, { revision: current.plan.revision })
+    }
+    if (url.endsWith('/plan-b')) return response(200, { ...current, state: 'finished', plan: { ...current.plan, id: 'plan-b', objective: 'Plan anterior' } })
+    return response(200, current)
+  })
+  return { fetch, current }
+}
+
+function button(wrapper, label) {
+  return wrapper.findAll('button').find(item => item.text() === label)
+}
+
+test.each([undefined, false])('keeps Stage 1 read only when capability is %s', async (enabled) => {
+  const data = structuredClone(plan)
+  if (enabled !== undefined) data.capabilities = { activity_links: enabled }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response(200, data))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Buscar actividades')
+  expect(wrapper.find('#training-plan-select').exists()).toBe(false)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+test('loads historical plans and their sessions', async () => {
+  const { fetch } = setupEditable()
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#training-plan-select').setValue('plan-b')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Plan anterior')
+  expect(fetch).toHaveBeenCalledWith('/api/web/training-plan/plan-b', expect.objectContaining({ credentials: 'same-origin' }))
+  wrapper.unmount()
+})
+
+test('links, confirms, explicitly reopens and unlinks using revisions and CSRF', async () => {
+  const { fetch } = setupEditable()
+  const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await button(wrapper, 'Buscar actividades').trigger('click')
+  await flushPromises()
+  await button(wrapper, 'Vincular').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('resultado pendiente de confirmar')
+  await wrapper.get('#result-session-a').setValue('completed_as_planned')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Completada según lo previsto')
+  expect(button(wrapper, 'Desvincular')).toBeUndefined()
+  expect(wrapper.text()).toContain('reabre primero')
+  await button(wrapper, 'Reabrir sesión').trigger('click')
+  await flushPromises()
+  await button(wrapper, 'Desvincular').trigger('click')
+  await flushPromises()
+  const mutations = fetch.mock.calls.filter(([, options]) => options?.method)
+  expect(mutations.map(([, options]) => JSON.parse(options.body).expected_revision)).toEqual([1, 2, 3, 4])
+  expect(mutations.every(([, options]) => options.headers['X-CSRF-Token'] === 'csrf')).toBe(true)
+  expect(wrapper.text()).toContain('No hay actividades vinculadas.')
+  wrapper.unmount()
+})
+
+test('offers only permitted results and shows multiple links separately', async () => {
+  setupEditable(editablePlan({ activities: [
+    { id: 'a', sport: 'running', date: '2026-01-02' }, { id: 'b', sport: 'running', date: '2026-01-03' },
+  ] }))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.findAll('.training-activity-list li')).toHaveLength(2)
+  expect(wrapper.get('#result-session-a').text()).toContain('Completada parcialmente')
+  expect(wrapper.get('#result-session-a').text()).not.toContain('Completada manualmente')
+  expect(wrapper.get('#result-session-a').text()).not.toContain('No realizada')
+  wrapper.unmount()
+})
+
+test('a 409 reloads the plan without replaying the write', async () => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options = {}) => options.method ? Promise.resolve(response(409, {})) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('El plan ha cambiado')
+  expect(fetch.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1)
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/plan-a'))).toBe(true)
+  wrapper.unmount()
+})
+
+test('disables operations while a write is pending', async () => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  let finish
+  fetch.mockImplementation((url, options = {}) => options.method ? new Promise(resolve => { finish = resolve }) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  expect(button(wrapper, 'Guardar resultado').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('#training-plan-select').attributes('disabled')).toBeDefined()
+  finish(response(200, { revision: 2 }))
+  await flushPromises()
+  expect(fetch.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1)
+  wrapper.unmount()
+})
+
+test.each([403, 404, 422, 503])('shows an actionable error for status %s', async (status) => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options = {}) => options.method ? Promise.resolve(response(status, {})) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBeTruthy()
+  wrapper.unmount()
+})
+
+test('reports expired authentication during a write', async () => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options = {}) => options.method ? Promise.resolve(response(401, {})) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.emitted('unauthorized')).toHaveLength(1)
+  wrapper.unmount()
+})
+
+test.each(['partially_completed', 'manually_completed', 'skipped'])('confirms the result %s without a link', async (status) => {
+  const { current } = setupEditable()
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue(status)
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(current.plan.sessions[0].status).toBe(status)
+  expect(button(wrapper, 'Reabrir sesión')).toBeDefined()
+  wrapper.unmount()
+})
+
+test('shows a connection error without replaying the operation', async () => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options = {}) => options.method ? Promise.reject(new TypeError('Failed to fetch')) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('No se pudo conectar')
+  expect(fetch.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1)
+  wrapper.unmount()
+})
+
+test('requires a reload if the write succeeded but refreshing failed', async () => {
+  const { fetch } = setupEditable()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options = {}) => url.endsWith('/plan-a') && !options.method
+    ? Promise.resolve(response(503, {})) : original(url, options))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  await wrapper.get('#result-session-a').setValue('skipped')
+  await button(wrapper, 'Guardar resultado').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('El cambio se guardó')
+  expect(wrapper.text()).toContain('Recargar plan')
+  expect(button(wrapper, 'Guardar resultado')).toBeUndefined()
+  wrapper.unmount()
+})

@@ -1,11 +1,21 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-defineProps({ account: { type: Object, default: () => ({}) } })
+const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
 const result = ref(null)
 const loading = ref(true)
 const error = ref('')
+const actionError = ref('')
+const notice = ref('')
+const capability = ref(false)
+const history = ref([])
+const selectedPlan = ref('')
+const activePlanId = ref('')
+const suggestions = ref({})
+const suggestionsOpen = ref({})
+const busy = ref(false)
+const resultChoices = ref({})
 let controller
 
 const planStates = {
@@ -17,6 +27,9 @@ const sessionStatuses = {
   planned: 'Pendiente',
   completed: 'Completada',
   partial: 'Parcial',
+  completed_as_planned: 'Completada según lo previsto',
+  partially_completed: 'Completada parcialmente',
+  manually_completed: 'Completada manualmente',
   skipped: 'Omitida',
 }
 
@@ -43,13 +56,134 @@ async function loadPlan() {
       emit('unauthorized')
       return
     }
+    if (response.status === 403 || response.status === 404) throw new Error('No tienes permiso para consultar este plan o ya no está disponible.')
     if (!response.ok) throw new Error('No se pudo cargar el plan. Inténtalo de nuevo.')
     result.value = await response.json()
+    capability.value = result.value?.capabilities?.activity_links === true
+    activePlanId.value = result.value?.plan?.id || ''
+    selectedPlan.value = activePlanId.value
+    suggestions.value = {}
+    suggestionsOpen.value = {}
+    if (capability.value) await loadHistory(request.signal)
   } catch (cause) {
-    if (!request.signal.aborted) error.value = cause.message || 'No se pudo conectar con el servidor.'
+    if (!request.signal.aborted) error.value = cause instanceof TypeError
+      ? 'No se pudo conectar con el servidor. Comprueba tu conexión.'
+      : cause.message || 'No se pudo conectar con el servidor.'
   } finally {
     if (!request.signal.aborted) loading.value = false
   }
+}
+
+
+function messageFor(status) {
+  if (status === 403 || status === 404) return 'No tienes permiso para acceder a este recurso o ya no está disponible.'
+  if (status === 422) return 'La operación no es válida para el estado actual de la sesión.'
+  return 'No se pudo completar la operación. Inténtalo de nuevo.'
+}
+
+function displayError(cause) {
+  return cause.status ? cause.message : 'No se pudo conectar con el servidor. Comprueba tu conexión.'
+}
+
+async function api(url, options = {}) {
+  const response = await fetch(url, { credentials: 'same-origin', ...options })
+  if (response.status === 401) {
+    emit('unauthorized')
+    throw Object.assign(new Error('Tu sesión ha caducado.'), { status: 401 })
+  }
+  if (!response.ok) throw Object.assign(new Error(messageFor(response.status)), { status: response.status })
+  return response.json()
+}
+
+async function loadHistory(signal) {
+  const data = await api('/api/web/training-plan/history', { signal })
+  history.value = Array.isArray(data.plans) ? data.plans : []
+}
+
+async function refreshSelected() {
+  if (!selectedPlan.value) return
+  const data = await api(`/api/web/training-plan/${encodeURIComponent(selectedPlan.value)}`)
+  result.value = { ...data, capabilities: { activity_links: true } }
+  suggestions.value = {}
+  suggestionsOpen.value = {}
+}
+
+async function selectPlan() {
+  if (busy.value) return
+  const previous = result.value?.plan?.id || ''
+  busy.value = true
+  actionError.value = ''
+  notice.value = ''
+  try { await refreshSelected() } catch (cause) {
+    selectedPlan.value = previous
+    actionError.value = displayError(cause)
+  }
+  finally { busy.value = false }
+}
+
+function sessionUrl(session) {
+  return `/api/web/training-plan/${encodeURIComponent(selectedPlan.value)}/sessions/${encodeURIComponent(session.id)}`
+}
+
+async function showSuggestions(session) {
+  if (busy.value) return
+  if (suggestionsOpen.value[session.id]) {
+    suggestionsOpen.value = { ...suggestionsOpen.value, [session.id]: false }
+    return
+  }
+  busy.value = true
+  actionError.value = ''
+  try {
+    const data = await api(`${sessionUrl(session)}/activity-suggestions`)
+    suggestions.value = { ...suggestions.value, [session.id]: data.activities || [] }
+    suggestionsOpen.value = { ...suggestionsOpen.value, [session.id]: true }
+  } catch (cause) { actionError.value = displayError(cause) }
+  finally { busy.value = false }
+}
+
+async function mutate(session, method, suffix, values = {}) {
+  if (busy.value) return
+  busy.value = true
+  actionError.value = ''
+  notice.value = ''
+  let saved = false
+  try {
+    await api(`${sessionUrl(session)}${suffix}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.account.csrf_token || '' },
+      body: JSON.stringify({ expected_revision: result.value.plan.revision, ...values }),
+    })
+    saved = true
+    await refreshSelected()
+    notice.value = 'Cambios guardados.'
+  } catch (cause) {
+    if (saved) {
+      actionError.value = 'El cambio se guardó, pero no se pudo actualizar el plan. Recarga antes de continuar.'
+      result.value = null
+    } else if (cause.status === 409) {
+      try {
+        await refreshSelected()
+        actionError.value = 'El plan ha cambiado. Se han cargado los datos actuales; revisa y vuelve a intentarlo.'
+      } catch (refreshError) {
+        actionError.value = `El plan ha cambiado. No se pudo actualizar: ${refreshError.message}`
+        result.value = null
+      }
+    } else actionError.value = displayError(cause)
+  } finally { busy.value = false }
+}
+
+function resultOptions(session) {
+  const linked = (session.activities || []).length > 0
+  if (session.status === 'planned') return [
+    ...(linked ? [{ value: 'completed_as_planned', label: 'Completada según lo previsto' }] : []),
+    { value: 'partially_completed', label: 'Completada parcialmente' },
+    ...(!linked ? [{ value: 'manually_completed', label: 'Completada manualmente' }, { value: 'skipped', label: 'No realizada' }] : []),
+  ]
+  if (session.status === 'completed_as_planned') return [{ value: 'partially_completed', label: 'Completada parcialmente' }]
+  if (session.status === 'partially_completed') return linked
+    ? [{ value: 'completed_as_planned', label: 'Completada según lo previsto' }]
+    : [{ value: 'manually_completed', label: 'Completada manualmente' }, { value: 'skipped', label: 'No realizada' }]
+  return []
 }
 
 onMounted(loadPlan)
@@ -57,7 +191,7 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <section class="training-plan-view">
+  <section class="training-plan-view" :aria-busy="busy || loading">
     <div class="page-heading">
       <div>
         <div class="eyebrow">TU PRÓXIMO PASO</div>
@@ -66,13 +200,26 @@ onBeforeUnmount(() => controller?.abort())
       </div>
     </div>
 
+    <div v-if="!loading && capability" class="training-plan-controls">
+      <label for="training-plan-select">Consultar plan</label>
+      <select id="training-plan-select" v-model="selectedPlan" :disabled="busy" @change="selectPlan">
+        <option v-if="!activePlanId" value="" disabled>Selecciona un plan</option>
+        <option v-for="item in history" :key="item.id" :value="item.id">
+          {{ item.objective || 'Plan de entrenamiento' }} · {{ dateLabel(item.start_date) }} — {{ dateLabel(item.end_date) }}{{ item.id === activePlanId ? ' · Actual' : '' }}
+        </option>
+      </select>
+    </div>
+    <p v-if="actionError" class="training-plan-message" role="alert">{{ actionError }}</p>
+    <button v-if="actionError && !result && selectedPlan" type="button" class="secondary-button" :disabled="busy" @click="selectPlan">Recargar plan</button>
+    <p v-if="notice" class="training-plan-message" role="status">{{ notice }}</p>
     <div v-if="loading" class="loading-panel" role="status">Cargando tu plan…</div>
     <div v-else-if="error" class="history-state">
       <p role="alert">{{ error }}</p>
       <button class="secondary-button" type="button" @click="loadPlan">Reintentar</button>
     </div>
     <div v-else-if="!result?.plan" class="training-plan-empty">
-      <p>No hay un plan de entrenamiento activo disponible.</p>
+      <p v-if="actionError && selectedPlan">Los datos del plan no están disponibles en este momento.</p>
+      <p v-else>No hay un plan de entrenamiento activo disponible.</p>
     </div>
     <template v-else>
       <span class="training-plan-status">{{ planStates[result.state] || 'Plan de entrenamiento' }}</span>
@@ -111,6 +258,40 @@ onBeforeUnmount(() => controller?.abort())
               <span v-if="session.duration_min != null">{{ session.duration_min }} min</span>
               <span v-if="session.distance_km != null">{{ session.distance_km }} km</span>
               <span v-if="session.target_pace">{{ session.target_pace }}</span>
+            </div>
+            <div v-if="capability" class="training-session-evidence">
+              <p v-if="session.status === 'planned' && session.activities?.length" class="training-plan-pending">Actividad vinculada · resultado pendiente de confirmar</p>
+              <h4>Actividades vinculadas</h4>
+              <p v-if="!session.activities?.length">No hay actividades vinculadas.</p>
+              <ul v-else class="training-activity-list">
+                <li v-for="activity in session.activities" :key="activity.id">
+                  <span>{{ activity.sport }} · {{ dateLabel(activity.date) }}</span>
+                  <button v-if="session.status === 'planned'" type="button" class="secondary-button" :disabled="busy" :aria-label="`Desvincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'DELETE', `/activities/${encodeURIComponent(activity.id)}`)">Desvincular</button>
+                </li>
+              </ul>
+              <p v-if="session.status !== 'planned' && session.activities?.length">Para desvincular, reabre primero la sesión.</p>
+              <button v-if="session.status === 'planned'" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id]" @click="showSuggestions(session)">
+                {{ suggestionsOpen[session.id] ? 'Ocultar sugerencias' : 'Buscar actividades' }}
+              </button>
+              <div v-if="suggestionsOpen[session.id]" class="training-suggestions">
+                <h4>Actividades sugeridas</h4>
+                <p v-if="!suggestions[session.id]?.length">No hay actividades disponibles en las fechas cercanas.</p>
+                <ul v-else class="training-activity-list">
+                  <li v-for="activity in suggestions[session.id]" :key="activity.id">
+                    <span>{{ activity.sport }} · {{ dateLabel(activity.date) }}</span>
+                    <button type="button" class="secondary-button" :disabled="busy" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="mutate(session, 'POST', '/activities', { activity_id: activity.id })">Vincular</button>
+                  </li>
+                </ul>
+              </div>
+              <div v-if="resultOptions(session).length" class="training-result-controls">
+                <label :for="`result-${session.id}`">{{ session.status === 'planned' ? 'Confirmar resultado' : 'Corregir resultado' }}</label>
+                <select :id="`result-${session.id}`" v-model="resultChoices[session.id]" :disabled="busy">
+                  <option :value="undefined">Selecciona un resultado</option>
+                  <option v-for="option in resultOptions(session)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <button type="button" class="secondary-button" :disabled="busy || !resultChoices[session.id]" @click="mutate(session, 'PATCH', '/result', { status: resultChoices[session.id] }); resultChoices[session.id] = undefined">Guardar resultado</button>
+              </div>
+              <button v-if="['completed_as_planned', 'partially_completed', 'manually_completed', 'skipped'].includes(session.status)" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'PATCH', '/result', { status: 'planned' })">Reabrir sesión</button>
             </div>
           </li>
         </ol>

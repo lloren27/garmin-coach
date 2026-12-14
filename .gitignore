@@ -1,4 +1,5 @@
 .env
+.env.local-web
 .env.stage2a-dev
 .venv/
 apps/web/node_modules/

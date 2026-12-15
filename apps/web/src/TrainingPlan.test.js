@@ -323,7 +323,7 @@ test('Stage 2b shows brick coverage and requires explicit substitution confirmat
   })
   const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })
   await flushPromises()
-  expect(wrapper.text()).toContain('Tramos previstos')
+  expect(wrapper.text()).toContain('Deportes previstos y realizados')
   expect(wrapper.get('#selected-session-a').text()).toContain('1. Ciclismo')
   expect(wrapper.get('#selected-session-a').text()).toContain('2. Carrera')
   expect(wrapper.find('#result-session-a').text()).not.toContain('Completada según lo previsto')
@@ -383,5 +383,78 @@ test('explains why a multi-component session cannot be edited when Stage 2b is o
   await button(wrapper, 'Vincular').trigger('click')
   await flushPromises()
   expect(wrapper.text()).toContain('Esta sesión tiene varios tramos. Activa Stage 2b para modificarla.')
+  wrapper.unmount()
+})
+
+
+test('closed sessions hide linking controls and keep corrections in a collapsed editor', async () => {
+  const data = editablePlan({ status: 'completed_as_planned', components: [
+    { id: 'a', position: 0, sport: 'cycling' }, { id: 'b', position: 1, sport: 'running' },
+  ], activities: [{ id: 'x', component_id: 'a', sport: 'cycling', date: '2026-01-02' }] })
+  data.capabilities.components = true
+  setupEditable(data)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.find('#selected-session-a').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Buscar otro deporte para sustituir')
+  expect(button(wrapper, 'Buscar actividades')).toBeUndefined()
+  const editor = wrapper.get('details.training-edit')
+  expect(editor.attributes('open')).toBeUndefined()
+  expect(editor.get('summary').text()).toContain('Editar resultado y vínculos')
+  expect(editor.text()).toContain('Reabrir sesión')
+  expect(editor.findAll('button').some(item => item.text() === 'Desvincular')).toBe(false)
+  wrapper.unmount()
+})
+
+test('groups activities by planned component order and preserves the original title and metrics', async () => {
+  const data = editablePlan({ title: 'Rodaje original', intensity: 'suave', duration_min: 30, duration_max: 50, distance_km: 8,
+    components: [{ id: 'b', position: 1, sport: 'running' }, { id: 'a', position: 0, sport: 'cycling' }],
+    activities: [{ id: 'run', component_id: 'b', sport: 'running', date: '2026-01-02', duration_minutes: 25, distance_km: 5 },
+      { id: 'bike', component_id: 'a', sport: 'cycling', date: '2026-01-02', duration_minutes: 40, distance_km: 20 }] })
+  data.capabilities.components = true
+  setupEditable(data)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.get('.training-session-card h3').text()).toBe('Ciclismo + Carrera')
+  expect(wrapper.text()).toContain('Título original: Rodaje original')
+  expect(wrapper.text()).toContain('Previsto: 30–50 min')
+  expect(wrapper.text()).toContain('Previsto: 8 km')
+  expect(wrapper.text()).toContain('Intensidad prevista: suave')
+  const groups = wrapper.findAll('.training-component')
+  expect(groups[0].text()).toContain('Previsto: Ciclismo')
+  expect(groups[0].text()).toContain('Realizado: Ciclismo')
+  expect(groups[0].text()).toContain('20 km')
+  expect(groups[0].text()).not.toContain('5 km')
+  expect(groups[1].text()).toContain('Realizado: Carrera')
+  expect(groups[1].text()).toContain('5 km')
+  expect(wrapper.text()).not.toContain('25 km')
+  wrapper.unmount()
+})
+
+test('partial brick makes uncovered components clear without inventing metrics', async () => {
+  const data = editablePlan({ status: 'partially_completed', duration_min: null, distance_km: null,
+    components: [{ id: 'a', position: 0, sport: 'cycling' }, { id: 'b', position: 1, sport: 'running' }],
+    activities: [{ id: 'x', component_id: 'a', sport: 'cycling', date: '2026-01-02' }] })
+  data.capabilities.components = true
+  setupEditable(data)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.findAll('.training-component')[1].text()).toContain('Sin actividad vinculada')
+  expect(wrapper.text()).not.toContain('Intensidad prevista')
+  expect(wrapper.text()).not.toContain(' km')
+  wrapper.unmount()
+})
+
+test('confirmed substitution distinguishes planned and performed sports', async () => {
+  const data = editablePlan({ status: 'substituted', components: [{ id: 'a', position: 0, sport: 'running' }],
+    activities: [{ id: 'x', component_id: 'a', sport: 'cycling', date: '2026-01-02', substitution_confirmed: true }] })
+  data.capabilities.components = true
+  setupEditable(data)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.text()).toContain('Previsto: Carrera')
+  expect(wrapper.text()).toContain('Realizado: Ciclismo')
+  expect(wrapper.text()).toContain('Sustitución confirmada · Carrera → Ciclismo')
+  expect(wrapper.text()).toContain('Sustituida por otro deporte')
   wrapper.unmount()
 })

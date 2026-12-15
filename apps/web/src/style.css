@@ -235,3 +235,18 @@ a{color:inherit}
 }
 
 .wellness-date-control button{width:auto;padding:0 12px;font-size:.88rem}
+
+/* Plan components share the dark form treatment used by the rest of the app. */
+.training-components select,.training-session-evidence select{max-width:100%;min-width:0;padding:10px 12px;border:1px solid #49616b;border-radius:8px;background:#192d37;color:#f5ffff;font:inherit;color-scheme:dark}
+.training-components label,.training-session-evidence label{color:#d7e9eb}
+.training-component-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:12px 0}
+.training-component-list{display:grid;gap:10px;padding-left:1.5rem}
+.training-component{padding:10px;border:1px solid #36515b;border-radius:8px;background:#102029}
+.training-component-heading{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;color:#a7e4d7;margin-bottom:8px}
+.training-component-empty,.training-original-title{color:#b8cbd0;font-size:.86rem}
+.training-substitution{color:#f5d5a5;font-size:.84rem}
+.training-edit{margin-top:16px;border-top:1px solid #30414b;padding-top:12px}
+.training-edit summary{cursor:pointer;color:#a7e4d7;font-weight:700}
+.training-edit-links{list-style:none;padding:0;display:grid;gap:8px}
+.training-edit-links li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+@media(max-width:600px){.training-component-controls{align-items:stretch;flex-direction:column}.training-component-controls select{width:100%}.training-session-heading{align-items:flex-start;flex-wrap:wrap}}

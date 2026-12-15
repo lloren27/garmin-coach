@@ -893,6 +893,11 @@ def save_training_plan_postgres(
                         session["updated_at"],
                     ),
                 )
+                if conn.execute("SELECT to_regclass('planned_session_components')").fetchone()[0] is not None:
+                    conn.execute(
+                        "INSERT INTO planned_session_components(owner_id,session_id,position,sport) VALUES (%s,%s,0,%s)",
+                        (session["owner_id"], session["id"], session["sport"]),
+                    )
 
 
 def save_training_plan_file(

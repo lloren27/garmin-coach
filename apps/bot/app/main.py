@@ -372,6 +372,7 @@ def _training_plan_capabilities() -> dict[str, bool]:
     return {
         "activity_links": reads_enabled,
         "activity_writes": reads_enabled and settings.training_plan_activity_writes_enabled,
+        "components": reads_enabled and settings.training_plan_components_enabled,
     }
 
 
@@ -412,18 +413,38 @@ async def web_plan_detail(plan_id: str, request: Request, account: dict = Depend
 
 
 @app.get("/api/web/training-plan/{plan_id}/sessions/{session_id}/activity-suggestions")
-async def web_plan_suggestions(plan_id: str, session_id: str, request: Request, account: dict = Depends(require_web_account)):
+async def web_plan_suggestions(plan_id: str, session_id: str, request: Request, component_id: str | None = None, include_other_sports: bool = False, account: dict = Depends(require_web_account)):
     owner = _training_plan_owner(request, account)
-    return await _training_plan_call(web_training_plan_editor.suggestions, owner, plan_id, session_id)
+    return await _training_plan_call(web_training_plan_editor.suggestions, owner, plan_id, session_id, component_id, include_other_sports)
 
 
 async def _web_plan_mutate(request, account, plan_id, session_id, payload, action, field):
     owner = _training_plan_write_owner(request, account)
     expected_keys = {"expected_revision"} | ({field} if field else set())
-    if not isinstance(payload, dict) or set(payload) != expected_keys:
+    optional = {"component_id", "confirm_substitution"} if action == "linked" else set()
+    if not isinstance(payload, dict) or not expected_keys.issubset(payload) or set(payload) - expected_keys - optional:
         raise HTTPException(status_code=422, detail="Invalid training plan operation")
     value = payload[field] if field else request.path_params["activity_id"]
-    return await _training_plan_call(web_training_plan_editor.mutate, owner, account["account_id"], plan_id, session_id, payload["expected_revision"], action, value)
+    args = (owner, account["account_id"], plan_id, session_id, payload["expected_revision"], action, value)
+    if optional and set(payload) & optional:
+        args += (payload.get("component_id"), payload.get("confirm_substitution", False))
+    return await _training_plan_call(web_training_plan_editor.mutate, *args)
+
+
+@app.post("/api/web/training-plan/{plan_id}/sessions/{session_id}/components")
+async def web_plan_component_add(plan_id: str, session_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    owner = _training_plan_write_owner(request, account)
+    if not isinstance(payload, dict) or not {"expected_revision", "sport"}.issubset(payload) or set(payload) - {"expected_revision", "sport", "before_component_id"}:
+        raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    return await _training_plan_call(web_training_plan_editor.mutate_component, owner, account["account_id"], plan_id, session_id, payload["expected_revision"], "add", payload["sport"], None, payload.get("before_component_id"))
+
+
+@app.delete("/api/web/training-plan/{plan_id}/sessions/{session_id}/components/{component_id}")
+async def web_plan_component_remove(plan_id: str, session_id: str, component_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    owner = _training_plan_write_owner(request, account)
+    if not isinstance(payload, dict) or set(payload) != {"expected_revision"}:
+        raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    return await _training_plan_call(web_training_plan_editor.mutate_component, owner, account["account_id"], plan_id, session_id, payload["expected_revision"], "remove", None, component_id)
 
 
 @app.post("/api/web/training-plan/{plan_id}/sessions/{session_id}/activities")

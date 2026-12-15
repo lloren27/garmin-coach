@@ -1,0 +1,119 @@
+import os
+import unittest
+import uuid
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import psycopg
+from app import config, store, web_training_plan_editor as editor
+from tests import test_web_training_plan_editor as fixture
+
+
+@unittest.skipUnless(os.getenv('STAGE2A_TEST_DATABASE_URL'), 'requires disposable PostgreSQL')
+class ComponentEditorTests(unittest.TestCase):
+    setUp = fixture.EditorTests.setUp
+    drop_schema = fixture.EditorTests.drop_schema
+    run_migration = fixture.EditorTests.run_migration
+    add_plan = fixture.EditorTests.add_plan
+    add_session = fixture.EditorTests.add_session
+    add_activity = fixture.EditorTests.add_activity
+    fetchall = fixture.EditorTests.fetchall
+    prepare = fixture.EditorTests.prepare
+
+    def setUp(self):
+        fixture.EditorTests.setUp(self)
+        self.prepare()
+        migration = Path(__file__).resolve().parents[1] / 'migrations' / '20261215_create_training_plan_components.sql'
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            conn.execute(migration.read_text())
+        self.enterContext(patch.object(config, 'settings', replace(config.settings,
+            training_plan_activity_links_enabled=True, training_plan_activity_writes_enabled=True,
+            training_plan_components_enabled=True)))
+
+    def mutate(self, revision, action, value, **kw):
+        return editor.mutate('owner-a','account-a','p','s',revision,action,value,**kw)
+
+    def component(self, revision, action, **kw):
+        return editor.mutate_component('owner-a','account-a','p','s',revision,action,**kw)
+
+    def test_brick_coverage_revisions_and_reopen(self):
+        run = self.fetchall("SELECT id FROM planned_session_components WHERE session_id='s'")[0][0]
+        self.component(1, 'add', sport='cycling', before_id=str(run))
+        bike = self.fetchall("SELECT id FROM planned_session_components WHERE sport='cycling'")[0][0]
+        activity = uuid.uuid4()
+        self.add_activity(activity,sport='cycling')
+        self.mutate(2,'linked',str(activity),component_id=str(bike))
+        with self.assertRaises(editor.Invalid): self.mutate(3,'result_changed','completed_as_planned')
+        self.mutate(3,'linked',str(self.activity),component_id=str(run))
+        self.mutate(4,'result_changed','completed_as_planned')
+        with self.assertRaises(editor.Conflict): self.mutate(5,'unlinked',str(activity))
+        with self.assertRaises(editor.Conflict): self.component(5,'remove',component_id=str(run))
+        with self.assertRaises(editor.Conflict): self.mutate(4,'result_changed','planned')
+        self.mutate(5,'result_changed','planned')
+        self.mutate(6,'unlinked',str(activity))
+        self.assertEqual(self.fetchall("SELECT revision FROM training_plans WHERE id='p'")[0][0],7)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM training_plan_activity_audit')[0][0],6)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM training_plan_revisions')[0][0],6)
+
+    def test_substitution_requires_explicit_confirmation(self):
+        bike=uuid.uuid4(); self.add_activity(bike,sport='cycling')
+        with self.assertRaises(editor.Invalid): self.mutate(1,'linked',str(bike))
+        self.mutate(1,'linked',str(bike),confirm_substitution=True)
+        with self.assertRaises(editor.Invalid): self.mutate(2,'result_changed','completed_as_planned')
+        self.mutate(2,'result_changed','substituted')
+        self.assertTrue(self.fetchall('SELECT substitution_confirmed FROM planned_session_activities')[0][0])
+
+    def test_disabled_single_component_and_multi_component_guard(self):
+        with patch.object(config, 'settings', replace(config.settings, training_plan_components_enabled=False)):
+            self.mutate(1,'linked',str(self.activity))
+            self.mutate(2,'unlinked',str(self.activity))
+        self.component(3,'add',sport='cycling')
+        with patch.object(config, 'settings', replace(config.settings, training_plan_components_enabled=False)):
+            with self.assertRaises(editor.Conflict): self.mutate(4,'linked',str(self.activity))
+        self.assertEqual(self.fetchall('SELECT count(*) FROM planned_session_components')[0][0],2)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM planned_session_activities')[0][0],0)
+
+    def test_other_session_component_rejected_without_writes(self):
+        self.add_session('other','p')
+        with psycopg.connect(self.database_url) as conn:
+            foreign=conn.execute("INSERT INTO planned_session_components(owner_id,session_id,position,sport) VALUES ('owner-a','other',0,'running') RETURNING id").fetchone()[0]
+        with self.assertRaises(editor.Invalid): self.mutate(1,'linked',str(self.activity),component_id=str(foreign))
+        self.assertEqual(self.fetchall("SELECT revision FROM training_plans WHERE id='p'")[0][0],1)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM training_plan_activity_audit')[0][0],0)
+    def test_api_components_substitution_and_revision_conflict(self):
+        from fastapi.testclient import TestClient
+        from app import main, web_auth
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        settings = replace(config.settings, web_enabled=True, web_public_origin='https://coach.test',
+            web_sync_owner_id='owner-a', training_plan_activity_links_enabled=True,
+            training_plan_activity_writes_enabled=True, training_plan_components_enabled=True)
+        self.enterContext(patch.object(main,'settings',settings))
+        self.enterContext(patch.object(web_auth,'DATABASE_URL',self.database_url))
+        self.enterContext(patch.object(web_auth,'read_web_session',return_value={'account_id':'a','owner_id':'owner-a','csrf_token':'token'}))
+        client=TestClient(main.app,base_url='https://coach.test'); self.addCleanup(client.close)
+        headers={'origin':'https://coach.test','x-csrf-token':'token'}
+        base='/api/web/training-plan/p/sessions/s'
+        response=client.get('/api/web/training-plan/p'); self.assertEqual(response.status_code,200)
+        self.assertTrue(response.json()['capabilities']['components'])
+        self.assertEqual(len(response.json()['plan']['sessions'][0]['components']),1)
+        self.assertEqual(client.post(base+'/components',headers=headers,json={'expected_revision':1,'sport':'cycling'}).json(),{'revision':2})
+        self.assertEqual(client.post(base+'/activities',headers=headers,json={'expected_revision':1,'activity_id':str(self.activity)}).status_code,409)
+        self.assertEqual(client.post(base+'/activities',headers=headers,json={'expected_revision':2,'activity_id':str(self.activity)}).status_code,422)
+        self.assertEqual(client.patch(base+'/result',headers=headers,json={'expected_revision':2,'status':[]}).status_code,422)
+
+    def test_new_plan_creates_components_with_flag_disabled(self):
+        with patch.object(config, 'settings', replace(config.settings, training_plan_components_enabled=False)):
+            store.save_training_plan({'start_date':'2026-12-03','end_date':'2026-12-09',
+                'sessions':[{'date':'2026-12-03','sport':'running','session_type':'easy'}]},'owner-a')
+        self.assertEqual(self.fetchall("SELECT count(*) FROM planned_session_components c JOIN planned_sessions s ON s.id=c.session_id AND s.owner_id=c.owner_id WHERE s.training_plan_id <> 'p'")[0][0],1)
+
+    def test_audit_error_rolls_back_link_and_revision(self):
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("CREATE FUNCTION reject_component_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'failure'; END $$")
+            conn.execute('CREATE TRIGGER reject_component_audit BEFORE INSERT ON training_plan_activity_audit FOR EACH ROW EXECUTE FUNCTION reject_component_audit()')
+        with self.assertRaises(psycopg.Error): self.mutate(1,'linked',str(self.activity))
+        self.assertEqual(self.fetchall("SELECT revision FROM training_plans WHERE id='p'")[0][0],1)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM planned_session_activities')[0][0],0)
+        self.assertEqual(self.fetchall('SELECT count(*) FROM training_plan_revisions')[0][0],0)

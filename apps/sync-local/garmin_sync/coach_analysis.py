@@ -5,7 +5,7 @@ The validated snapshot is the sole authority; missing information stays missing.
 """
 from __future__ import annotations
 
-from .coach_plan_links import activity_ids, has_links, matches_activity, result_confirmed
+from .coach_plan_links import activity_ids, has_links, matches_activity, result_confirmed, component_sports, has_multiple_components
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -261,13 +261,13 @@ def _build(snapshot, index):
     if component.intent is CoachIntent.CONSULT_PLAN and component.sport:
         requested_sport = component.sport.value
         scoped_sessions = [s for s in sessions.values() if _day(s.get('date')) in dates]
-        unknown_sport = [s for s in scoped_sessions if not s.get('sport')]
+        unknown_sport = [s for s in scoped_sessions if not component_sports(s)]
         sessions = {k: s for k, s in sessions.items()
-                    if s.get('sport') == requested_sport or not s.get('sport')}
+                    if requested_sport in component_sports(s) or not component_sports(s)}
         if unknown_sport:
             limits.add('PLAN_SESSION_SPORT_UNKNOWN')
         elif 'sessions' in snapshot.plan and not any(
-                s.get('sport') == requested_sport for s in scoped_sessions):
+                requested_sport in component_sports(s) for s in scoped_sessions):
             limits.add('PLAN_SPORT_NOT_PLANNED')
     by_key = {}
 
@@ -381,9 +381,26 @@ def _build(snapshot, index):
         refs = tuple(a.id for a in activities)
         keys = tuple(keys)
 
-        def append(state, cs=(), selected_refs=refs, selected_keys=keys):
+        def append(state, cs=(), selected_refs=None, selected_keys=None):
+            selected_refs = refs if selected_refs is None else selected_refs
+            selected_keys = keys if selected_keys is None else selected_keys
             matches.append(PlanMatch(day, sport, state, selected_refs,
                                      tuple('session:' + k for k in selected_keys), cs))
+
+        multi = [key for key in keys if has_multiple_components(sessions[key])]
+        if multi:
+            # Session targets are not per-component targets; do not infer a
+            # match or compare the full duration against a single activity.
+            for key in multi:
+                matches.append(PlanMatch(day, sport, MatchState.INSUFFICIENT_DATA, (), ('session:' + key,), (), sessions[key].get('status')))
+            limits.add('MULTISPORT_COMPONENTS_SEPARATE')
+            keys = tuple(key for key in keys if key not in multi)
+            activities = [activity for activity in activities if not any(
+                matches_activity(sessions[key], link, activity.id, activity.source_records)
+                for key in multi for link in activity_ids(sessions[key]))]
+            refs = tuple(a.id for a in activities)
+            if not keys and not activities:
+                return
 
         confirmed_without_links = [key for key in keys if 'activity_ids' in sessions[key]
                                    and result_confirmed(sessions[key]) and not activity_ids(sessions[key])]
@@ -455,7 +472,7 @@ def _build(snapshot, index):
         for day in observed_dates:
             activities = [e for e in evidence if e.kind == 'activity' and _day(e.date) == day]
             keys = [k for k, s in sorted(sessions.items()) if _day(s.get('date')) == day]
-            sports = {e.sport for e in activities} | {sessions[k].get('sport') for k in keys}
+            sports = {e.sport for e in activities} | {sport for k in keys for sport in component_sports(sessions[k])}
             if len({s for s in sports if s}) > 1:
                 limits.add('MULTISPORT_COMPONENTS_SEPARATE')
             if not activities:
@@ -464,7 +481,7 @@ def _build(snapshot, index):
                 continue
             for sport in sorted(sports or {None}, key=lambda s: s or ''):
                 match(day, sport, [e for e in activities if e.sport == sport],
-                      [k for k in keys if sessions[k].get('sport') == sport])
+                      [k for k in keys if sport in component_sports(sessions[k])])
     if observed_dates and any(s.get('state') in {'provider_error', 'partial', 'stale'}
                      for s in snapshot.provider_status.values()):
         limits.add('DATA_COVERAGE_INCOMPLETE')

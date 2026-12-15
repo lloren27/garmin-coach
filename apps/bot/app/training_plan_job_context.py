@@ -2,6 +2,13 @@
 
 
 def capture(conn, job_id: str, owner_id: str):
+    has_components = conn.execute("SELECT to_regclass('planned_session_components')").fetchone()[0] is not None
+    component_fields = """, 'component_context_version', 1,
+        'components', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', c.id, 'position', c.position, 'sport', c.sport) ORDER BY c.position)
+            FROM planned_session_components c WHERE c.owner_id=s.owner_id AND c.session_id=s.id), '[]'::jsonb),
+        'component_links', COALESCE((SELECT jsonb_agg(jsonb_build_object('activity_id', l.activity_id,
+            'component_id', l.component_id, 'substitution_confirmed', l.substitution_confirmed) ORDER BY l.position)
+            FROM planned_session_activities l WHERE l.owner_id=s.owner_id AND l.session_id=s.id), '[]'::jsonb)""" if has_components else ''
     row = conn.execute("""
         INSERT INTO training_plan_job_contexts (job_id, owner_id, captured_at, plans)
         SELECT %s, %s, clock_timestamp(), COALESCE(jsonb_agg(plan ORDER BY created_at, id), '[]'::jsonb)
@@ -38,6 +45,7 @@ def capture(conn, job_id: str, owner_id: str):
                                     FROM planned_session_activities l
                                     WHERE l.owner_id=s.owner_id AND l.session_id=s.id
                                 ), '{}'::jsonb)
+                            """ + component_fields + """
                             ) ORDER BY s.session_date, s.sequence, s.id)
                         FROM planned_sessions s WHERE s.owner_id=p.owner_id AND s.training_plan_id=p.id
                     ), '[]'::jsonb)

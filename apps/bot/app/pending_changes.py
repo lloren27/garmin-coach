@@ -70,7 +70,7 @@ class PendingChangeValidator:
             if session.get('training_plan_id') != job.get('plan_id'):
                 fail('wrong_plan', i, 'session_id')
             links = session.get('activity_ids') if 'activity_ids' in session else session.get('completed_activity_id')
-            if session.get('status') != 'planned' or links:
+            if session.get('status') != 'planned' or links or len(session.get('components') or ()) > 1:
                 fail('session_not_modifiable', i, 'session_id')
             try:
                 if date.fromisoformat(session['date']) < today:

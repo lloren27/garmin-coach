@@ -38,4 +38,19 @@ def matches_activity(session, link, evidence_id, source_records):
 def result_confirmed(session):
     if 'activity_ids' not in session:
         return bool(activity_ids(session))
-    return session.get('status') in {'completed_as_planned', 'partially_completed', 'manually_completed', 'skipped', 'completed', 'partial'}
+    return session.get('status') in {'completed_as_planned', 'partially_completed', 'manually_completed', 'skipped', 'substituted', 'completed', 'partial'}
+
+
+def component_sports(session):
+    components = session.get('components')
+    if isinstance(components, (list, tuple)) and components:
+        sports = [c.get('sport') for c in components if hasattr(c, 'get') and isinstance(c.get('sport'), str)]
+        if sports:
+            return tuple(dict.fromkeys(sports))
+    sport = session.get('sport')
+    return (sport,) if isinstance(sport, str) and sport else ()
+
+
+def has_multiple_components(session):
+    components = session.get('components')
+    return isinstance(components, (list, tuple)) and len(components) > 1

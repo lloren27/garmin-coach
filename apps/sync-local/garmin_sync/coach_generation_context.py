@@ -109,7 +109,7 @@ FACT_FIELDS = frozenset({'distance_km', 'duration_s', 'duration_min', 'duration_
     'light_seconds', 'rem_seconds', 'awake_seconds', 'last_night_avg', 'weekly_avg',
     'baseline_low', 'baseline_high', 'charged', 'drained', 'current'})
 SESSION_FIELDS = frozenset({'id', 'date', 'status', 'sport', 'session_type', 'intensity',
-    'duration_min', 'duration_max', 'distance_km', 'target_pace', 'target_power_w', 'optional', 'completed_activity_id', 'activity_ids', 'activity_sources', 'owner_id', 'training_plan_id'})
+    'duration_min', 'duration_max', 'distance_km', 'target_pace', 'target_power_w', 'optional', 'completed_activity_id', 'activity_ids', 'activity_sources', 'components', 'component_links', 'component_context_version', 'owner_id', 'training_plan_id'})
 
 
 def _facts(row):

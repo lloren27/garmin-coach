@@ -1,6 +1,6 @@
 """Admissible findings, frozen keyword baseline and shared deterministic renderer."""
 
-from .coach_plan_links import has_links
+from .coach_plan_links import component_sports, has_links
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -200,7 +200,7 @@ def build_catalog(snapshot, component_index, question):
                 session = sessions_by_id.get(ref)
                 if not session:
                     continue
-                sport = sport_labels.get(session.get('sport'), session.get('sport')) or 'actividad sin deporte indicado'
+                sport = ' + '.join(sport_labels.get(item, item) for item in component_sports(session)) or 'actividad sin deporte indicado'
                 parts = [f'{sport} ({session.get("date")})']
                 low, high = session.get('duration_min'), session.get('duration_max')
                 if low is not None and high is not None:

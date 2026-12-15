@@ -1304,6 +1304,13 @@ def load_active_training_plan_postgres(
         link_context = [{'id': session_row[0]} for session_row in session_rows]
         _attach_session_activity_ids(conn, str(owner_id), link_context)
         activity_links_by_session = {item['id']: item for item in link_context if 'activity_ids' in item}
+        components_by_session = {}
+        if session_rows and conn.execute("SELECT to_regclass('planned_session_components')").fetchone()[0] is not None:
+            for session_id, component_id, position, sport in conn.execute(
+                'SELECT session_id, id, position, sport FROM planned_session_components WHERE owner_id=%s AND session_id = ANY(%s) ORDER BY session_id, position',
+                (str(owner_id), [r[0] for r in session_rows]),
+            ).fetchall():
+                components_by_session.setdefault(session_id, []).append({'id': str(component_id), 'position': position, 'sport': sport})
 
     result = dict(metadata)
 
@@ -1354,6 +1361,8 @@ def load_active_training_plan_postgres(
             }
         )
 
+        if session_row[0] in components_by_session:
+            session['components'] = components_by_session[session_row[0]]
         sessions.append(session)
 
         if session_row[0] in activity_links_by_session:

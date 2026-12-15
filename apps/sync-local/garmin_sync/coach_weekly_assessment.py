@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
-from .coach_plan_links import activity_ids as session_activity_ids, has_links, matches_activity, result_confirmed
+from .coach_plan_links import activity_ids as session_activity_ids, has_links, matches_activity, result_confirmed, has_multiple_components
 
 
 @dataclass(frozen=True)
@@ -430,6 +430,24 @@ def compare_day(
 
         # Base limitations from selection.
         rel_limitations: list[str] = list(selection_limitations)
+
+        if has_multiple_components(session):
+            # Never infer complete coverage or sum activities for a brick.
+            links = session_activity_ids(session)
+            pool = day_activities if linked_activities is None else linked_activities
+            resolved = []
+            for link in links:
+                candidates = [a for a in pool if matches_activity(session, link, a['id'], a.get('source_records'))]
+                if len(candidates) == 1:
+                    resolved.append(candidates[0]['id'])
+                    used_activity_ids.add(candidates[0]['id'])
+            limitations = rel_limitations + ['multicomponent_session_manual_result', 'explicit_result:' + str(session.get('status') or 'planned')]
+            if len(resolved) != len(links):
+                limitations.append('completed_activity_id_not_found')
+            relations.append(DailyRelation(day, 'insufficient_data',
+                'confirmed' if result_confirmed(session) else 'pending_result', 'n/a',
+                (session_id,), tuple(resolved), (session_id, *resolved), tuple(limitations)))
+            continue
 
         # Stage 2 evidence is authoritative, including an explicitly empty list.
         # Describe each activity separately; never sum several activities.

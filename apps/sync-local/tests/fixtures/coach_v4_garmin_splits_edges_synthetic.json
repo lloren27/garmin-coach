@@ -1,0 +1,59 @@
+{
+  "provenance": "fully synthetic edge-case fixture; values and identities are invented",
+  "activity": {
+    "activity_ref": "activity-run-partial-synthetic-001",
+    "sport": "running",
+    "has_conflict": false,
+    "source_records": [
+      {"source": "strava", "source_activity_id": "strava-partial-synthetic-001"},
+      {"source": "garmin", "source_activity_id": "garmin-partial-synthetic-001"}
+    ]
+  },
+  "summary": {
+    "distance": 1008.5,
+    "duration": 302.5,
+    "movingDuration": 292,
+    "elapsedDuration": 312.5,
+    "averageSpeed": 3.334,
+    "lapCount": 2,
+    "hasSplits": false,
+    "hasIntensityIntervals": false,
+    "fastestSplit_1000": 280
+  },
+  "response": {
+    "lapDTOs": [
+      {
+        "distance": 1000,
+        "duration": 300,
+        "movingDuration": 290,
+        "elapsedDuration": 310,
+        "averageSpeed": 3.333,
+        "averageHR": 125,
+        "maxHR": 144,
+        "lapIndex": 1,
+        "messageIndex": 0,
+        "isPartial": false
+      },
+      {
+        "distance": 8.5,
+        "duration": 2.5,
+        "movingDuration": 2,
+        "elapsedDuration": 2.5,
+        "averageSpeed": 3.4,
+        "averageHR": 138,
+        "maxHR": 151,
+        "lapIndex": 2,
+        "messageIndex": 1,
+        "isPartial": true
+      }
+    ],
+    "eventDTOs": []
+  },
+  "expected": {
+    "integrity_verified": true,
+    "completeness": ["complete", "incomplete"],
+    "ranking_available": false,
+    "fastest_split_status": "comparable",
+    "fastest_split_position": null
+  }
+}

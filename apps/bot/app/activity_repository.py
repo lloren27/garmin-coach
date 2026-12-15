@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import os
 import uuid
 from collections import Counter
@@ -20,6 +21,7 @@ MIGRATION = Path(__file__).resolve().parents[1] / "migrations" / "20261130_creat
 BACKFILL_STATEMENT_TIMEOUT_MS = 30 * 1000
 BACKFILL_LOCK_TIMEOUT_MS = 5 * 1000
 BACKFILL_IDLE_TIMEOUT_MS = 60 * 1000
+ACTIVITY_CANDIDATE_LIMIT = 100
 
 
 def _database_url() -> str:
@@ -303,6 +305,69 @@ def read_activity_detail(owner_id: str, activity_id: uuid.UUID) -> dict[str, Any
     result = _activity_row(row)
     result["sources"] = [source[0] for source in sources]
     return result
+
+
+def read_activity_identity_candidates(
+    owner_id: str, start_date: date, end_date_exclusive: date, sport: str,
+) -> dict[str, Any]:
+    """Return owner-scoped activity references and exact provider identities."""
+    if not owner_id:
+        raise ValueError("owner_id is required")
+    if (type(start_date) is not date or type(end_date_exclusive) is not date
+            or start_date >= end_date_exclusive or (end_date_exclusive - start_date).days > 31
+            or sport not in {"running", "cycling"}):
+        raise ValueError("unsupported activity lookup")
+    with psycopg.connect(_database_url()) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        rows = conn.execute(
+            "SELECT a.id, a.activity_date, a.started_at_utc, a.sport, a.document, "
+            "EXISTS (SELECT 1 FROM activity_conflicts c "
+            "WHERE c.owner_id=a.owner_id AND a.id=ANY(c.activity_ids)), "
+            "COALESCE(jsonb_agg(jsonb_build_object('source', r.source, "
+            "'source_activity_id', r.source_activity_id) ORDER BY r.source, r.source_activity_id) "
+            "FILTER (WHERE r.source IS NOT NULL), '[]'::jsonb) "
+            "FROM activities a LEFT JOIN activity_source_records r "
+            "ON r.owner_id=a.owner_id AND r.activity_id=a.id "
+            "WHERE a.owner_id=%s AND a.activity_date >= %s AND a.activity_date < %s AND a.sport=%s "
+            "GROUP BY a.id, a.activity_date, a.started_at_utc, a.sport, a.document "
+            "ORDER BY a.started_at_utc, a.id LIMIT %s",
+            (owner_id, start_date, end_date_exclusive, sport, ACTIVITY_CANDIDATE_LIMIT + 1),
+        ).fetchall()
+
+    activities = []
+    for activity_id, activity_day, started_at, activity_sport, document, has_conflict, identities in rows:
+        if isinstance(document, str):
+            document = json.loads(document)
+        document = document if isinstance(document, dict) else {}
+        if isinstance(identities, str):
+            identities = json.loads(identities)
+        safe_sources = [
+            {"source": str(item["source"]), "source_activity_id": str(item["source_activity_id"])}
+            for item in identities or []
+            if isinstance(item, dict) and item.get("source") and item.get("source_activity_id")
+        ]
+        summary = {}
+        for output, key in (("distance_km", "km"), ("duration_s", "duration_s"),
+                            ("avg_hr", "avg_hr"), ("max_hr", "max_hr"),
+                            ("avg_power", "avg_power"), ("normalized_power", "normalized_power")):
+            value = document.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                try:
+                    if math.isfinite(float(value)) and value >= 0:
+                        summary[output] = value
+                except (OverflowError, TypeError, ValueError):
+                    continue
+        activities.append({
+            "activity_ref": str(activity_id),
+            "date": activity_day.isoformat(),
+            "started_at": started_at.isoformat() if started_at is not None else None,
+            "sport": activity_sport,
+            "has_conflict": bool(has_conflict),
+            "summary": summary,
+            "source_records": safe_sources,
+        })
+    truncated = len(activities) > ACTIVITY_CANDIDATE_LIMIT
+    return {"activities": activities[:ACTIVITY_CANDIDATE_LIMIT], "truncated": truncated}
 
 
 @dataclass

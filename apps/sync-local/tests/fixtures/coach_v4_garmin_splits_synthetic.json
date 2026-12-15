@@ -1,0 +1,151 @@
+{
+  "provenance": "fully synthetic values and identities for tests; not an observed activity response",
+  "activities": [
+    {
+      "activity": {
+        "activity_ref": "activity-run-synthetic-001",
+        "sport": "running",
+        "has_conflict": false,
+        "source_records": [
+          {"source": "strava", "source_activity_id": "strava-synthetic-001"},
+          {"source": "garmin", "source_activity_id": "garmin-synthetic-001"}
+        ]
+      },
+      "summary": {
+        "distance": 3000,
+        "duration": 930,
+        "movingDuration": 900,
+        "elapsedDuration": 960,
+        "averageSpeed": 3.226,
+        "averageHR": 139,
+        "maxHR": 158,
+        "lapCount": 3,
+        "hasSplits": false,
+        "hasIntensityIntervals": false,
+        "fastestSplit_1000": 280,
+        "fastestSplit_1609": 485,
+        "fastestSplit_5000": 1510
+      },
+      "response": {
+        "lapDTOs": [
+          {
+            "distance": 1000,
+            "duration": 310,
+            "movingDuration": 300,
+            "elapsedDuration": 320,
+            "averageSpeed": 3.226,
+            "averageHR": 132,
+            "lapIndex": 1,
+            "messageIndex": 0,
+            "isPartial": false,
+            "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}
+          },
+          {
+            "distance": 1000,
+            "duration": 300,
+            "movingDuration": 290,
+            "elapsedDuration": 310,
+            "averageSpeed": 3.333,
+            "averageHR": 144,
+            "lapIndex": 2,
+            "messageIndex": 1,
+            "isPartial": false,
+            "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}
+          },
+          {
+            "distance": 1000,
+            "duration": 320,
+            "movingDuration": 310,
+            "elapsedDuration": 330,
+            "averageSpeed": 3.125,
+            "averageHR": 141,
+            "lapIndex": 3,
+            "messageIndex": 2,
+            "isPartial": false,
+            "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}
+          }
+        ],
+        "eventDTOs": [
+          {"messageIndex": 0, "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}},
+          {"messageIndex": 1, "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}},
+          {"messageIndex": 2, "sectionTypeDTO": {"key": "synthetic", "sectionTypeKey": "synthetic"}}
+        ]
+      },
+      "expected": {
+        "integrity_verified": true,
+        "duration_basis_by_lap": ["duration", "duration", "duration"],
+        "fastest_lap_index": 2,
+        "slowest_lap_index": 3,
+        "fastest_split_semantic": "garmin_best_by_distance_method_unverified",
+        "fastest_split_position": null
+      }
+    },
+    {
+      "activity": {
+        "activity_ref": "activity-cycle-synthetic-001",
+        "sport": "cycling",
+        "has_conflict": false,
+        "source_records": [
+          {"source": "zepp", "source_activity_id": "zepp-synthetic-001"},
+          {"source": "garmin", "source_activity_id": "garmin-synthetic-002"}
+        ]
+      },
+      "summary": {
+        "distance": 20000,
+        "duration": 2750,
+        "movingDuration": 2620,
+        "elapsedDuration": 2900,
+        "averageSpeed": 7.273,
+        "averageHR": 126,
+        "avgPower": 165,
+        "maxPower": 500,
+        "normPower": 180,
+        "lapCount": 2,
+        "hasSplits": false,
+        "hasIntensityIntervals": false,
+        "fastestSplit_10000": 1250
+      },
+      "response": {
+        "lapDTOs": [
+          {
+            "distance": 10000,
+            "duration": 1400,
+            "movingDuration": 1300,
+            "elapsedDuration": 1500,
+            "averageSpeed": 7.143,
+            "averageHR": 122,
+            "averagePower": 150,
+            "maxPower": 500,
+            "normalizedPower": 170,
+            "lapIndex": 1,
+            "messageIndex": 0,
+            "isPartial": false
+          },
+          {
+            "distance": 10000,
+            "duration": 1350,
+            "movingDuration": 1320,
+            "elapsedDuration": 1400,
+            "averageSpeed": 7.407,
+            "averageHR": 130,
+            "averagePower": 180,
+            "maxPower": 420,
+            "normalizedPower": 190,
+            "lapIndex": 2,
+            "messageIndex": 1,
+            "isPartial": false
+          }
+        ],
+        "eventDTOs": []
+      },
+      "expected": {
+        "integrity_verified": true,
+        "duration_basis_by_lap": ["duration", "duration"],
+        "fastest_lap_index": 2,
+        "slowest_lap_index": 1,
+        "fastest_split_semantic": "garmin_best_by_distance_method_unverified",
+        "fastest_split_position": null
+      }
+    }
+  ]
+}

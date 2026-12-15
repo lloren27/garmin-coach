@@ -1,0 +1,61 @@
+{
+  "dataset": "coach_v4_dev_v1",
+  "dataset_status": "development_only",
+  "model": "garmin-coach:9b",
+  "provider": "synthetic_fixture_provider",
+  "provenance": {"telegram": 0, "web_chat": 0, "synthetic": 30},
+  "real_garmin_calls": 0,
+  "runs": [
+    {
+      "num_ctx": 4096,
+      "cases": 30,
+      "tool_selection": {"correct": 23, "denominator": 23, "percent": 100.0},
+      "clarifications": {"correct": 7, "denominator": 7, "percent": 100.0},
+      "arguments": {"correct": 58, "denominator": 58, "percent": 100.0},
+      "numeric_accuracy": {"correct": 13, "denominator": 13, "percent": 100.0},
+      "complete_results": {"correct": 30, "denominator": 30, "percent": 100.0},
+      "model_calls": 28,
+      "simulated_activity_lookups": 23,
+      "simulated_split_retrievals": 15,
+      "timing_s": {
+        "model_mean": 8.675,
+        "model_max": 17.22,
+        "worker_total_mean": 8.679,
+        "worker_total_max": 17.222,
+        "first_case_model": 14.083,
+        "subsequent_model_mean": 8.489,
+        "queue_wait": 0,
+        "response_delivery_measured": false
+      },
+      "failures": 0
+    },
+    {
+      "num_ctx": 8192,
+      "cases": 30,
+      "tool_selection": {"correct": 23, "denominator": 23, "percent": 100.0},
+      "clarifications": {"correct": 7, "denominator": 7, "percent": 100.0},
+      "arguments": {"correct": 58, "denominator": 58, "percent": 100.0},
+      "numeric_accuracy": {"correct": 13, "denominator": 13, "percent": 100.0},
+      "complete_results": {"correct": 30, "denominator": 30, "percent": 100.0},
+      "model_calls": 28,
+      "simulated_activity_lookups": 23,
+      "simulated_split_retrievals": 15,
+      "timing_s": {
+        "model_mean": 8.848,
+        "model_max": 14.991,
+        "worker_total_mean": 8.853,
+        "worker_total_max": 15.011,
+        "first_case_model": 14.991,
+        "subsequent_model_mean": 8.636,
+        "queue_wait": 0,
+        "response_delivery_measured": false
+      },
+      "failures": 0
+    }
+  ],
+  "notes": [
+    "Qwen ran locally; no evaluation question called real Garmin.",
+    "Queue wait was zero by construction; response delivery was not measured.",
+    "The first case is reported separately, but cold model loading was not controlled or guaranteed."
+  ]
+}

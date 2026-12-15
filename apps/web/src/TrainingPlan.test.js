@@ -306,3 +306,61 @@ test('requires a reload if the write succeeded but refreshing failed', async () 
   expect(button(wrapper, 'Guardar resultado')).toBeUndefined()
   wrapper.unmount()
 })
+
+test('Stage 2b shows brick coverage and requires explicit substitution confirmation', async () => {
+  const data = editablePlan({ sport: 'multisport', components: [
+    { id: 'cycling', position: 0, sport: 'cycling' },
+    { id: 'running', position: 1, sport: 'running' },
+  ], activities: [{ id: 'bike', component_id: 'cycling', date: '2026-01-02', sport: 'cycling' }] })
+  data.capabilities.components = true
+  const calls = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+    calls.push([url, options])
+    if (url.endsWith('/history')) return response(200, { plans: [] })
+    if (url.includes('/activity-suggestions')) return response(200, { activities: [{ id: 'sub', sport: 'swimming', date: '2026-01-02' }] })
+    if (options.method) return response(200, { revision: 2 })
+    return response(200, data)
+  })
+  const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Tramos previstos')
+  expect(wrapper.find('#result-session-a').text()).not.toContain('Completada según lo previsto')
+  await wrapper.get('#selected-session-a').setValue('running')
+  await wrapper.find('input[type="checkbox"]').setValue(true)
+  await button(wrapper, 'Buscar actividades').trigger('click')
+  await flushPromises()
+  expect(calls.some(([url]) => url.includes('component_id=running') && url.includes('include_other_sports=true'))).toBe(true)
+  expect(button(wrapper, 'Vincular').attributes('disabled')).toBeDefined()
+  await wrapper.findAll('input[type="checkbox"]')[1].setValue(true)
+  await button(wrapper, 'Vincular').trigger('click')
+  await flushPromises()
+  const call = calls.find(([url, opts]) => url.endsWith('/activities') && opts.method === 'POST')
+  expect(JSON.parse(call[1].body)).toEqual({ expected_revision: 1, activity_id: 'sub', component_id: 'running', confirm_substitution: true })
+  wrapper.unmount()
+})
+
+test('Stage 2b offers a completed result only when every component is covered', async () => {
+  const data = editablePlan({ components: [
+    { id: 'a', position: 0, sport: 'cycling' }, { id: 'b', position: 1, sport: 'running' },
+  ], activities: [
+    { id: 'x', component_id: 'a', sport: 'cycling', date: '2026-01-02' },
+    { id: 'y', component_id: 'b', sport: 'running', date: '2026-01-02' },
+  ] })
+  data.capabilities.components = true
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async url => response(200, url.endsWith('/history') ? { plans: [] } : data))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.get('#result-session-a').text()).toContain('Completada según lo previsto')
+  wrapper.unmount()
+})
+
+test('Stage 2b capability off keeps the existing single-session interface', async () => {
+  const data = editablePlan({ components: [{ id: 'a', position: 0, sport: 'running' }] })
+  data.capabilities.components = false
+  setupEditable(data)
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Tramos previstos')
+  expect(wrapper.text()).toContain('Buscar actividades')
+  wrapper.unmount()
+})

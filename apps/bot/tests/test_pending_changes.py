@@ -179,6 +179,7 @@ class PendingChangesTests(unittest.TestCase):
         cases = [({'status': 'completed'}, 'session_not_modifiable'),
                  ({'completed_activity_id': 'garmin-1'}, 'session_not_modifiable'),
                  ({'activity_ids': ['activity-1']}, 'session_not_modifiable'),
+                 ({'components': [{'sport': 'cycling'}, {'sport': 'running'}]}, 'session_not_modifiable'),
                  ({'status': 'completed_as_planned', 'activity_ids': []}, 'session_not_modifiable'),
                  ({'owner_id': 'other'}, 'wrong_owner'),
                  ({'training_plan_id': 'other'}, 'wrong_plan'),

@@ -369,11 +369,13 @@ def _training_plan_owner(request: Request, account: dict) -> str:
 
 def _training_plan_capabilities() -> dict[str, bool]:
     reads_enabled = settings.training_plan_activity_links_enabled
-    return {
+    capabilities = {
         "activity_links": reads_enabled,
         "activity_writes": reads_enabled and settings.training_plan_activity_writes_enabled,
-        "components": reads_enabled and settings.training_plan_components_enabled,
     }
+    if reads_enabled and settings.training_plan_components_enabled:
+        capabilities["components"] = True
+    return capabilities
 
 
 def _training_plan_write_owner(request: Request, account: dict) -> str:

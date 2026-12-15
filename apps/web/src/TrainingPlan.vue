@@ -112,7 +112,10 @@ async function api(url, options = {}) {
     emit('unauthorized')
     throw Object.assign(new Error('Tu sesión ha caducado.'), { status: 401 })
   }
-  if (!response.ok) throw Object.assign(new Error(messageFor(response.status)), { status: response.status })
+  if (!response.ok) {
+    const details = response.status === 409 ? await response.json().catch(() => ({})) : {}
+    throw Object.assign(new Error(messageFor(response.status)), { status: response.status, detail: details.detail })
+  }
   return response.json()
 }
 
@@ -147,6 +150,12 @@ async function selectPlan() {
 
 function sessionUrl(session) {
   return `/api/web/training-plan/${encodeURIComponent(selectedPlan.value)}/sessions/${encodeURIComponent(session.id)}`
+}
+
+const sportLabels = { running: 'Carrera', cycling: 'Ciclismo', swimming: 'Natación', strength: 'Fuerza', other: 'Otro', recovery: 'Recuperación', none: 'Descanso' }
+
+function componentLabel(component) {
+  return `${component.position + 1}. ${sportLabels[component.sport] || component.sport}`
 }
 
 function selectedComponent(session) {
@@ -219,6 +228,8 @@ async function mutate(session, method, suffix, values = {}) {
     if (saved) {
       actionError.value = 'El cambio se guardó, pero no se pudo actualizar el plan. Recarga antes de continuar.'
       result.value = null
+    } else if (cause.status === 409 && cause.detail === 'Multiple components require Stage 2b') {
+      actionError.value = 'Esta sesión tiene varios tramos. Activa Stage 2b para modificarla.'
     } else if (cause.status === 409) {
       try {
         await refreshSelected()
@@ -325,7 +336,7 @@ onBeforeUnmount(() => controller?.abort())
               <h4>Tramos previstos</h4>
               <ol>
                 <li v-for="component in session.components" :key="component.id">
-                  {{ component.sport }}
+                  {{ sportLabels[component.sport] || component.sport }}
                   <span v-if="session.activities?.some(item => item.component_id === component.id)"> · Actividad vinculada</span>
                   <button v-if="writeCapability && session.status === 'planned' && !session.activities?.length && session.components.length > 1" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'DELETE', `/components/${encodeURIComponent(component.id)}`)">Quitar tramo</button>
                 </li>
@@ -337,7 +348,7 @@ onBeforeUnmount(() => controller?.abort())
                 </select>
                 <label :for="`before-${session.id}`">Insertar antes de</label>
                 <select :id="`before-${session.id}`" v-model="beforeComponents[session.id]">
-                  <option :value="undefined">Al final</option><option v-for="component in session.components" :key="component.id" :value="component.id">{{ component.sport }}</option>
+                  <option :value="undefined">Al final</option><option v-for="component in session.components" :key="component.id" :value="component.id">{{ componentLabel(component) }}</option>
                 </select>
                 <button type="button" class="secondary-button" :disabled="busy" @click="addComponent(session)">Añadir tramo</button>
               </div>
@@ -350,7 +361,7 @@ onBeforeUnmount(() => controller?.abort())
               <ul v-else class="training-activity-list">
                 <li v-for="activity in session.activities" :key="activity.id">
                   <div class="training-activity-details">
-                    <span>{{ activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span><span v-if="activity.substitution_confirmed"> · Sustitución confirmada</span><span v-if="componentCapability && session.components?.length > 1"> · {{ session.components.find(c => c.id === activity.component_id)?.sport || 'Tramo' }}</span></span>
+                    <span>{{ sportLabels[activity.sport] || activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span><span v-if="activity.substitution_confirmed"> · Sustitución confirmada</span><span v-if="componentCapability && session.components?.length > 1"> · {{ componentLabel(session.components.find(c => c.id === activity.component_id) || { position: 0, sport: 'Tramo' }) }}</span></span>
                     <span class="training-activity-metrics">
                       <span v-if="activity.duration_minutes != null">{{ activity.duration_minutes }} min</span>
                       <span v-if="activity.distance_km != null">{{ activity.distance_km }} km</span>
@@ -363,7 +374,7 @@ onBeforeUnmount(() => controller?.abort())
               <p v-if="session.status !== 'planned' && session.activities?.length">Para desvincular, reabre primero la sesión.</p>
               <label v-if="componentCapability && session.components?.length > 1" :for="`selected-${session.id}`">Tramo para vincular</label>
               <select v-if="componentCapability && session.components?.length > 1" :id="`selected-${session.id}`" v-model="selectedComponents[session.id]" @change="suggestionsOpen[session.id] = false">
-                <option v-for="component in session.components" :key="component.id" :value="component.id">{{ component.sport }}</option>
+                <option v-for="component in session.components" :key="component.id" :value="component.id">{{ componentLabel(component) }}</option>
               </select>
               <label v-if="componentCapability && session.status === 'planned' && !['recovery', 'none'].includes(selectedComponent(session)?.sport)"><input v-model="otherSports[session.id]" type="checkbox" @change="suggestionsOpen[session.id] = false" /> Buscar otro deporte para sustituir</label>
               <button v-if="session.status === 'planned' && (!componentCapability || !['recovery', 'none'].includes(selectedComponent(session)?.sport))" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id]" @click="showSuggestions(session)">
@@ -375,7 +386,7 @@ onBeforeUnmount(() => controller?.abort())
                 <ul v-else class="training-activity-list">
                   <li v-for="activity in suggestions[session.id]" :key="activity.id">
                     <div class="training-activity-details">
-                      <span>{{ activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span></span>
+                      <span>{{ sportLabels[activity.sport] || activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<span v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</span></span>
                       <span class="training-activity-metrics">
                         <span v-if="activity.duration_minutes != null">{{ activity.duration_minutes }} min</span>
                         <span v-if="activity.distance_km != null">{{ activity.distance_km }} km</span>

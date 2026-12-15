@@ -390,6 +390,8 @@ async def _training_plan_call(fn, *args):
         return await asyncio.to_thread(fn, *args)
     except web_training_plan_editor.NotFound:
         raise HTTPException(status_code=404, detail="Not found")
+    except web_training_plan_editor.MultiComponentDisabled:
+        raise HTTPException(status_code=409, detail="Multiple components require Stage 2b")
     except web_training_plan_editor.Conflict:
         raise HTTPException(status_code=409, detail="Training plan conflict")
     except web_training_plan_editor.Invalid:

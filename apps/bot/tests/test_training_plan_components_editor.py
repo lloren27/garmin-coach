@@ -191,3 +191,18 @@ class ComponentEditorTests(unittest.TestCase):
             return clients[index].post('/api/web/training-plan/p/sessions/s/activities',headers={'origin':'https://coach.test','x-csrf-token':'token'},json={'expected_revision':1,'activity_id':str((self.activity,other)[index])}).status_code
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertCountEqual(list(pool.map(request,range(2))),[200,409])
+
+    def test_api_explains_multicomponent_guard_when_flag_disabled(self):
+        from fastapi.testclient import TestClient
+        from app import main, web_auth
+        self.component(1,'add',sport='cycling')
+        settings=replace(config.settings,web_enabled=True,web_public_origin='https://coach.test',web_sync_owner_id='owner-a',training_plan_components_enabled=False)
+        self.enterContext(patch.object(main,'settings',settings))
+        self.enterContext(patch.object(config,'settings',settings))
+        self.enterContext(patch.object(web_auth,'DATABASE_URL',self.database_url))
+        self.enterContext(patch.object(web_auth,'read_web_session',return_value={'account_id':'a','owner_id':'owner-a','csrf_token':'token'}))
+        client=TestClient(main.app,base_url='https://coach.test');self.addCleanup(client.close)
+        result=client.post('/api/web/training-plan/p/sessions/s/activities',headers={'origin':'https://coach.test','x-csrf-token':'token'},json={'expected_revision':2,'activity_id':str(self.activity)})
+        self.assertEqual(result.status_code,409)
+        self.assertEqual(result.json()['detail'],'Multiple components require Stage 2b')
+        self.assertEqual(self.fetchall("SELECT revision FROM training_plans WHERE id='p'")[0][0],2)

@@ -19,6 +19,10 @@ class Conflict(Exception):
     pass
 
 
+class MultiComponentDisabled(Conflict):
+    pass
+
+
 class Invalid(Exception):
     pass
 
@@ -265,7 +269,7 @@ def _mutate_components(owner, actor, plan_id, session_id, expected_revision, act
             # When the capability is disabled, multi-component sessions remain readable
             # but cannot be changed through the legacy single-session contract.
             if not enabled and len(components) != 1:
-                raise Conflict()
+                raise MultiComponentDisabled()
             links = conn.execute('SELECT l.activity_id,l.component_id,l.substitution_confirmed,a.sport FROM planned_session_activities l JOIN activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id WHERE l.owner_id=%s AND l.session_id=%s ORDER BY l.position', (owner, session_id)).fetchall()
             ids = [row[0] for row in links]
             status = session[1]

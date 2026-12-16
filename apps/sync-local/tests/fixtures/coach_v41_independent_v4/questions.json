@@ -1,0 +1,57 @@
+[
+ {
+  "id": "L01",
+  "question": "¿Cuánto tardé en la tercera vuelta de la carrera del 8 de diciembre a las 7?",
+  "scenario": "base"
+ },
+ {
+  "id": "L02",
+  "question": "¿Cuál fue mi peor vuelta en la carrera del 8 de diciembre por la noche?",
+  "scenario": "base"
+ },
+ {
+  "id": "L03",
+  "question": "Dame la velocidad media de la bici del 10 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "L04",
+  "question": "¿Qué potencia media tuve en la última vuelta de la bici del 10 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "L05",
+  "question": "Busca mis entrenamientos de carrera del 4 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "L06",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera del 4 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "L07",
+  "question": "¿Qué ritmo medio llevé en la carrera del 8 de diciembre por la noche?",
+  "scenario": "base"
+ },
+ {
+  "id": "L08",
+  "question": "¿Cuál fue la vuelta más lenta de la bici del 1 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "L09",
+  "question": "¿Qué tal fue mi semana de entrenamientos?",
+  "scenario": "base"
+ },
+ {
+  "id": "L10",
+  "question": "En la carrera del 8 de diciembre de las 7:00, ¿qué pulso medio tuve en la segunda vuelta?",
+  "scenario": "base"
+ },
+ {
+  "id": "L11",
+  "question": "¿Qué vuelta tuvo más potencia en la bici del 10 de diciembre?",
+  "scenario": "base"
+ }
+]

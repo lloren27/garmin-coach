@@ -158,6 +158,7 @@ def _sport_from_question(normalized_question: str) -> str | None:
 _CLOCK_PATTERN = re.compile(r"(?<![\w:])([01]?\d|2[0-3])[:h]([0-5]\d)(?![\w:])")
 _SPOKEN_HOUR_PATTERN = re.compile(
     r"\b(?:a|de|desde)\s+las?\s+([01]?\d|2[0-3])(?:\s*(?:h|horas))?(?![\w:.])"
+    r"(?!\s*(?:vueltas?|parciales?|laps?|series|repeticiones|km|kilometros?|metros|minutos?|segundos?|veces)\b)"
 )
 
 
@@ -314,6 +315,22 @@ def _is_power_rank_without_speed_question(question: str) -> bool:
     asks_power_rank = re.search(r"\bpotencia\b.{0,30}\b(?:mas alta|mayor|maxima)\b", normalized)
     asks_fastest = re.search(r"\b(?:mas rapida|mas veloz|velocidad)\b", normalized)
     return bool(asks_power_rank and not asks_fastest)
+
+
+# Lap rankings are by speed only; the question must ask for that ranking explicitly.
+_RANKING_PATTERNS = {
+    "fastest_lap": re.compile(r"\bmas (?:rapid[oa]s?|veloz)\b|\bmejor(?:es)? (?:vuelta|parcial|lap)s?\b"),
+    "slowest_lap": re.compile(r"\bmas lent[oa]s?\b|\bpeor(?:es)? (?:vuelta|parcial|lap)s?\b"),
+}
+
+
+def _is_heart_rate_rank_question(question: str) -> bool:
+    normalized = _normalize(question)
+    return bool(re.search(
+        r"\b(?:que|cual|en que)\s+(?:vuelta|parcial|lap)\b.{0,40}\b(?:pulso|frecuencia cardiaca|fc)\b"
+        r".{0,20}\b(?:mas alt[oa]|mas baj[oa]|mayor|menor|maxim[oa]|minim[oa])\b",
+        normalized,
+    ))
 
 
 def _is_cross_activity_comparison_question(question: str) -> bool:
@@ -779,6 +796,10 @@ def _validate_call(
     elif call.lap_index is not None:
         derived["lap_index"] = None
         raise V4Failure("UNEXPECTED_LAP_INDEX", event)
+    if call.tool in _RANKING_PATTERNS:
+        derived["ranking_supported_by_question"] = bool(_RANKING_PATTERNS[call.tool].search(normalized_question))
+        if not derived["ranking_supported_by_question"]:
+            raise V4Failure("RANKING_TOOL_NOT_SUPPORTED_BY_QUESTION", event)
     start_times = _start_times_from_question(normalized_question)
     derived["activity_start_time"] = sorted(start_times)
     if len(start_times) > 1:
@@ -816,7 +837,7 @@ def _validate_call(
     duration_detail_requested = bool(re.search(
         r"\b(?:duration|movingduration|elapsedduration|duracion(?:es)?|tiempo transcurrido)\b",
         normalized_question,
-    ))
+    )) or "duration" in _requested_metric_mentions(question)
     if call.include_all_durations and call.tool not in {"lap_detail", "list_laps"}:
         raise V4Failure("INVALID_DURATION_DETAIL_FLAG", event)
     if call.include_all_durations and call.tool == "lap_detail" and not duration_detail_requested:
@@ -940,6 +961,17 @@ def run_coach_v4(
                 answer, "power_rank_not_supported", "capability_unavailable", event, started, monotonic,
                 inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed,
             )
+        if _is_heart_rate_rank_question(question):
+            event["tool_requested"] = "heart_rate_rank_not_supported"
+            event["validation"] = "heart_rate_rank_not_supported"
+            answer = (
+                "Solo puedo clasificar vueltas por velocidad o ritmo, no por pulso. "
+                "Puedo darte el pulso medio de una vuelta concreta o listar las vueltas con su pulso medio."
+            )
+            return _finish_result(
+                answer, "heart_rate_rank_not_supported", "capability_unavailable", event, started, monotonic,
+                inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed,
+            )
         if _is_cross_activity_comparison_question(question):
             event["tool_requested"] = "cross_activity_comparison_unavailable"
             event["validation"] = "cross_activity_comparison_requires_user_selection"
@@ -981,7 +1013,8 @@ def run_coach_v4(
             "potencia máxima -> max_power; potencia normalizada -> normalized_power. "
             "Si la pregunta pide un detalle, los datos, un resumen o cómo fue sin nombrar una métrica -> []. "
             "'Más rápida' o 'más lenta' no son métricas. Una lista de vueltas no implica pedir pulso o potencia.\n"
-            "- include_all_durations: true solo si se pide la duración de una vuelta o sus duraciones; "
+            "- include_all_durations: con lap_detail es true exactamente cuando requested_metrics incluye 'duration' "
+            "(duración, cuánto duró o cuánto tardé en una vuelta); en los demás casos de lap_detail es false. "
             "Python devolverá duration, movingDuration y elapsedDuration por separado. "
             "include_incomplete: true solo si se piden expresamente vueltas incompletas.\n"
             "Ejemplos (fechas ilustrativas):\n"
@@ -990,7 +1023,8 @@ def run_coach_v4(
             "'distancia de la vuelta 6 de mi carrera del domingo' -> lap_detail, lap_index=6, requested_metrics=['distance'].\n"
             "'a qué velocidad fue la vuelta 2 del ciclismo del lunes' -> lap_detail, lap_index=2, requested_metrics=['speed'].\n"
             "'ritmo de la quinta vuelta de carrera del 2 de noviembre' -> lap_detail, lap_index=5, requested_metrics=['pace'].\n"
-            "'pulso medio en la vuelta 3 de bici del martes' -> lap_detail, lap_index=3, requested_metrics=['avg_hr'].\n"
+            "'pulso medio en la vuelta 3 de bici del martes' -> lap_detail, lap_index=3, requested_metrics=['avg_hr'].\n"            "'cuánto tardé en la vuelta 7 de la carrera del lunes' -> lap_detail, lap_index=7, requested_metrics=['duration'], "
+            "include_all_durations=true.\n"
             "'pulso promedio de carrera ayer' -> activity_detail, requested_metrics=['avg_hr'].\n"
             "'resumen de mi salida en bici del sábado' -> activity_detail, requested_metrics=[].\n"
             "'vuelta más lenta de la primera carrera del jueves, la de las 7:15' -> slowest_lap, lap_index=null, activity_start_time='07:15'.\n"

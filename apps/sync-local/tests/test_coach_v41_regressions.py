@@ -202,6 +202,8 @@ class V41RegressionTests(unittest.TestCase):
                 extra = {"distance_m": 5000}
             elif tool == "lap_detail":
                 question_for_tool = "Enséñame la segunda vuelta de la carrera del 13 de diciembre."
+            elif tool == "slowest_lap":
+                question_for_tool = "¿Cuál fue la vuelta más lenta de la carrera del 13 de diciembre?"
             else:
                 question_for_tool = question
             with self.subTest(tool=tool):
@@ -275,6 +277,41 @@ class V41RegressionTests(unittest.TestCase):
         self.assertTrue(is_v4_eligible("Muéstrame las salidas de bici de la semana pasada."))
         self.assertFalse(is_v4_eligible("¿Cómo fue mi carrera de ayer?"))
         self.assertFalse(is_v4_eligible("¿Qué tal van mis carreras esta semana?"))
+
+    # Independent K08: "cuánto duró" names the lap duration for both deterministic rules.
+    def test_spoken_duration_requires_and_accepts_all_durations(self):
+        question = "¿Cuánto duró la primera vuelta de la carrera de ayer?"
+        result, *_ = self.run_v4(question, model_response(
+            "lap_detail", lap_index=1, requested_metrics=["duration"], include_all_durations=True))
+        self.assertEqual(result.status, "completed")
+        self.assertIn("duración: duration 310 s, movingDuration 300 s, elapsedDuration 320 s", result.answer)
+        self.assert_rejected(question, model_response("lap_detail", lap_index=1, requested_metrics=["duration"]),
+                             "DURATION_DETAIL_FLAG_MISSING")
+
+    # Independent K10: a speed ranking must not answer a heart-rate ranking.
+    def test_ranking_tool_must_be_asked_for(self):
+        self.assert_rejected("¿Qué vuelta de la carrera de ayer tuvo más desnivel?", model_response("fastest_lap"),
+                             "RANKING_TOOL_NOT_SUPPORTED_BY_QUESTION")
+        self.assert_rejected("¿Cuál fue la vuelta más rápida de la carrera de ayer?", model_response("slowest_lap"),
+                             "RANKING_TOOL_NOT_SUPPORTED_BY_QUESTION")
+        for question, tool in (("¿Cuál fue mi mejor vuelta en la carrera de ayer?", "fastest_lap"),
+                               ("¿Qué parcial fue el más lento de la carrera de ayer?", "slowest_lap")):
+            with self.subTest(question):
+                result, *_ = self.run_v4(question, model_response(tool))
+                self.assertEqual(result.status, "completed")
+
+    def test_heart_rate_lap_ranking_is_unavailable_without_model_call(self):
+        result, calls, fetched, provider = self.run_v4(
+            "¿Qué vuelta tuvo el pulso más alto en la carrera de ayer por la mañana?", model_response("fastest_lap"))
+        self.assertEqual(result.status, "capability_unavailable")
+        self.assertIn("no por pulso", result.answer)
+        self.assertEqual((calls, fetched, provider.calls), ([], [], 0))
+
+    def test_lap_counts_are_not_start_times(self):
+        result, *_ = self.run_v4("¿Cuál fue la más rápida de las 6 vueltas de la carrera de ayer?",
+                                 model_response("fastest_lap"))
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.event["evaluation_trace"]["derived_from_question"]["activity_start_time"], [])
 
     # Evaluator trace stays out of production logs.
     def test_evaluation_trace_is_not_emitted_in_production_log(self):

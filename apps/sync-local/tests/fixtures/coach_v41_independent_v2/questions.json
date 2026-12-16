@@ -1,0 +1,82 @@
+[
+ {
+  "id": "J01",
+  "question": "¿Qué parcial fue el más lento de mi carrera larga del domingo pasado?",
+  "scenario": "base",
+  "capability": "slowest_lap",
+  "sport": "running",
+  "date": "2026-12-13"
+ },
+ {
+  "id": "J02",
+  "question": "¿Cuánto tardé en la quinta vuelta de la carrera del domingo pasado?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "running",
+  "date": "2026-12-13"
+ },
+ {
+  "id": "J03",
+  "question": "¿Qué velocidad llevé en la primera vuelta de la bici del miércoles pasado por la mañana?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "cycling",
+  "date": "2026-12-16"
+ },
+ {
+  "id": "J04",
+  "question": "Dime la potencia media de la vuelta 2 de la salida en bici del miércoles pasado de la mañana.",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "cycling",
+  "date": "2026-12-16"
+ },
+ {
+  "id": "J05",
+  "question": "¿Cuál fue la vuelta más rápida de la bici del miércoles pasado por la noche?",
+  "scenario": "base",
+  "capability": "fastest_lap",
+  "sport": "cycling",
+  "date": "2026-12-16"
+ },
+ {
+  "id": "J06",
+  "question": "¿Qué potencia media tuvo la bici del miércoles pasado que arrancó a las 21:15?",
+  "scenario": "base",
+  "capability": "activity_detail",
+  "sport": "cycling",
+  "date": "2026-12-16"
+ },
+ {
+  "id": "J07",
+  "question": "¿A qué ritmo fue la segunda vuelta de mi carrera del 5 de diciembre?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "running",
+  "date": "2026-12-05"
+ },
+ {
+  "id": "J08",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera del 3 de diciembre?",
+  "scenario": "base",
+  "capability": "fastest_lap",
+  "sport": "running",
+  "date": "2026-12-03"
+ },
+ {
+  "id": "J09",
+  "question": "Busca mis carreras del 6 de diciembre.",
+  "scenario": "base",
+  "capability": "search_activities",
+  "sport": "running",
+  "date": "2026-12-06"
+ },
+ {
+  "id": "J10",
+  "question": "Enumera las vueltas de la carrera del 5 de diciembre con su pulso medio.",
+  "scenario": "base",
+  "capability": "list_laps",
+  "sport": "running",
+  "date": "2026-12-05"
+ }
+]

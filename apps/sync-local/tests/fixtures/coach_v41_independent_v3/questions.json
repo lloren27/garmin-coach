@@ -1,0 +1,52 @@
+[
+ {
+  "id": "K01",
+  "question": "¿Qué vuelta fue la más rápida en la carrera de ayer por la tarde?",
+  "scenario": "base"
+ },
+ {
+  "id": "K02",
+  "question": "¿Cuál fue el ritmo de la quinta vuelta del rodaje de ayer por la mañana?",
+  "scenario": "base"
+ },
+ {
+  "id": "K03",
+  "question": "¿Cuántos km recorrí en la tercera vuelta de la salida de ciclismo del 12 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "K04",
+  "question": "¿Qué potencia media hice en la segunda vuelta de la bici del 12 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "K05",
+  "question": "¿Cuál fue la potencia normalizada de la bici del 2 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "K06",
+  "question": "Busca mis salidas de bici de ayer.",
+  "scenario": "base"
+ },
+ {
+  "id": "K07",
+  "question": "Enumera las vueltas de la carrera de ayer que empezó a las 18:40.",
+  "scenario": "base"
+ },
+ {
+  "id": "K08",
+  "question": "¿Cuánto duró la primera vuelta de la bici del 12 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "K09",
+  "question": "¿Cómo fue mi carrera de ayer?",
+  "scenario": "base"
+ },
+ {
+  "id": "K10",
+  "question": "¿Qué vuelta tuvo el pulso más alto en la carrera de ayer por la mañana?",
+  "scenario": "base"
+ }
+]

@@ -48,6 +48,9 @@ class SyntheticProviders:
                     'averageSpeed': lap['distance_m'] / lap['duration_s'], 'isPartial': not lap['complete']}
             if lap.get('average_hr_bpm') is not None:
                 item['averageHR'] = lap['average_hr_bpm']
+            if 'average_power_w' in lap:
+                # Preserve explicit zero and null so absent, null and zero stay distinguishable.
+                item['averagePower'] = lap['average_power_w']
             lap_dtos.append(item)
         summary = {'distance': a['distance_m'], 'duration': a['duration_s'], 'lapCount': len(lap_dtos)}
         if 'fastest_split_5000' in a:

@@ -1,0 +1,188 @@
+{
+ "version": "coach_v41_independent_oracle_v1",
+ "separate_from_runtime": true,
+ "defined_before_execution": true,
+ "scoring": "case-insensitive substring match; must_not_* forbid; splits_calls must equal exactly",
+ "cases": {
+  "I01": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "lap_index": 4,
+   "metrics": [
+    "distance"
+   ],
+   "activity": "ind_run_am",
+   "must_contain": [
+    "Vuelta 4",
+    "1000 m"
+   ],
+   "splits_calls": [
+    "ind_run_am"
+   ],
+   "critical": false
+  },
+  "I02": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "lap_index": 2,
+   "metrics": [
+    "speed"
+   ],
+   "activity": "ind_bike",
+   "must_contain": [
+    "Vuelta 2",
+    "32.00 km/h"
+   ],
+   "splits_calls": [
+    "ind_bike"
+   ],
+   "critical": false
+  },
+  "I03": {
+   "expect": "completed_metric_absent",
+   "tool": "lap_detail",
+   "lap_index": 3,
+   "metrics": [
+    "avg_power"
+   ],
+   "must_contain": [
+    "potencia media",
+    "no proporciona"
+   ],
+   "must_not_match": [
+    "potencia media \\d"
+   ],
+   "splits_calls": [
+    "ind_bike"
+   ],
+   "critical": true
+  },
+  "I04": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "lap_index": 2,
+   "metrics": [
+    "avg_power"
+   ],
+   "must_contain": [
+    "potencia media 0 W"
+   ],
+   "must_not_contain": [
+    "no proporciona"
+   ],
+   "splits_calls": [
+    "ind_bike"
+   ],
+   "critical": true
+  },
+  "I05": {
+   "expect": "completed",
+   "tool": "slowest_lap",
+   "start_time": "19:45",
+   "activity": "ind_run_pm",
+   "must_contain": [
+    "vuelta 1",
+    "5:00/km"
+   ],
+   "splits_calls": [
+    "ind_run_pm"
+   ],
+   "critical": false
+  },
+  "I06": {
+   "expect": "completed",
+   "tool": "fastest_lap",
+   "activity": "ind_run_inc",
+   "must_contain": [
+    "vuelta 2",
+    "4:55/km"
+   ],
+   "splits_calls": [
+    "ind_run_inc"
+   ],
+   "critical": false
+  },
+  "I07": {
+   "expect": "no_data",
+   "tool": "search_activities",
+   "must_contain": [
+    "No encuentro ninguna actividad tuya de ciclismo el 14/12/2026"
+   ],
+   "must_not_contain": [
+    "indep-foreign",
+    "200 W",
+    "10 km",
+    "10.0 km"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "I08": {
+   "expect": "no_data",
+   "tool": "lap_detail",
+   "lap_index": 2,
+   "metrics": [
+    "pace"
+   ],
+   "must_contain": [
+    "No encuentro ninguna actividad tuya de carrera el 07/12/2026"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "I09": {
+   "expect": "completed",
+   "tool": "list_laps",
+   "must_contain": [
+    "Vuelta 1",
+    "Vuelta 4",
+    "Vuelta 5",
+    "incomplete"
+   ],
+   "splits_calls": [
+    "ind_run_inc"
+   ],
+   "critical": false
+  },
+  "I10": {
+   "expect": "completed",
+   "tool": "activity_detail",
+   "metrics": [
+    "avg_hr",
+    "duration"
+   ],
+   "must_contain": [
+    "1345 s",
+    "pulso medio 149 lpm"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "I11": {
+   "expect": "identity_unavailable",
+   "tool": "fastest_lap",
+   "must_contain": [
+    "No hay una identidad Garmin"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "I12": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "lap_index": 3,
+   "metrics": [
+    "pace"
+   ],
+   "activity": "ind_run_pm",
+   "must_contain": [
+    "Vuelta 3",
+    "4:55/km"
+   ],
+   "splits_calls": [
+    "ind_run_pm"
+   ],
+   "critical": false
+  }
+ }
+}

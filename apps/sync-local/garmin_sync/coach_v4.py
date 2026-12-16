@@ -155,9 +155,9 @@ def _sport_from_question(normalized_question: str) -> str | None:
     return "running" if running else "cycling"
 
 
-_CLOCK_PATTERN = re.compile(r"(?<![\w:])([01]?\d|2[0-3])[:h]([0-5]\d)(?![\w:])")
+_CLOCK_PATTERN = re.compile(r"(?<![\w:])([01]?\d|2[0-3])[:h]([0-5]\d)(?!\w|:\d)")
 _SPOKEN_HOUR_PATTERN = re.compile(
-    r"\b(?:a|de|desde)\s+las?\s+([01]?\d|2[0-3])(?:\s*(?:h|horas))?(?![\w:.])"
+    r"\b(?:a|de|desde)\s+las?\s+([01]?\d|2[0-3])(?:\s*(?:h|horas))?(?!\w|[:.,]\d)"
     r"(?!\s*(?:vueltas?|parciales?|laps?|series|repeticiones|km|kilometros?|metros|minutos?|segundos?|veces)\b)"
 )
 
@@ -229,6 +229,27 @@ def _lap_index_from_question(normalized_question: str, temporal_expression: str)
         if re.search(rf"\b{word}\s+(?:vuelta|lap|parcial)\b|\b(?:vuelta|lap|parcial)\s+{word}\b", question_without_date):
             return value
     return None
+
+
+# "Last" and "second to last" are resolved by Python once the lap list is known.
+_RELATIVE_LAP_PATTERNS = (
+    (-2, re.compile(r"\bpenultim[oa]\s+(?:vuelta|lap|parcial)\b|\b(?:vuelta|lap|parcial)\s+penultim[oa]\b")),
+    (-1, re.compile(r"\bultim[oa]\s+(?:vuelta|lap|parcial)\b|\b(?:vuelta|lap|parcial)\s+(?:ultim[oa]|final)\b")),
+)
+
+
+def _relative_lap_from_question(normalized_question: str) -> int | None:
+    matches = [position for position, pattern in _RELATIVE_LAP_PATTERNS if pattern.search(normalized_question)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _lap_index_at(normalized: dict[str, Any], position: int) -> int | None:
+    """Index of the lap counted from the end, only when the lap list is complete."""
+    integrity = normalized["integrity"]
+    if not integrity["lap_count_matches"] or not integrity["indices_complete"]:
+        return None
+    indices = sorted(lap["lap_index"] for lap in normalized["laps"])
+    return indices[position] if len(indices) >= -position else None
 
 
 def can_v3_answer_completely(
@@ -310,13 +331,6 @@ def _is_continuous_segment_question(question: str) -> bool:
     ))
 
 
-def _is_power_rank_without_speed_question(question: str) -> bool:
-    normalized = _normalize(question)
-    asks_power_rank = re.search(r"\bpotencia\b.{0,30}\b(?:mas alta|mayor|maxima)\b", normalized)
-    asks_fastest = re.search(r"\b(?:mas rapida|mas veloz|velocidad)\b", normalized)
-    return bool(asks_power_rank and not asks_fastest)
-
-
 # Lap rankings are by speed only; the question must ask for that ranking explicitly.
 _RANKING_PATTERNS = {
     "fastest_lap": re.compile(r"\bmas (?:rapid[oa]s?|veloz)\b|\bmejor(?:es)? (?:vuelta|parcial|lap)s?\b"),
@@ -324,13 +338,27 @@ _RANKING_PATTERNS = {
 }
 
 
-def _is_heart_rate_rank_question(question: str) -> bool:
+_LAP_NOUN = r"(?:vuelta|parcial|lap)s?"
+_SENSOR_TERMS = {"power": r"potencia", "heart_rate": r"(?:pulso|pulsaciones|frecuencia cardiaca|fc)"}
+
+
+def _sensor_lap_rank(question: str) -> str | None:
+    """Which sensor the question ranks laps by, if it does; speed rankings are excluded."""
     normalized = _normalize(question)
-    return bool(re.search(
-        r"\b(?:que|cual|en que)\s+(?:vuelta|parcial|lap)\b.{0,40}\b(?:pulso|frecuencia cardiaca|fc)\b"
-        r".{0,20}\b(?:mas alt[oa]|mas baj[oa]|mayor|menor|maxim[oa]|minim[oa])\b",
-        normalized,
-    ))
+    if re.search(r"\b(?:rapid[oa]s?|veloz|lent[oa]s?|velocidad)\b", normalized):
+        return None
+    which = r"\b(?:que|cual|en que)\b"
+    extreme = r"(?:mas (?:alt|baj)[oa]s?|mayor(?:es)?|menor(?:es)?|maxim[oa]s?|minim[oa]s?)"
+    amount = r"(?:mas|menos|mayor|menor)"
+    for sensor, term in _SENSOR_TERMS.items():
+        patterns = (
+            rf"{which}\s+(?:(?:fue|es)\s+(?:el|la)\s+)?{_LAP_NOUN}\b.{{0,60}}\b{term}\b.{{0,25}}\b{extreme}\b",
+            rf"{which}.{{0,20}}\b{_LAP_NOUN}\b.{{0,40}}\b{amount}\s+{term}\b",
+            rf"\b{_LAP_NOUN}\s+(?:con|de)\s+(?:(?:el|la|las)\s+)?(?:{amount}\s+{term}\b|{term}\s+{extreme}\b)",
+        )
+        if any(re.search(pattern, normalized) for pattern in patterns):
+            return sensor
+    return None
 
 
 def _is_cross_activity_comparison_question(question: str) -> bool:
@@ -788,8 +816,10 @@ def _validate_call(
     derived["dates"] = [ordered[0].isoformat(), ordered[-1].isoformat()]
     if call.tool == "lap_detail":
         requested_index = _lap_index_from_question(normalized_question, call.temporal_expression)
+        relative_lap = _relative_lap_from_question(normalized_question)
         derived["lap_index"] = requested_index
-        if requested_index is None:
+        derived["relative_lap"] = relative_lap
+        if (requested_index is None) == (relative_lap is None):
             raise _UserClarification("¿Qué número de vuelta quieres consultar?", "activity")
         if call.lap_index != requested_index:
             raise V4Failure("LAP_INDEX_ARGUMENT_MISMATCH", event)
@@ -805,13 +835,12 @@ def _validate_call(
     if len(start_times) > 1:
         raise _UserClarification("Indica una sola hora de inicio para elegir la actividad.", "activity")
     expected_start_time = next(iter(start_times), None)
-    model_start_time = None
     if call.activity_start_time is not None:
         model_start_time = _normalize_model_time(call.activity_start_time)
         if model_start_time is None:
             raise V4Failure("START_TIME_ARGUMENT_INVALID", event)
-    if model_start_time != expected_start_time:
-        raise V4Failure("START_TIME_ARGUMENT_MISMATCH", event)
+        if model_start_time != expected_start_time:
+            raise V4Failure("START_TIME_ARGUMENT_MISMATCH", event)
     if call.tool == "garmin_best_by_distance":
         matches = re.findall(
             r"\b(\d+(?:[.,]\d+)?)\s*(kilometros?|km|millas?|mi|m)\b", normalized_question,
@@ -950,7 +979,8 @@ def run_coach_v4(
                 answer, "continuous_segment_unavailable", "capability_unavailable", event, started, monotonic,
                 inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed,
             )
-        if _is_power_rank_without_speed_question(question):
+        sensor_rank = _sensor_lap_rank(question)
+        if sensor_rank == "power":
             event["tool_requested"] = "power_rank_not_supported"
             event["validation"] = "power_is_not_speed"
             answer = (
@@ -961,7 +991,7 @@ def run_coach_v4(
                 answer, "power_rank_not_supported", "capability_unavailable", event, started, monotonic,
                 inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed,
             )
-        if _is_heart_rate_rank_question(question):
+        if sensor_rank == "heart_rate":
             event["tool_requested"] = "heart_rate_rank_not_supported"
             event["validation"] = "heart_rate_rank_not_supported"
             answer = (
@@ -1002,7 +1032,8 @@ def run_coach_v4(
             "- sport: siempre null; Python lo deriva del deporte escrito. activity_ref: siempre null. No escribas propietario ni ID Garmin.\n"
             "- lap_index: solo con lap_detail, el número de la vuelta ('tercera vuelta' -> 3, 'vuelta 4' -> 4). "
             "Con cualquier otra herramienta, null. Un ordinal que califica a la actividad ('la segunda carrera', 'la primera salida') "
-            "no es un número de vuelta.\n"
+            "no es un número de vuelta. Para 'la última vuelta' o 'la penúltima vuelta' usa lap_detail con lap_index=null: "
+            "Python calcula el número.\n"
             "- activity_start_time: la hora de inicio de la actividad en formato HH:MM si la pregunta la escribe "
             "('la que empezó a las 7:30' -> '07:30'); si no, null.\n"
             "- distance_m: solo con garmin_best_by_distance, en metros; si no, null.\n"
@@ -1020,6 +1051,7 @@ def run_coach_v4(
             "Ejemplos (fechas ilustrativas):\n"
             "'vuelta más rápida de carrera el viernes pasado' -> fastest_lap, temporal_expression='viernes pasado', lap_index=null, requested_metrics=[].\n"
             "'cuarta vuelta de bici el 3 de noviembre' -> lap_detail, lap_index=4, requested_metrics=[].\n"
+            "'la última vuelta de mi carrera del lunes' -> lap_detail, lap_index=null, requested_metrics=[].\n"
             "'distancia de la vuelta 6 de mi carrera del domingo' -> lap_detail, lap_index=6, requested_metrics=['distance'].\n"
             "'a qué velocidad fue la vuelta 2 del ciclismo del lunes' -> lap_detail, lap_index=2, requested_metrics=['speed'].\n"
             "'ritmo de la quinta vuelta de carrera del 2 de noviembre' -> lap_detail, lap_index=5, requested_metrics=['pace'].\n"
@@ -1233,6 +1265,10 @@ def run_coach_v4(
                 normalization_elapsed += max(0.0, monotonic() - phase)
             if request.tool == "list_laps" and request.include_incomplete:
                 event["validation"] = "explicit_incomplete_records_requested"
+            relative_lap = _relative_lap_from_question(_normalize(question))
+            if request.tool == "lap_detail" and relative_lap is not None:
+                request = request.model_copy(update={"lap_index": _lap_index_at(normalized, relative_lap)})
+                trace["resolved_lap_index"] = request.lap_index
             answer, status = _format_tool_result(request, activities, selected, normalized)
             event["tool_executed"].append(request.tool)
             return _finish_result(answer, request.tool, status, event, started, monotonic,

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from garmin_sync import ai_worker
-from garmin_sync.coach_v4 import V4Failure, is_v4_eligible, run_coach_v4
+from garmin_sync.coach_v4 import V4Failure, _sensor_lap_rank, is_v4_eligible, run_coach_v4
 
 from test_coach_v4 import JOB, NOW, FakeProvider, candidate, model_response as _model_response
 
@@ -150,7 +150,6 @@ class V41RegressionTests(unittest.TestCase):
 
     def test_start_time_must_match_question(self):
         question = "¿Cuál fue la vuelta más rápida de la carrera de ayer que empezó a las 18:00?"
-        self.assert_rejected(question, model_response("fastest_lap"), "START_TIME_ARGUMENT_MISMATCH")
         self.assert_rejected(question, model_response("fastest_lap", activity_start_time="19:00"),
                              "START_TIME_ARGUMENT_MISMATCH")
         self.assert_rejected(question, model_response("fastest_lap", activity_start_time="tarde"),
@@ -312,6 +311,61 @@ class V41RegressionTests(unittest.TestCase):
                                  model_response("fastest_lap"))
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.event["evaluation_trace"]["derived_from_question"]["activity_start_time"], [])
+
+    # Independent L10: the written time is authoritative even if the model omits it.
+    def test_omitted_start_time_is_taken_from_question(self):
+        early = {**candidate("activity-run-synthetic-001"), "started_at": "2026-12-14T07:00:00+01:00"}
+        late = {**candidate("activity-run-late"), "started_at": "2026-12-14T21:30:00+01:00"}
+        for suffix in ("a las 7:00?", "a las 7.", "a las 7:00: dímelo."):
+            with self.subTest(suffix):
+                result, calls, *_ = self.run_v4(
+                    "¿Cuál fue la vuelta más rápida de la carrera de ayer " + suffix,
+                    model_response("fastest_lap"), activities=[early, late])
+                self.assertEqual(result.status, "completed")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(result.event["evaluation_trace"]["validated_arguments"]["activity_start_time"], "07:00")
+
+    def test_model_cannot_invent_start_time(self):
+        self.assert_rejected("¿Cuál fue la vuelta más rápida de la carrera de ayer?",
+                             model_response("fastest_lap", activity_start_time="07:00"),
+                             "START_TIME_ARGUMENT_MISMATCH")
+
+    # Independent L04: last and second-to-last laps are resolved from the lap list.
+    def test_relative_lap_is_resolved_by_python(self):
+        for question, index in (("¿Qué distancia tuvo la última vuelta de la carrera de ayer?", 3),
+                                ("¿Qué distancia tuvo la penúltima vuelta de la carrera de ayer?", 2)):
+            with self.subTest(question):
+                result, *_ = self.run_v4(question, model_response("lap_detail", requested_metrics=["distance"]))
+                self.assertEqual(result.event["evaluation_trace"]["resolved_lap_index"], index)
+                self.assertIn(f"Vuelta {index}", result.answer)
+        self.assert_rejected("Dame la última vuelta de la carrera de ayer.",
+                             model_response("lap_detail", lap_index=1), "LAP_INDEX_ARGUMENT_MISMATCH")
+
+    def test_last_activity_is_not_a_last_lap(self):
+        result, *_ = self.run_v4("Dame la segunda vuelta de mi última carrera de ayer.",
+                                 model_response("lap_detail", lap_index=2))
+        self.assertIn("Vuelta 2", result.answer)
+
+    # Independent L11: sensor lap rankings are declared unavailable without a model call.
+    def test_sensor_lap_rankings_are_unavailable(self):
+        for question, word in (
+            ("¿Qué vuelta tuvo más potencia en la bici de ayer?", "potencia"),
+            ("¿Cuál fue el parcial de mayor potencia de la carrera de ayer?", "potencia"),
+            ("Dime la vuelta con menos pulso de la bici de ayer.", "pulso"),
+            ("¿En qué vuelta de la carrera de ayer tuve las pulsaciones más altas?", "pulso"),
+        ):
+            with self.subTest(question):
+                result, calls, fetched, provider = self.run_v4(question, model_response("fastest_lap"))
+                self.assertEqual(result.status, "capability_unavailable")
+                self.assertIn(word, result.answer)
+                self.assertEqual((calls, fetched, provider.calls), ([], [], 0))
+
+    def test_sensor_values_are_not_mistaken_for_rankings(self):
+        for question in ("¿Qué potencia máxima tuve en la vuelta 2 de la carrera de ayer?",
+                         "¿Cuál fue mi potencia máxima en la carrera de ayer?",
+                         "¿Qué potencia media tuve en la vuelta más rápida de la carrera de ayer?"):
+            with self.subTest(question):
+                self.assertIsNone(_sensor_lap_rank(question))
 
     # Evaluator trace stays out of production logs.
     def test_evaluation_trace_is_not_emitted_in_production_log(self):

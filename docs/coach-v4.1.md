@@ -62,6 +62,19 @@ Fallos de modelo, JSON, validación, endpoint o Garmin generan un código técni
 
 Se emite una línea JSON `coach_v4_execution` con ID técnico del trabajo, modelo/engine, ruta, decisión, herramientas, validación, llamadas, uso de caché por trabajo, tiempos, presupuesto y código de fallback. No registra pregunta, prompt, propietario, IDs de actividad, argumentos, métricas privadas ni respuestas Garmin. El ID de actividad se conserva únicamente en memoria y no se incluye en el evento.
 
+El evento en memoria contiene además `evaluation_trace` (salida del modelo, argumentos interpretados, argumentos derivados de la pregunta, argumentos validados y resultado de la validación). Solo lo consume el evaluador local, que sustituye el emisor; `_emit_coach_v4_event` lo filtra por lista blanca y nunca llega a los registros operativos, porque puede contener fragmentos de la pregunta.
+
+## Contrato de argumentos (revisión 16/12/2026)
+
+Cada argumento del modelo se compara con el valor que Python deriva de la pregunta; una discrepancia es un fallo técnico y recupera la respuesta V3. Las correcciones y su evidencia constan en [correcciones y reevaluación](coach-v41-correcciones-y-reevaluacion.md).
+
+- `requested_metrics`: vocabulario `distance`, `duration`, `speed`, `pace`, `avg_hr`, `max_hr`, `avg_power`, `max_power`, `normalized_power`; solo las métricas nombradas, igual para actividades y vueltas. Una petición genérica («detalle», «datos») no nombra métricas.
+- `lap_index`: solo con `lap_detail`; un ordinal de la actividad («la segunda carrera») no es un número de vuelta.
+- `activity_start_time`: hora de inicio literal (`HH:MM`); filtra las actividades del día de forma determinista. Una franja («por la mañana/tarde/noche») se extrae solo en Python (05–14, 14–21 y 21–05 h) y no forma parte de la fecha.
+- `include_all_durations`: con `lap_detail`, verdadero exactamente cuando se pide la duración.
+- `fastest_lap`/`slowest_lap` exigen una clasificación por velocidad en la pregunta; las clasificaciones por pulso responden como capacidad no disponible.
+- Si ninguna actividad del propietario autorizado corresponde, la respuesta lo indica expresamente sin consultar vueltas. Una métrica pedida y ausente se nombra; cero es un valor registrado y un valor no válido se declara como tal.
+
 ## Ollama y activación
 
 - Modelo inicial: `garmin-coach:9b` (Qwen 3.5 9.2B Q4_K_M). `COACH_V4_NUM_CTX` acepta `4096` o `8192`; valor inicial `8192`.

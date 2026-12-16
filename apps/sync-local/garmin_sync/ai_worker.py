@@ -45,7 +45,7 @@ if str(BOT_APP_DIR) not in sys.path:
     sys.path.insert(0, str(BOT_APP_DIR))
 
 from app.config import settings
-from app.delay_notices import parse_delay_notice_seconds
+from app.delay_notice_threshold import parse_delay_notice_seconds
 from app.response_timing import MADRID, UNKNOWN_VALIDITY_PREFIX, late_response_prefix
 
 try:

@@ -154,6 +154,21 @@ R --> DB
 - Actividades de otro deporte como `substituted`, solo con confirmación.
 - Resultado parcial cuando falte un componente.
 
+**Cierre de Stage 2b — 16/12/2026: CLOSED.** La línea base funcional de producción es `ed625d6e4032cee4a88b8a1b33da2fed0e493fdd`, integrada en `main` y desplegada satisfactoriamente en Railway. El deployment fue `5968be97-1f6a-4bd4-be88-ba8c174da531`. Están activos los flags `TRAINING_PLAN_COMPONENTS_ENABLED`, `TRAINING_PLAN_ACTIVITY_LINKS_ENABLED`, `TRAINING_PLAN_ACTIVITY_WRITES_ENABLED` y `WEB_WELLNESS_ENABLED`. El worker de IA y los sincronizadores quedaron operativos.
+
+Contraste de los criterios obligatorios aplicables a esta etapa:
+
+- Componentes deportivos ordenados y vínculo con FK: migración y pruebas de backfill, aislamiento y compatibilidad superadas. La migración conservó 5 planes, 42 sesiones, 7 vínculos, 14 revisiones y 14 registros de auditoría; creó 42 componentes y no dejó vínculos sin componente. Son recuentos del momento de la migración, no necesariamente los actuales.
+- Sustitución solo mediante confirmación, sesión partida, brick incompleto, orden y deshacer: cubiertos con datos sintéticos mediante pruebas de servicio, HTTP, componentes y validación integrada previa en navegador. También se comprobaron cobertura completa sin confirmación automática, confirmación explícita, rechazo de sustitución, reapertura y conflictos de revisión. La actividad multisport nativa queda fuera de alcance.
+- Garantías heredadas de vínculo, resultado, propietario, revisiones y auditoría: regresiones de Stage 2a y Stage 2b superadas, incluido el rechazo de revisiones obsoletas, planes históricos y funcionamiento con el flag de componentes apagado. Los contextos semanales nuevos conservan la captura original; los históricos no se reconstruyen con el plan actual.
+- La persona usuaria comunicó la validación directa en producción de consulta de su plan existente, registro y vinculación de actividades reales, guardado y persistencia tras recargar. Esta evidencia satisface la validación de escritura y persistencia de vínculos; no acredita sustituciones, bricks u otros flujos en producción.
+
+Las pruebas locales y sus límites constan en [validación local](2026-12-15-stage2b-validation.md) y el procedimiento de migración en [migración y reversión](2026-12-15-stage2b-migration.md). Las pruebas sintéticas posteriores y la validación de usuario complementan, sin modificar, el carácter histórico de ese registro local. Los criterios de edición y generación de planes de las etapas posteriores no son requisitos pendientes de Stage 2b.
+
+Antes del despliegue se restauró y verificó en PostgreSQL aislado el [backup cifrado](</Users/lloren27/Backups/garmin-coach/railway-stage2b-20261216-102440/postgres.dump.enc>), se ensayó la migración y se comprobó el timeout de bloqueos. El [registro de verificación](</Users/lloren27/Backups/garmin-coach/railway-stage2b-20261216-102440/verification.json>) documenta el resultado; SHA-256 del archivo cifrado: `3bb43f6ad87d0482282089ba3665058929bc006293f5af68b6b149850b6320cf`. Apagar el flag no hace compatible el backend anterior con el esquema migrado; una recuperación debe preservar datos y priorizar código compatible.
+
+Limitaciones no bloqueantes para revisar durante Coach V4.1: la creación de planes nuevos desde la web todavía no está disponible y el selector puede mostrar «Actual» para un plan finalizado. Los flujos no ejecutados en producción conservan únicamente su evidencia de validación previa. La valoración automática de sesiones con varios componentes declara evidencia insuficiente en vez de comparar el conjunto con un único tramo. No se inició Coach V4.1 como parte de este cierre.
+
 ### Stage 3: Editar sesiones y versionar
 
 - Editar sesiones futuras sin vínculo ni resultado.

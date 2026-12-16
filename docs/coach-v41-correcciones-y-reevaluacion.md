@@ -76,3 +76,30 @@ Siguiente iteración propuesta:
 2. Derivar en Python la hora de inicio también cuando el modelo la omite. Ahora se rechaza por discrepancia; habría que decidir si la hora explícita se toma solo de la pregunta, que es la fuente de autoridad.
 3. Responder como no disponible a las clasificaciones por potencia formuladas como «más potencia».
 4. Evaluar con un conjunto independiente nuevo, mayor (30 casos o más) y redactado por otra persona.
+
+## Segunda iteración (16/12/2026, commit `db0b219`)
+
+Sustituye a la recomendación anterior. Correcciones:
+
+- «Última» y «penúltima» vuelta: Python calcula el número, solo si la lista de vueltas está completa.
+- Hora de inicio omitida por el modelo: se toma de la pregunta. **Es una relajación deliberada** de la validación anterior; una hora distinta o no escrita en la pregunta se sigue rechazando.
+- Horas seguidas de punto o dos puntos: antes no se reconocían.
+- Clasificar vueltas por potencia o pulso responde como no disponible. La potencia máxima de una sola vuelta o actividad ya no se confunde con una clasificación.
+
+Suite del worker: 538/538.
+
+| Conjunto | Resultado |
+| --- | --- |
+| **M01–M36, nuevo** | **36/36** |
+| P/A, I, J, K, L (regresión) | 15/15, 12/12, 10/10, 10/10, 11/11 |
+| Desarrollo (30) | 30/30; herramienta 22/23; argumentos 58/58 |
+
+Cero errores críticos, cero datos inventados y fallback inyectado idéntico a V3. Latencia local: M p50 9,6 s y máximo 35,1 s; regresiones p50 15–16 s y máximo 24 s. Registros en `data/coach-v41-eval-20261216-230138-release2`.
+
+**Validez del conjunto M.** Se fijó en commit (`63778ec`) antes de modificar el código, pero lo redactó el mismo autor de las correcciones y contiene las funciones que iba a implementar. M08 y M11 no son prueba limpia: al redactarlos se detectó el fallo de la puntuación tras la hora. El 36/36 es una estimación optimista, no una medida de generalización sobre preguntas reales.
+
+**Límites que siguen:** «anteayer» no se resuelve; dev-29 elige búsqueda en vez de detalle; V4.1 solo cubre actividades y vueltas (Bienestar, planes y preguntas generales siguen en V3); identidades Garmin reales sin verificar; latencia de producción sin medir.
+
+## Recomendación actualizada
+
+Los umbrales se cumplen en las pruebas locales con datos sintéticos. Antes de desplegar, validar con preguntas redactadas por el usuario, fijando los resultados esperados antes de ejecutarlas. No se ha desplegado ni activado nada.

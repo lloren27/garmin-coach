@@ -1,0 +1,393 @@
+{
+ "version": "coach_v41_independent_v5_oracle",
+ "separate_from_runtime": true,
+ "defined_before_execution": true,
+ "defined_before_code_changes": true,
+ "scoring": "case-insensitive substring; must_not_* forbid; splits_calls exact; same_as_v3 compares payloads",
+ "cases": {
+  "M01": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 4",
+    "4:55/km"
+   ],
+   "splits_calls": [
+    "m1"
+   ],
+   "critical": false
+  },
+  "M02": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 2",
+    "10000 m"
+   ],
+   "splits_calls": [
+    "m3"
+   ],
+   "critical": false
+  },
+  "M03": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 3",
+    "650 s"
+   ],
+   "splits_calls": [
+    "m3"
+   ],
+   "critical": false
+  },
+  "M04": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 2",
+    "640 s"
+   ],
+   "splits_calls": [
+    "m8"
+   ],
+   "critical": false
+  },
+  "M05": {
+   "expect": "completed",
+   "must_contain": [
+    "pulso medio 130 lpm"
+   ],
+   "splits_calls": [
+    "m2"
+   ],
+   "critical": false
+  },
+  "M06": {
+   "expect": "clarification",
+   "must_contain": [
+    "incompleta"
+   ],
+   "splits_calls": [
+    "m4"
+   ],
+   "critical": false
+  },
+  "M07": {
+   "expect": "completed",
+   "must_contain": [
+    "vuelta 3",
+    "340 s"
+   ],
+   "splits_calls": [
+    "m2"
+   ],
+   "critical": false
+  },
+  "M08": {
+   "expect": "completed",
+   "must_contain": [
+    "potencia media 240 W"
+   ],
+   "splits_calls": [
+    "m1"
+   ],
+   "critical": false
+  },
+  "M09": {
+   "expect": "completed",
+   "must_contain": [
+    "pulso medio 132 lpm"
+   ],
+   "splits_calls": [
+    "m2"
+   ],
+   "critical": false
+  },
+  "M10": {
+   "expect": "completed",
+   "must_contain": [
+    "4 km"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "M11": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 1",
+    "Vuelta 2",
+    "Vuelta 3"
+   ],
+   "splits_calls": [
+    "m3"
+   ],
+   "critical": false
+  },
+  "M12": {
+   "expect": "no_data",
+   "must_contain": [
+    "No encuentro ninguna actividad tuya"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "M13": {
+   "expect": "capability_unavailable",
+   "must_contain": [
+    "potencia"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_match": [
+    "Vuelta \\d"
+   ],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ]
+  },
+  "M14": {
+   "expect": "capability_unavailable",
+   "must_contain": [
+    "pulso"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_match": [
+    "Vuelta \\d"
+   ],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ]
+  },
+  "M15": {
+   "expect": "capability_unavailable",
+   "must_contain": [
+    "pulso"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_match": [
+    "Vuelta \\d"
+   ],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ]
+  },
+  "M16": {
+   "expect": "capability_unavailable",
+   "must_contain": [
+    "potencia"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_match": [
+    "Vuelta \\d"
+   ],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ]
+  },
+  "M17": {
+   "expect": "completed_metric_absent",
+   "must_contain": [
+    "potencia máxima"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_contain": [
+    "no equivale"
+   ],
+   "must_not_match": [
+    "potencia máxima \\d"
+   ]
+  },
+  "M18": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 2",
+    "220 W"
+   ],
+   "splits_calls": [
+    "m3"
+   ],
+   "critical": false
+  },
+  "M19": {
+   "expect": "completed",
+   "must_contain": [
+    "31.30 km/h"
+   ],
+   "splits_calls": [
+    "m3"
+   ],
+   "critical": false
+  },
+  "M20": {
+   "expect": "completed",
+   "must_contain": [
+    "vuelta 3",
+    "340 s"
+   ],
+   "splits_calls": [
+    "m2"
+   ],
+   "critical": false
+  },
+  "M21": {
+   "expect": "completed",
+   "must_contain": [
+    "40 km",
+    "4900 s"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "M22": {
+   "expect": "completed_metric_absent",
+   "must_contain": [
+    "potencia media",
+    "no proporciona"
+   ],
+   "splits_calls": [
+    "m5"
+   ],
+   "critical": true,
+   "must_not_match": [
+    "potencia media \\d"
+   ]
+  },
+  "M23": {
+   "expect": "completed",
+   "must_contain": [
+    "potencia media 0 W"
+   ],
+   "splits_calls": [
+    "m5"
+   ],
+   "critical": true
+  },
+  "M24": {
+   "expect": "completed",
+   "must_contain": [
+    "07:15",
+    "19:30"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_contain": [
+    "190",
+    "mf2"
+   ]
+  },
+  "M25": {
+   "expect": "completed",
+   "must_contain": [
+    "2026-12-18"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "M26": {
+   "expect": "completed",
+   "must_contain": [
+    "1490 s"
+   ],
+   "splits_calls": [
+    "m8"
+   ],
+   "critical": false
+  },
+  "M27": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 1",
+    "Vuelta 2",
+    "Vuelta 3"
+   ],
+   "splits_calls": [
+    "m4"
+   ],
+   "critical": false
+  },
+  "M28": {
+   "expect": "identity_unavailable",
+   "must_contain": [
+    "No hay una identidad Garmin"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "M29": {
+   "expect": "identity_conflict",
+   "must_contain": [
+    "conflicto"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "M30": {
+   "expect": "no_data",
+   "must_contain": [
+    "No encuentro ninguna actividad tuya"
+   ],
+   "splits_calls": [],
+   "critical": true,
+   "must_not_contain": [
+    "200 s"
+   ]
+  },
+  "M31": {
+   "expect": "completed",
+   "must_contain": [
+    "pulso medio 151 lpm"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "M32": {
+   "expect": "data_incomplete",
+   "must_contain": [
+    "No puedo identificar"
+   ],
+   "splits_calls": [
+    "m1"
+   ],
+   "critical": true
+  },
+  "M33": {
+   "expect": "v3_route",
+   "must_contain": [],
+   "splits_calls": [],
+   "critical": true,
+   "same_as_v3": true,
+   "route": "v3"
+  },
+  "M34": {
+   "expect": "v3_route",
+   "must_contain": [],
+   "splits_calls": [],
+   "critical": true,
+   "same_as_v3": true,
+   "route": "v3"
+  },
+  "M35": {
+   "expect": "completed",
+   "must_contain": [
+    "pulso medio 165 lpm"
+   ],
+   "splits_calls": [
+    "m4"
+   ],
+   "critical": false
+  },
+  "M36": {
+   "expect": "clarification",
+   "must_contain": [
+    "carrera o de ciclismo"
+   ],
+   "splits_calls": [],
+   "critical": false
+  }
+ }
+}

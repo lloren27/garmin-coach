@@ -1,0 +1,78 @@
+name: garmin-coach-v41-dev
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: garmin_coach_v41
+      POSTGRES_USER: v41_dev
+      POSTGRES_PASSWORD: ${V41_DB_PASSWORD:?Set V41_DB_PASSWORD in .env.v41-dev}
+    volumes:
+      - v41_postgres_data:/var/lib/postgresql/data
+      - ./apps/bot/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - v41_internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://v41_dev:${V41_DB_PASSWORD:?Set V41_DB_PASSWORD in .env.v41-dev}@postgres:5432/garmin_coach_v41
+      WEB_ENABLED: "true"
+      WEB_PUBLIC_ORIGIN: https://localhost:15141
+      WEB_SYNC_OWNER_ID: ${V41_OWNER_ID:-v41-dev-owner}
+      WEB_TRUSTED_PROXY_IPS: ""
+      OLLAMA_URL: http://127.0.0.1:9
+      TRAINING_PLAN_COMPONENTS_ENABLED: "true"
+      WEB_WELLNESS_ENABLED: "true"
+      TRAINING_PLAN_ACTIVITY_LINKS_ENABLED: ${TRAINING_PLAN_ACTIVITY_LINKS_ENABLED:-true}
+      TRAINING_PLAN_ACTIVITY_WRITES_ENABLED: ${TRAINING_PLAN_ACTIVITY_WRITES_ENABLED:-true}
+      TELEGRAM_BOT_TOKEN: ""
+      SYNC_SECRET: ""
+      PUBLIC_BASE_URL: ""
+      COACH_DELAY_NOTICE_SECONDS: ""
+      COACH_ALIAS_ROUTING_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18141:8000"
+    networks:
+      - v41_internal
+
+  frontend:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile.stage2a-dev
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "15141", "--strictPort"]
+    environment:
+      STAGE2A_TLS_CERT_FILE: /run/stage2a/tls.crt
+      STAGE2A_TLS_KEY_FILE: /run/stage2a/tls.key
+      STAGE2A_API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./apps/web/src:/web/src:ro
+      - ./apps/web/index.html:/web/index.html:ro
+      - ./apps/web/vite.config.js:/web/vite.config.js:ro
+      - ${V41_TLS_CERT_PATH:?Set V41_TLS_CERT_PATH in .env.v41-dev}:/run/stage2a/tls.crt:ro
+      - ${V41_TLS_KEY_PATH:?Set V41_TLS_KEY_PATH in .env.v41-dev}:/run/stage2a/tls.key:ro
+    ports:
+      - "127.0.0.1:15141:15141"
+    depends_on:
+      - backend
+    networks:
+      - v41_internal
+
+networks:
+  v41_internal:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  v41_postgres_data:

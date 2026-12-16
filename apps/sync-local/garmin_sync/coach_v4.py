@@ -113,7 +113,17 @@ def _has_exact_expression(question: str, expression: str) -> bool:
     ) is not None
 
 
+_RAW_PART_OF_DAY_PATTERN = re.compile(
+    r"\b(?:por|de|en|durante|a)\s+la\s+(?:mañana|manana|tarde|noche)\b", re.IGNORECASE,
+)
+
+
 def _resolve_literal_dates(expression: str, now: datetime) -> list[date]:
+    # A part of day ("de la mañana") qualifies the activity, not the date: without this,
+    # "mañana" would also be read as tomorrow.
+    expression = " ".join(_RAW_PART_OF_DAY_PATTERN.sub(" ", expression).split())
+    if not expression:
+        raise InvalidDateError("temporal expression has no date")
     candidates = [expression]
     candidate = expression
     for _ in range(3):
@@ -274,6 +284,13 @@ def is_v4_eligible(question: str) -> bool:
     normalized = _normalize(question)
     if re.search(r"\b(?:plan(?:es)?|semana de entrenamientos?|recomiend|que entreno|cambia|modifica)\b", normalized):
         return False
+    # Explicit listing requests over plural activity nouns ("busca mis carreras ...").
+    if re.search(
+        r"\b(?:busca|buscar|lista|listar|muestra|muestrame|ensename|enumera)\b.{0,40}"
+        r"\b(?:carreras|salidas|rodajes|entrenamientos|sesiones)\b",
+        normalized,
+    ):
+        return True
     return bool(re.search(
         r"\b(?:parcial(?:es)?|vuelta(?:s)?|lap(?:s)?|split(?:s)?|ritmos?|pace|km|kilometros?|distancias?|"
         r"duracion(?:es)?|pulso|frecuencia cardiaca|potencia|velocidad(?:es)?|actividad(?:es)?|"

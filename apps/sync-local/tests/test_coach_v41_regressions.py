@@ -250,6 +250,32 @@ class V41RegressionTests(unittest.TestCase):
                 self.assertTrue(is_v4_eligible(question))
         self.assertFalse(is_v4_eligible("Cambia el plan de actividades de esta semana."))
 
+    # Independent J04: a part of day inside temporal_expression must not add tomorrow.
+    def test_part_of_day_in_temporal_expression_keeps_the_date(self):
+        morning = {**candidate("activity-run-synthetic-001"), "started_at": "2026-12-14T07:10:00+01:00"}
+        evening = {**candidate("activity-run-evening"), "started_at": "2026-12-14T19:45:00+01:00"}
+        question = "Dime el ritmo de la vuelta 2 de la carrera de ayer de la mañana."
+        result, _calls, fetched, provider = self.run_v4(question, model_response(
+            "lap_detail", temporal_expression="ayer de la mañana", lap_index=2, requested_metrics=["pace"],
+        ), activities=[evening, morning])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(fetched[0][:2], (NOW.date().replace(day=14), NOW.date()))
+        self.assertEqual(provider.activity["activity_ref"], "activity-run-synthetic-001")
+
+    def test_part_of_day_alone_is_not_a_date(self):
+        result, _calls, fetched, _provider = self.run_v4(
+            "¿Cuál fue la vuelta más rápida de la carrera de la mañana?",
+            model_response(temporal_expression="de la mañana"))
+        self.assertEqual(result.status, "clarification")
+        self.assertEqual(fetched, [])
+
+    # Independent J09: plural listing requests without "actividades".
+    def test_plural_listing_requests_are_eligible_but_general_questions_are_not(self):
+        self.assertTrue(is_v4_eligible("Busca mis carreras del 6 de diciembre."))
+        self.assertTrue(is_v4_eligible("Muéstrame las salidas de bici de la semana pasada."))
+        self.assertFalse(is_v4_eligible("¿Cómo fue mi carrera de ayer?"))
+        self.assertFalse(is_v4_eligible("¿Qué tal van mis carreras esta semana?"))
+
     # Evaluator trace stays out of production logs.
     def test_evaluation_trace_is_not_emitted_in_production_log(self):
         result, *_ = self.run_v4("¿Cuál fue la vuelta más rápida de carrera ayer?", model_response())

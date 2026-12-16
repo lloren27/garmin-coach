@@ -41,7 +41,8 @@ ToolName = Literal[
     "slowest_lap", "lap_detail", "garmin_best_by_distance",
 ]
 RequestedMetric = Literal[
-    "distance", "duration", "avg_hr", "max_hr", "avg_power", "max_power", "normalized_power",
+    "distance", "duration", "speed", "pace",
+    "avg_hr", "max_hr", "avg_power", "max_power", "normalized_power",
 ]
 
 
@@ -53,6 +54,7 @@ class V4ToolCall(BaseModel):
     sport: Literal["running", "cycling"] | None
     activity_ref: str | None = Field(max_length=80)
     lap_index: int | None = Field(ge=1, le=999)
+    activity_start_time: str | None = Field(default=None, max_length=8)
     distance_m: int | None = Field(ge=100, le=100000)
     include_incomplete: bool
     include_all_durations: bool
@@ -143,9 +145,42 @@ def _sport_from_question(normalized_question: str) -> str | None:
     return "running" if running else "cycling"
 
 
+_CLOCK_PATTERN = re.compile(r"(?<![\w:])([01]?\d|2[0-3])[:h]([0-5]\d)(?![\w:])")
+_SPOKEN_HOUR_PATTERN = re.compile(
+    r"\b(?:a|de|desde)\s+las?\s+([01]?\d|2[0-3])(?:\s*(?:h|horas))?(?![\w:.])"
+)
+
+
+def _start_times_from_question(normalized_question: str) -> set[str]:
+    """Literal activity start times written in the question, as HH:MM."""
+    times = {f"{int(h):02d}:{m}" for h, m in _CLOCK_PATTERN.findall(normalized_question)}
+    without_clock = _CLOCK_PATTERN.sub(" ", normalized_question)
+    times.update(f"{int(h):02d}:00" for h in _SPOKEN_HOUR_PATTERN.findall(without_clock))
+    return times
+
+
+def _normalize_model_time(value: str) -> str | None:
+    match = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)(?::00)?\s*", value)
+    return f"{int(match.group(1)):02d}:{match.group(2)}" if match else None
+
+
+def _local_start_time(activity: dict[str, Any]) -> str | None:
+    raw = activity.get("started_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        started = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        return None
+    return started.astimezone(ZoneInfo("Europe/Madrid")).strftime("%H:%M")
+
+
 def _lap_index_from_question(normalized_question: str, temporal_expression: str) -> int | None:
     date_phrase = _normalize(temporal_expression)
     question_without_date = re.sub(re.escape(date_phrase), " ", normalized_question, count=1)
+    question_without_date = _SPOKEN_HOUR_PATTERN.sub(" ", _CLOCK_PATTERN.sub(" ", question_without_date))
     ordinal = {
         "primera": 1, "primer": 1, "segunda": 2, "segundo": 2,
         "tercera": 3, "tercer": 3, "cuarta": 4, "cuarto": 4,
@@ -220,9 +255,9 @@ def is_v4_eligible(question: str) -> bool:
     if re.search(r"\b(?:plan(?:es)?|semana de entrenamientos?|recomiend|que entreno|cambia|modifica)\b", normalized):
         return False
     return bool(re.search(
-        r"\b(?:parcial(?:es)?|vuelta(?:s)?|lap(?:s)?|split(?:s)?|ritmo|pace|km|kilometros?|distancia|"
-        r"duracion|pulso|frecuencia cardiaca|potencia|velocidad|actividad|salida|tramo|segmento|"
-        r"continuo|mejor marca)\b",
+        r"\b(?:parcial(?:es)?|vuelta(?:s)?|lap(?:s)?|split(?:s)?|ritmos?|pace|km|kilometros?|distancias?|"
+        r"duracion(?:es)?|pulso|frecuencia cardiaca|potencia|velocidad(?:es)?|actividad(?:es)?|"
+        r"salidas?|tramos?|segmentos?|continuo|mejor marca)\b",
         normalized,
     ))
 
@@ -322,8 +357,12 @@ def _render_activity_options(activities: list[dict[str, Any]]) -> str:
 def _requested_metric_mentions(question: str) -> set[str]:
     normalized = _normalize(question)
     patterns = {
-        "distance": r"\b(?:distancia|distance|kilometros?|km)\b",
-        "duration": r"\b(?:duracion|tiempo total|duration)\b",
+        # A bare "km" names a unit (pace per km, best 5 km), not a request for distance.
+        "distance": (r"\b(?:distancia|distance|longitud)\b|\bcuant[oa]s?\s+(?:km|kilometros?|metros)\b"
+                     r"|\bcuanto\s+(?:mid(?:io|e)|recorri)\b"),
+        "duration": (r"\b(?:duracion|tiempo total|duration)\b|\bcuanto\s+(?:duro|dure|tarde|tiempo)\b"),
+        "speed": r"\bvelocidad(?:es)?\b|\bspeed\b",
+        "pace": r"\britmos?\b|\bpace\b",
         "max_hr": r"\b(?:pulso|frecuencia cardiaca|fc)\s+(?:maxim[oa]|mas alto|mas elevada)\b",
         "avg_hr": r"\b(?:pulso|frecuencia cardiaca|fc)\s+(?:medio|promedio|media)\b",
         "avg_power": r"\bpotencia\s+(?:media|promedio)\b",
@@ -333,31 +372,63 @@ def _requested_metric_mentions(question: str) -> set[str]:
     return {metric for metric, pattern in patterns.items() if re.search(pattern, normalized)}
 
 
+_METRIC_LABELS = {
+    "distance": "distancia", "duration": "duración", "speed": "velocidad media", "pace": "ritmo medio",
+    "avg_hr": "pulso medio", "max_hr": "pulso máximo", "avg_power": "potencia media",
+    "max_power": "potencia máxima", "normalized_power": "potencia normalizada",
+}
+_METRIC_ORDER = tuple(_METRIC_LABELS)
+
+
 def _format_detail(activity: dict[str, Any], metrics: set[str]) -> str:
     summary = activity.get("summary") if isinstance(activity.get("summary"), dict) else {}
-    labels = {
-        "avg_hr": ("pulso medio", "avg_hr", "lpm"),
-        "max_hr": ("pulso máximo", "max_hr", "lpm"),
-        "avg_power": ("potencia media", "avg_power", "W"),
-        "max_power": ("potencia máxima", "max_power", "W"),
-        "normalized_power": ("potencia normalizada", "normalized_power", "W"),
+    fields = {
+        "avg_hr": ("avg_hr", "lpm"), "max_hr": ("max_hr", "lpm"), "avg_power": ("avg_power", "W"),
+        "max_power": ("max_power", "W"), "normalized_power": ("normalized_power", "W"),
     }
+    distance_km = summary.get("distance_km")
+    duration_s = summary.get("duration_s")
     values = []
-    if not metrics or "distance" in metrics:
-        if summary.get("distance_km") is not None:
-            values.append(f"{summary['distance_km']} km")
-    if not metrics or "duration" in metrics:
-        if summary.get("duration_s") is not None:
-            values.append(f"{summary['duration_s']} s")
-    for metric in sorted(metrics):
-        label = labels.get(metric)
-        if label and summary.get(label[1]) is not None:
-            values.append(f"{label[0]} {summary[label[1]]} {label[2]}")
-        elif label:
-            values.append(f"{label[0]} no disponible en el registro")
-    if not values:
+    missing = []
+    for metric in (_METRIC_ORDER if metrics else ("distance", "duration")):
+        if metrics and metric not in metrics:
+            continue
+        label = _METRIC_LABELS[metric]
+        if metric == "distance":
+            if distance_km is not None:
+                values.append(f"{distance_km:g} km")
+            elif metrics:
+                missing.append(label)
+        elif metric == "duration":
+            if duration_s is not None:
+                values.append(f"{duration_s:g} s")
+            elif metrics:
+                missing.append(label)
+        elif metric in {"speed", "pace"}:
+            if distance_km is None or duration_s is None or distance_km <= 0 or duration_s <= 0:
+                missing.append(label)
+            elif metric == "speed":
+                values.append(f"{label} {distance_km / (duration_s / 3600):.2f} km/h (calculada a partir de distancia y duración)")
+            else:
+                values.append(f"{label} {_pace_from_speed(distance_km * 1000 / duration_s)} (calculado a partir de distancia y duración)")
+        else:
+            key, unit = fields[metric]
+            if summary.get(key) is not None:
+                values.append(f"{label} {summary[key]:g} {unit}")
+            else:
+                missing.append(label)
+    sentences = []
+    if values:
+        sentences.append(f"Actividad {activity.get('sport')} del {activity.get('date')}: " + ", ".join(values) + ".")
+    if missing:
+        sentences.append(
+            "No disponible en el registro de esta actividad: " + ", ".join(missing) + "."
+            if values else
+            f"La actividad {activity.get('sport')} del {activity.get('date')} no tiene registrado: " + ", ".join(missing) + "."
+        )
+    if not sentences:
         return "No hay métricas básicas válidas disponibles para esa actividad."
-    return f"Actividad {activity.get('sport')} del {activity.get('date')}: " + ", ".join(values) + "."
+    return " ".join(sentences)
 
 
 def _integrity_reason(result: dict[str, Any]) -> str:
@@ -375,6 +446,55 @@ def _pace_from_speed(speed_mps: float) -> str:
     total_seconds = int(round(1000 / speed_mps))
     minutes, seconds = divmod(total_seconds, 60)
     return f"{minutes}:{seconds:02d}/km"
+
+
+_LAP_METRIC_FIELDS = {
+    "avg_hr": ("heart_rate_bpm", "lpm"), "max_hr": ("max_heart_rate_bpm", "lpm"),
+    "avg_power": ("power_w", "W"), "max_power": ("max_power_w", "W"),
+    "normalized_power": ("normalized_power_w", "W"),
+}
+
+
+def _absent_lap_metric(lap: dict[str, Any], label: str, field: str) -> str:
+    status = (lap.get("metric_status") or {}).get(field, "not_reported")
+    if status == "invalid":
+        return f"{label}: Garmin envía un valor no válido para esta vuelta y no lo utilizo"
+    return f"{label}: Garmin no proporciona este dato para esta vuelta"
+
+
+def _lap_metric_statements(lap: dict[str, Any], metrics: set[str]) -> list[str]:
+    """One explicit statement per requested metric, including absent ones."""
+    statements = []
+    for metric in _METRIC_ORDER:
+        if metric not in metrics:
+            continue
+        label = _METRIC_LABELS[metric]
+        if metric == "distance":
+            value = lap.get("distance_m")
+            statements.append(f"{label} {value:g} m" if value is not None else _absent_lap_metric(lap, label, "distance_m"))
+        elif metric == "duration":
+            durations = [
+                f"{name} {lap[field]:g} s" for field, name in (
+                    ("duration_s", "duration"), ("movingDuration_s", "movingDuration"),
+                    ("elapsedDuration_s", "elapsedDuration"),
+                ) if lap.get(field) is not None
+            ]
+            statements.append(f"{label}: " + ", ".join(durations) if durations else _absent_lap_metric(lap, label, "duration_s"))
+        elif metric in {"speed", "pace"}:
+            calculated = lap.get("calculated_speed_mps")
+            garmin = lap.get("average_speed_mps")
+            render = (lambda v: f"{v * 3.6:.2f} km/h") if metric == "speed" else _pace_from_speed
+            parts = []
+            if calculated is not None and calculated > 0:
+                parts.append(f"{render(calculated)} calculado a partir de distancia y duración")
+            if garmin is not None and garmin > 0:
+                parts.append(f"{render(garmin)} según Garmin")
+            statements.append(f"{label} " + "; ".join(parts) if parts else _absent_lap_metric(lap, label, "average_speed_mps"))
+        else:
+            field, unit = _LAP_METRIC_FIELDS[metric]
+            value = lap.get(field)
+            statements.append(f"{label} {value:g} {unit}" if value is not None else _absent_lap_metric(lap, label, field))
+    return statements
 
 
 def _lap_summary(
@@ -417,6 +537,8 @@ def _lap_summary(
         value = lap.get(metric)
         if value is not None:
             parts.append(f"{label} {value:g} {unit}")
+        elif requested_metrics:
+            parts.append(_absent_lap_metric(lap, label, metric))
     completeness = lap.get("completeness", "indeterminate")
     if lap.get("candidate_incomplete"):
         completeness = "indeterminada; posible vuelta incompleta"
@@ -436,7 +558,8 @@ def _format_tool_result(
             f"{item['date']} {item.get('started_at') or '(hora desconocida)'}: "
             + _format_detail(item, set(call.requested_metrics)) for item in activities
         ), "completed"
-    assert selected is not None
+    if selected is None:
+        return "No encuentro una actividad que corresponda a la consulta.", "no_data"
     if call.tool == "activity_detail":
         return _format_detail(selected, set(call.requested_metrics)), "completed"
     if normalized is None:
@@ -469,11 +592,16 @@ def _format_tool_result(
             return "La vuelta podría estar incompleta, pero el proveedor no lo confirma; confirma si quieres consultarla.", "clarification"
         if lap.get("distance_m") is None or lap["distance_m"] <= 0:
             return "La vuelta existe, pero su distancia no es válida para informar métricas.", "data_incomplete"
-        return _lap_summary(
+        statements = _lap_metric_statements(lap, set(call.requested_metrics))
+        summary = _lap_summary(
             lap, selected["sport"],
             include_all_durations=call.include_all_durations or lap.get("duration_basis") is None,
-            requested_metrics=set(call.requested_metrics),
-        ), "completed"
+            requested_metrics=set() if statements else set(call.requested_metrics),
+        )
+        if statements:
+            lead = f"Vuelta {lap.get('lap_index')} — " + "; ".join(statements) + "."
+            return lead + " Detalle registrado: " + summary, "completed"
+        return summary, "completed"
 
     if call.tool == "list_laps":
         if not normalized["integrity"]["verified"]:
@@ -503,9 +631,37 @@ def _format_tool_result(
     if lap is None:
         return "No puedo identificar la vuelta clasificada en el conjunto recibido.", "data_incomplete"
     label = "más rápida" if call.tool == "fastest_lap" else "más lenta"
+    statements = _lap_metric_statements(lap, set(call.requested_metrics))
+    if statements:
+        lap_summary = _lap_summary(lap, selected["sport"], requested_metrics=set())
+        return (f"La vuelta {ranking[key]} es la {label} entre las vueltas completas verificadas — "
+                + "; ".join(statements) + ". " + lap_summary), "completed"
     return f"La vuelta {ranking[key]} es la {label} entre las vueltas completas verificadas. " + _lap_summary(
         lap, selected["sport"], requested_metrics=set(call.requested_metrics),
     ), "completed"
+
+
+_SPORT_TEXT = {"running": "carrera", "cycling": "ciclismo"}
+
+
+def _period_text(start: date, end_exclusive: date) -> str:
+    last = end_exclusive - timedelta(days=1)
+    if last == start:
+        return f"el {start.strftime('%d/%m/%Y')}"
+    return f"entre el {start.strftime('%d/%m/%Y')} y el {last.strftime('%d/%m/%Y')}"
+
+
+def _no_activity_answer(tool: str | None, sport: str, period: str, start_time: str | None) -> str:
+    sport_text = _SPORT_TEXT.get(sport, sport)
+    time_text = f" que empezara a las {start_time}" if start_time else ""
+    base = f"No encuentro ninguna actividad tuya de {sport_text}{time_text} {period}"
+    if tool in {"fastest_lap", "slowest_lap", "list_laps", "lap_detail"}:
+        return base + ", así que no puedo consultar sus vueltas."
+    if tool == "garmin_best_by_distance":
+        return base + ", así que no puedo consultar su mejor marca por distancia."
+    if tool == "activity_detail":
+        return base + ", así que no puedo darte sus datos."
+    return base + "."
 
 
 def _garmin_error_code(exc: Exception) -> str:
@@ -530,7 +686,15 @@ def _garmin_error_code(exc: Exception) -> str:
     return "GARMIN_PROVIDER_ERROR"
 
 
-def _validate_call(question: str, call: V4ToolCall, event: dict[str, Any]) -> tuple[date, date, str]:
+def _validate_call(
+    question: str, call: V4ToolCall, event: dict[str, Any],
+) -> tuple[date, date, str, str | None]:
+    """Compare every model argument with the value Python derives from the question.
+
+    The derived values are recorded in ``evaluation_trace``; production logging
+    filters that key out because it may contain fragments of the question.
+    """
+    derived = event.setdefault("evaluation_trace", {}).setdefault("derived_from_question", {})
     if call.tool is None:
         normalized_question = _normalize(question)
         if call.temporal_expression is None:
@@ -545,6 +709,7 @@ def _validate_call(question: str, call: V4ToolCall, event: dict[str, Any]) -> tu
         raise V4Failure("UNTRUSTED_ACTIVITY_REFERENCE", event)
     normalized_question = _normalize(question)
     sport = _sport_from_question(normalized_question)
+    derived["sport"] = sport
     if sport is None:
         raise _UserClarification("¿Te refieres a una actividad de carrera o de ciclismo?", "sport")
     if call.sport is not None and call.sport != sport:
@@ -564,14 +729,29 @@ def _validate_call(question: str, call: V4ToolCall, event: dict[str, Any]) -> tu
         raise _UserClarification("Indica un único día o un periodo continuo de fechas.", "date")
     if (ordered[-1] - ordered[0]).days + 1 > V4_MAX_DATE_RANGE_DAYS:
         raise _UserClarification("El periodo es demasiado amplio. Indica un intervalo de hasta 31 días.", "date")
+    derived["dates"] = [ordered[0].isoformat(), ordered[-1].isoformat()]
     if call.tool == "lap_detail":
         requested_index = _lap_index_from_question(normalized_question, call.temporal_expression)
+        derived["lap_index"] = requested_index
         if requested_index is None:
             raise _UserClarification("¿Qué número de vuelta quieres consultar?", "activity")
         if call.lap_index != requested_index:
             raise V4Failure("LAP_INDEX_ARGUMENT_MISMATCH", event)
     elif call.lap_index is not None:
+        derived["lap_index"] = None
         raise V4Failure("UNEXPECTED_LAP_INDEX", event)
+    start_times = _start_times_from_question(normalized_question)
+    derived["activity_start_time"] = sorted(start_times)
+    if len(start_times) > 1:
+        raise _UserClarification("Indica una sola hora de inicio para elegir la actividad.", "activity")
+    expected_start_time = next(iter(start_times), None)
+    model_start_time = None
+    if call.activity_start_time is not None:
+        model_start_time = _normalize_model_time(call.activity_start_time)
+        if model_start_time is None:
+            raise V4Failure("START_TIME_ARGUMENT_INVALID", event)
+    if model_start_time != expected_start_time:
+        raise V4Failure("START_TIME_ARGUMENT_MISMATCH", event)
     if call.tool == "garmin_best_by_distance":
         matches = re.findall(
             r"\b(\d+(?:[.,]\d+)?)\s*(kilometros?|km|millas?|mi|m)\b", normalized_question,
@@ -583,6 +763,7 @@ def _validate_call(question: str, call: V4ToolCall, event: dict[str, Any]) -> tu
         distance_m = round(value * 1000) if unit in {"km", "kilometro", "kilometros"} else (
             round(value * 1609.344) if unit in {"mi", "milla", "millas"} else round(value)
         )
+        derived["distance_m"] = distance_m
         if call.distance_m != distance_m:
             raise V4Failure("DISTANCE_ARGUMENT_MISMATCH", event)
     elif call.distance_m is not None:
@@ -607,10 +788,12 @@ def _validate_call(question: str, call: V4ToolCall, event: dict[str, Any]) -> tu
     if call.tool == "garmin_best_by_distance":
         mentioned_metrics.discard("distance")
         mentioned_metrics.discard("duration")
+    derived["requested_metrics"] = sorted(mentioned_metrics)
+    derived["include_all_durations_required"] = call.tool == "lap_detail" and duration_detail_requested
     if (len(call.requested_metrics) != len(set(call.requested_metrics))
             or set(call.requested_metrics) != mentioned_metrics):
         raise V4Failure("METRIC_ARGUMENT_MISMATCH", event)
-    return ordered[0], ordered[-1] + timedelta(days=1), sport
+    return ordered[0], ordered[-1] + timedelta(days=1), sport, expected_start_time
 
 
 class _UserClarification(Exception):
@@ -738,49 +921,89 @@ def run_coach_v4(
         system_prompt = (
             "Eres un intérprete de consultas de actividades deportivas. Responde únicamente con el JSON del esquema. "
             "No contestes con texto libre; selecciona solo una herramienta registrada. "
-            "Extrae temporal_expression literalmente de la pregunta; nunca conviertas fechas a ISO ni inventes años. "
-            "No resuelvas sport por tu cuenta: deja sport=null; Python lo deriva solo de deporte escrito explícitamente. "
-            "activity_ref debe ser null en esta fase. "
-            "No escribas propietario ni ID Garmin. Usa requested_metrics=[] salvo que el usuario nombre métricas concretas; una lista de vueltas no implica pedir pulso o potencia. "
-            "Reglas: vuelta más rápida/lenta -> fastest_lap/slowest_lap; número de vuelta -> lap_detail; listar vueltas -> list_laps; "
-            "métricas básicas de la actividad -> activity_detail; fastestSplit o mejor marca Garmin por distancia -> garmin_best_by_distance. "
-            "Ejemplo: 'vuelta más rápida de carrera ayer' -> fastest_lap y temporal_expression='ayer'. "
-            "Ejemplo: 'primera vuelta de bici el 14 de diciembre' -> lap_detail, lap_index=1. "
-            "Ejemplo: 'pulso promedio de carrera ayer' -> activity_detail, requested_metrics=['avg_hr']. "
-            "Ejemplo: 'duración de actividad ciclista ayer' -> activity_detail, requested_metrics=['duration']. "
-            "Ejemplo: 'pulso máximo de la bici el 14 de diciembre' -> activity_detail con requested_metrics=['max_hr']. "
-            "Elige la expresión de fecha más corta que aparezca literalmente; no incluyas conectores como 'durante' y no escribas fechas ISO. "
-            "include_incomplete e include_all_durations son false salvo que se pidan expresamente. "
-            "Para consultar fastestSplit_*, elige garmin_best_by_distance y distancia en metros; no lo confundas con una vuelta. "
-            "Activa include_all_durations si se solicita cualquiera de las duraciones; Python devolverá duration, movingDuration y elapsedDuration por separado. "
-            "Devuelve tool=null cuando la petición no tenga una herramienta compatible; Python determinará qué aclaración falta."
+            "Herramientas: vuelta más rápida/lenta -> fastest_lap/slowest_lap; una vuelta concreta por su número u ordinal -> lap_detail; "
+            "listar o enumerar vueltas -> list_laps; buscar o listar actividades -> search_activities; "
+            "datos o métricas de una actividad completa -> activity_detail; fastestSplit o mejor marca Garmin por distancia -> garmin_best_by_distance. "
+            "Devuelve tool=null cuando la petición no tenga una herramienta compatible; Python determinará qué aclaración falta.\n"
+            "Reglas por campo:\n"
+            "- temporal_expression: copia literal de la fecha o periodo de la pregunta, la expresión más corta posible, "
+            "sin conectores como 'durante'; nunca fechas ISO ni años inventados.\n"
+            "- sport: siempre null; Python lo deriva del deporte escrito. activity_ref: siempre null. No escribas propietario ni ID Garmin.\n"
+            "- lap_index: solo con lap_detail, el número de la vuelta ('tercera vuelta' -> 3, 'vuelta 4' -> 4). "
+            "Con cualquier otra herramienta, null. Un ordinal que califica a la actividad ('la segunda carrera', 'la primera salida') "
+            "no es un número de vuelta.\n"
+            "- activity_start_time: la hora de inicio de la actividad en formato HH:MM si la pregunta la escribe "
+            "('la que empezó a las 7:30' -> '07:30'); si no, null.\n"
+            "- distance_m: solo con garmin_best_by_distance, en metros; si no, null.\n"
+            "- requested_metrics: solo las métricas que la pregunta nombra expresamente, igual para actividades y para vueltas: "
+            "distancia, cuánto midió o cuántos km -> distance; duración, cuánto duró o cuánto tardé -> duration; "
+            "velocidad -> speed; ritmo -> pace; "
+            "pulso o frecuencia cardiaca medio/promedio -> avg_hr; pulso máximo -> max_hr; potencia media -> avg_power; "
+            "potencia máxima -> max_power; potencia normalizada -> normalized_power. "
+            "Si la pregunta pide un detalle, los datos, un resumen o cómo fue sin nombrar una métrica -> []. "
+            "'Más rápida' o 'más lenta' no son métricas. Una lista de vueltas no implica pedir pulso o potencia.\n"
+            "- include_all_durations: true solo si se pide la duración de una vuelta o sus duraciones; "
+            "Python devolverá duration, movingDuration y elapsedDuration por separado. "
+            "include_incomplete: true solo si se piden expresamente vueltas incompletas.\n"
+            "Ejemplos (fechas ilustrativas):\n"
+            "'vuelta más rápida de carrera el viernes pasado' -> fastest_lap, temporal_expression='viernes pasado', lap_index=null, requested_metrics=[].\n"
+            "'cuarta vuelta de bici el 3 de noviembre' -> lap_detail, lap_index=4, requested_metrics=[].\n"
+            "'distancia de la vuelta 6 de mi carrera del domingo' -> lap_detail, lap_index=6, requested_metrics=['distance'].\n"
+            "'a qué velocidad fue la vuelta 2 del ciclismo del lunes' -> lap_detail, lap_index=2, requested_metrics=['speed'].\n"
+            "'ritmo de la quinta vuelta de carrera del 2 de noviembre' -> lap_detail, lap_index=5, requested_metrics=['pace'].\n"
+            "'pulso medio en la vuelta 3 de bici del martes' -> lap_detail, lap_index=3, requested_metrics=['avg_hr'].\n"
+            "'pulso promedio de carrera ayer' -> activity_detail, requested_metrics=['avg_hr'].\n"
+            "'resumen de mi salida en bici del sábado' -> activity_detail, requested_metrics=[].\n"
+            "'vuelta más lenta de la primera carrera del jueves, la de las 7:15' -> slowest_lap, lap_index=null, activity_start_time='07:15'.\n"
+            "'mejor marca Garmin de 10 km corriendo el domingo' -> garmin_best_by_distance, distance_m=10000, requested_metrics=[]."
         )
         user_prompt = (
             "Herramientas: search_activities, activity_detail, list_laps, fastest_lap, slowest_lap, "
             "lap_detail, garmin_best_by_distance.\n"
-            "Campos: tool, temporal_expression, sport, activity_ref=null, lap_index, distance_m, include_incomplete, "
-            "include_all_durations, requested_metrics.\n"
+            "Campos: tool, temporal_expression, sport, activity_ref=null, lap_index, activity_start_time, distance_m, "
+            "include_incomplete, include_all_durations, requested_metrics.\n"
             f"Pregunta del usuario:\n{question}"
         )
         response = invoke(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             V4ToolCall.model_json_schema(),
         )
+        trace = event.setdefault("evaluation_trace", {})
         try:
-            request = V4ToolCall.model_validate_json(_model_content(response))
+            raw_content = _model_content(response)
+            trace["model_output"] = raw_content[:2000]
+            request = V4ToolCall.model_validate_json(raw_content)
         except (ValidationError, ValueError, TypeError):
             event["validation"] = "json_schema_invalid"
+            trace["argument_validation"] = "rejected:MODEL_JSON_INVALID"
             raise V4Failure("MODEL_JSON_INVALID", event) from None
         event["tool_requested"] = request.tool
         event["validation"] = "schema_valid"
+        trace["model_arguments"] = request.model_dump()
         try:
-            start_date, end_date, sport = _validate_call(question, request, {**event, "job": job})
+            start_date, end_date, sport, start_time = _validate_call(
+                question, request, {**event, "job": job},
+            )
         except _UserClarification as clarification:
+            trace["argument_validation"] = f"clarification:{clarification.code}"
             event["validation"] = "clarification_required"
             event["phase_seconds"]["model"] = max(0.0, inference_elapsed)
             event["phase_seconds"]["total"] = max(0.0, monotonic() - started)
             event["budget_consumed_seconds"] = event["phase_seconds"]["total"]
             return V4Result(clarification.answer, request.tool, "clarification", event)
+        except V4Failure as failure:
+            trace["argument_validation"] = f"rejected:{failure.code}"
+            event["validation"] = "arguments_rejected"
+            raise V4Failure(failure.code, event) from None
+        trace["argument_validation"] = "accepted"
+        trace["validated_arguments"] = {
+            "tool": request.tool, "sport": sport,
+            "start_date": start_date.isoformat(), "end_date_exclusive": end_date.isoformat(),
+            "lap_index": request.lap_index, "activity_start_time": start_time,
+            "distance_m": request.distance_m, "requested_metrics": sorted(request.requested_metrics),
+            "include_incomplete": request.include_incomplete,
+            "include_all_durations": request.include_all_durations,
+        }
         event["validation"] = "arguments_valid"
         event["validated_sport"] = sport
         event["validated_start_date"] = start_date.isoformat()
@@ -811,14 +1034,22 @@ def run_coach_v4(
                 request.tool, "clarification", event, started, monotonic,
                 inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed,
             )
-        activities = [item for item in activities if item.get("sport") == sport]
+        activities = sorted(
+            (item for item in activities if item.get("sport") == sport),
+            key=lambda item: (str(item.get("started_at") or ""), str(item.get("activity_ref") or "")),
+        )
         event["tool_executed"].append("search_activities")
+        if start_time is not None:
+            activities = [item for item in activities if _local_start_time(item) == start_time]
+        period = _period_text(start_date, end_date)
+        if not activities:
+            # Only the authorized owner's activities are ever returned; nothing else is revealed.
+            event["validation"] = "no_matching_activity"
+            answer = _no_activity_answer(request.tool, sport, period, start_time)
+            return _finish_result(answer, request.tool, "no_data", event, started, monotonic,
+                                  inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed)
         if request.tool == "search_activities":
             answer, status = _format_tool_result(request, activities, None, None)
-            return _finish_result(answer, request.tool, status, event, started, monotonic,
-                                  inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed)
-        if not activities:
-            answer, status = _format_tool_result(request, [], None, None)
             return _finish_result(answer, request.tool, status, event, started, monotonic,
                                   inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed)
 
@@ -830,6 +1061,7 @@ def run_coach_v4(
             candidates = _render_activity_options(activities)
             selection_prompt = (
                 "Elige una actividad únicamente entre estos activity_ref internos, según la pregunta. "
+                "Las candidatas están en orden cronológico por hora de inicio. "
                 "No inventes referencias. Si no puede distinguirse, marca needs_clarification=true y activity_ref=null.\n"
                 f"Pregunta: {question}\nCandidatas:\n{candidates}"
             )

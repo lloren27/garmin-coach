@@ -161,6 +161,24 @@ def normalize_garmin_splits(
             "max_power_w": _number(raw, "maxPower", lap_issues, lap_warnings),
             "normalized_power_w": _number(raw, "normalizedPower", lap_issues, lap_warnings),
         }
+        metric_status = {}
+        for field, source in (
+            ("distance_m", "distance"), ("duration_s", "duration"),
+            ("movingDuration_s", "movingDuration"), ("elapsedDuration_s", "elapsedDuration"),
+            ("average_speed_mps", "averageSpeed"), ("heart_rate_bpm", "averageHR"),
+            ("max_heart_rate_bpm", "maxHR"), ("power_w", "averagePower"),
+            ("max_power_w", "maxPower"), ("normalized_power_w", "normalizedPower"),
+        ):
+            # Distinguish a field Garmin did not send, an explicit null and an unusable value;
+            # zero is a valid reported value and stays "present".
+            if source not in raw:
+                metric_status[field] = "not_reported"
+            elif raw[source] is None:
+                metric_status[field] = "null"
+            elif metrics[field] is None:
+                metric_status[field] = "invalid"
+            else:
+                metric_status[field] = "present"
         if metrics["distance_m"] is None or metrics["distance_m"] <= 0:
             issues.append(f"lap_{position + 1}_distance_unavailable")
         for issue in lap_issues:
@@ -179,6 +197,7 @@ def normalize_garmin_splits(
             "record_type": "recorded_lap",
             "section_type": section_type,
             **metrics,
+            "metric_status": metric_status,
             "completeness": completeness,
             "candidate_incomplete": False,
             "metric_provenance": {

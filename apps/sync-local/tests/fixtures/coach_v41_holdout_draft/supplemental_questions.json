@@ -1,0 +1,42 @@
+[
+  {
+    "id": "A01",
+    "question": "Busca mis actividades de ciclismo del 18 de diciembre de 2026.",
+    "scenario": "base",
+    "capability": "search_activities",
+    "sport": "cycling",
+    "date": "2026-12-18"
+  },
+  {
+    "id": "A02",
+    "question": "Enumera las vueltas de carrera del 19 de diciembre de 2026.",
+    "scenario": "base",
+    "capability": "list_laps",
+    "sport": "running",
+    "date": "2026-12-19"
+  },
+  {
+    "id": "A03",
+    "question": "Dame el detalle de la actividad de bicicleta del 18 de diciembre de 2026.",
+    "scenario": "base",
+    "capability": "activity_detail",
+    "sport": "cycling",
+    "date": "2026-12-18"
+  },
+  {
+    "id": "A04",
+    "question": "¿Cuál fue la vuelta más rápida de la segunda carrera del 19 de diciembre de 2026, la que empezó a las 18:00?",
+    "scenario": "two_runs",
+    "capability": "fastest_lap",
+    "sport": "running",
+    "date": "2026-12-19"
+  },
+  {
+    "id": "A05",
+    "question": "¿Qué tiempo registró Garmin para la mejor distancia de 5 km de la carrera del 19 de diciembre de 2026?",
+    "scenario": "best_distance",
+    "capability": "garmin_best_by_distance",
+    "sport": "running",
+    "date": "2026-12-19"
+  }
+]

@@ -164,6 +164,33 @@ class V41RegressionTests(unittest.TestCase):
         self.assertIn("que empezara a las 21:30", result.answer)
         self.assertEqual(provider.calls, 0)
 
+    # Independent I01/I12: same-day activities told apart by part of day.
+    def test_part_of_day_selects_same_day_activity_without_model_selection(self):
+        morning = {**candidate("activity-run-synthetic-001"), "started_at": "2026-12-14T07:10:00+01:00"}
+        evening = {**candidate("activity-run-evening"), "started_at": "2026-12-14T19:45:00+01:00"}
+        for question, expected in (
+            ("¿Cuánto midió la segunda vuelta de mi carrera de ayer por la mañana?", "activity-run-synthetic-001"),
+            ("Enséñame la segunda vuelta de la carrera de la tarde de ayer.", "activity-run-evening"),
+        ):
+            with self.subTest(question):
+                metrics = ["distance"] if "midió" in question else []
+                result, calls, _fetched, provider = self.run_v4(
+                    question, model_response("lap_detail", lap_index=2, requested_metrics=metrics),
+                    activities=[evening, morning])
+                self.assertEqual(result.status, "completed")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(provider.activity["activity_ref"], expected)
+
+    def test_part_of_day_without_match_is_no_data(self):
+        morning = {**candidate("activity-run-synthetic-001"), "started_at": "2026-12-14T07:10:00+01:00"}
+        other = {**candidate("activity-run-late-morning"), "started_at": "2026-12-14T11:00:00+01:00"}
+        result, calls, _fetched, provider = self.run_v4(
+            "¿Cuál fue la vuelta más rápida de la carrera de ayer por la noche?", model_response("fastest_lap"),
+            activities=[morning, other])
+        self.assertEqual(result.status, "no_data")
+        self.assertIn("de carrera por la noche el 14/12/2026", result.answer)
+        self.assertEqual(provider.calls, 0)
+
     # P06: no activity for the authorized owner.
     def test_no_owner_activity_is_explicit_no_data_not_error(self):
         question = "¿Cuál fue la vuelta más rápida de la carrera del 13 de diciembre?"

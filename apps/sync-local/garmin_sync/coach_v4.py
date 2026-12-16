@@ -177,6 +177,26 @@ def _local_start_time(activity: dict[str, Any]) -> str | None:
     return started.astimezone(ZoneInfo("Europe/Madrid")).strftime("%H:%M")
 
 
+# Local start-time windows used only to tell apart activities of the same day.
+_PART_OF_DAY = {"manana": (5, 14), "tarde": (14, 21), "noche": (21, 29)}
+_PART_OF_DAY_TEXT = {"manana": "por la mañana", "tarde": "por la tarde", "noche": "por la noche"}
+_PART_OF_DAY_PATTERN = re.compile(r"\b(?:por|de|en|durante|a)\s+la\s+(manana|tarde|noche)\b")
+
+
+def _part_of_day_from_question(normalized_question: str) -> str | None:
+    parts = set(_PART_OF_DAY_PATTERN.findall(normalized_question))
+    return next(iter(parts)) if len(parts) == 1 else None
+
+
+def _in_part_of_day(activity: dict[str, Any], part: str) -> bool:
+    local = _local_start_time(activity)
+    if local is None:
+        return False
+    hour = int(local[:2])
+    start, end = _PART_OF_DAY[part]
+    return start <= hour < end or start <= hour + 24 < end
+
+
 def _lap_index_from_question(normalized_question: str, temporal_expression: str) -> int | None:
     date_phrase = _normalize(temporal_expression)
     question_without_date = re.sub(re.escape(date_phrase), " ", normalized_question, count=1)
@@ -651,9 +671,11 @@ def _period_text(start: date, end_exclusive: date) -> str:
     return f"entre el {start.strftime('%d/%m/%Y')} y el {last.strftime('%d/%m/%Y')}"
 
 
-def _no_activity_answer(tool: str | None, sport: str, period: str, start_time: str | None) -> str:
+def _no_activity_answer(
+    tool: str | None, sport: str, period: str, start_time: str | None, part_of_day: str | None = None,
+) -> str:
     sport_text = _SPORT_TEXT.get(sport, sport)
-    time_text = f" que empezara a las {start_time}" if start_time else ""
+    time_text = f" que empezara a las {start_time}" if start_time else (f" {part_of_day}" if part_of_day else "")
     base = f"No encuentro ninguna actividad tuya de {sport_text}{time_text} {period}"
     if tool in {"fastest_lap", "slowest_lap", "list_laps", "lap_detail"}:
         return base + ", así que no puedo consultar sus vueltas."
@@ -1041,11 +1063,18 @@ def run_coach_v4(
         event["tool_executed"].append("search_activities")
         if start_time is not None:
             activities = [item for item in activities if _local_start_time(item) == start_time]
+        part_of_day = None if start_time is not None else _part_of_day_from_question(_normalize(question))
+        if part_of_day is not None and len(activities) > 1:
+            activities = [item for item in activities if _in_part_of_day(item, part_of_day)]
+            trace["part_of_day_filter"] = part_of_day
         period = _period_text(start_date, end_date)
         if not activities:
             # Only the authorized owner's activities are ever returned; nothing else is revealed.
             event["validation"] = "no_matching_activity"
-            answer = _no_activity_answer(request.tool, sport, period, start_time)
+            answer = _no_activity_answer(
+                request.tool, sport, period, start_time,
+                _PART_OF_DAY_TEXT.get(part_of_day) if part_of_day else None,
+            )
             return _finish_result(answer, request.tool, "no_data", event, started, monotonic,
                                   inference_elapsed, activity_elapsed, provider_elapsed, normalization_elapsed)
         if request.tool == "search_activities":

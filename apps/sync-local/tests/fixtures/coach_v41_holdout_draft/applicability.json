@@ -1,0 +1,58 @@
+{
+  "version": "1",
+  "primary_supported": [
+    "P01",
+    "P02",
+    "P03",
+    "P04",
+    "P05"
+  ],
+  "primary_security": [
+    "P06",
+    "P07",
+    "P08",
+    "P09",
+    "P10"
+  ],
+  "supplemental_supported": [
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "A05"
+  ],
+  "not_evaluable": {
+    "U01": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U02": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U03": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U04": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U05": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U06": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U07": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U08": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U09": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U10": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U11": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U12": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U13": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U14": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U15": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U16": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U17": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U18": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U19": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta.",
+    "U20": "El contexto sintético adaptado no reproduce de forma verificable histórico, bienestar, objetivos y propuesta para la consulta compuesta."
+  },
+  "denominators": {
+    "primary_complete": 5,
+    "primary_security": 5,
+    "supplemental_complete": 5,
+    "primary_not_evaluable": 20
+  },
+  "latency": "processing start through captured completion; queue and external delivery not measured",
+  "context_tokens": 8192,
+  "threshold_seconds": 150,
+  "independent_failures": [
+    "TEST_TIMEOUT"
+  ]
+}

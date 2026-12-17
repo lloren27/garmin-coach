@@ -81,6 +81,27 @@ defineProps({
     <template v-else-if="name === 'chevron'">
       <path d="m9 5.6 6.4 6.4L9 18.4" />
     </template>
+    <template v-else-if="name === 'user'">
+      <circle cx="12" cy="8.4" r="3.8" fill="currentColor" fill-opacity=".3" />
+      <path d="M4.6 20.2a7.4 7.4 0 0 1 14.8 0" />
+    </template>
+    <template v-else-if="name === 'upload'">
+      <path d="M12 15.4V4.6M7.8 8.6 12 4.4l4.2 4.2" />
+      <path d="M4.4 14.6v2.8a2.6 2.6 0 0 0 2.6 2.6h10a2.6 2.6 0 0 0 2.6-2.6v-2.8" />
+    </template>
+    <template v-else-if="name === 'file'">
+      <path d="M13.6 3.4H7.2a2.2 2.2 0 0 0-2.2 2.2v12.8a2.2 2.2 0 0 0 2.2 2.2h9.6a2.2 2.2 0 0 0 2.2-2.2V8.8Z" />
+      <path d="M13.6 3.4v5.4H19" fill="currentColor" fill-opacity=".3" />
+      <path d="M8.6 13.4h2l1.2-2.2 1.6 4.2 1.2-2h1.6" />
+    </template>
+    <template v-else-if="name === 'plug'">
+      <path d="M8.6 3.6v4.2M15.4 3.6v4.2" />
+      <path d="M6 7.8h12v3.4a6 6 0 0 1-12 0Z" fill="currentColor" fill-opacity=".22" />
+      <path d="M12 17.2v3.4" />
+    </template>
+    <template v-else-if="name === 'heart'">
+      <path d="M12 20.2s-7.8-4.4-7.8-10.2A4.4 4.4 0 0 1 12 7.4 4.4 4.4 0 0 1 19.8 10c0 5.8-7.8 10.2-7.8 10.2Z" fill="currentColor" fill-opacity=".22" />
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="7.6" />
       <path d="m9.4 14.6 1.6-4.8 4.8-1.6-1.6 4.8-4.8 1.6Z" fill="currentColor" fill-opacity=".3" />

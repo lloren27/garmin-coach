@@ -123,6 +123,10 @@ def find_power(lines: list[str], labels: tuple[str, ...]) -> int | None:
     for line in matching_lines(lines, labels):
         if not any(token in line for token in (" w", "wat", "potencia", "ftp")):
             continue
+        # A value written with its unit ("270 W") wins over other numbers on the line (e.g. "168 lpm").
+        for match in re.finditer(r"(?<![\d.,])([0-9]{2,3})\s*(?:w\b|wat|vatios)", line):
+            if 50 <= int(match.group(1)) <= 600:
+                return int(match.group(1))
         for value in numbers(line):
             if 50 <= value <= 600:
                 return int(value)

@@ -5,6 +5,7 @@ import AppIcon from './AppIcon.vue'
 import ActivityHistory from './ActivityHistory.vue'
 import TrainingPlan from './TrainingPlan.vue'
 import GoalsPanel from './GoalsPanel.vue'
+import ProfilePanel from './ProfilePanel.vue'
 import WebChat from './WebChat.vue'
 import WellnessDashboard from './WellnessDashboard.vue'
 
@@ -98,6 +99,7 @@ function readRoute() {
   if (pathname === '/plan') return { name: 'plan' }
   if (pathname === '/objetivos') return { name: 'goals' }
   if (pathname === '/wellness') return { name: 'wellness' }
+  if (pathname === '/perfil') return { name: 'profile' }
   const historyMatch = pathname.match(/^\/history\/(\d{4}-\d{2})$/)
   if (historyMatch && validMonth(historyMatch[1])) {
     const params = new URLSearchParams(window.location.search)
@@ -315,6 +317,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
             @click.prevent="navigateTo('/plan')">Plan</a>
           <a v-if="account.goals_enabled" href="/objetivos" :aria-current="route.name === 'goals' ? 'page' : null"
             @click.prevent="navigateTo('/objetivos')">Objetivos</a>
+          <a href="/perfil" class="nav-profile" :aria-current="route.name === 'profile' ? 'page' : null"
+            @click.prevent="navigateTo('/perfil')"><AppIcon name="user" :size="16" />Perfil</a>
         </nav>
         <button class="text-button" @click="logout">Cerrar sesión</button>
       </div>
@@ -368,6 +372,10 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <main v-else-if="route.name === 'goals'" :key="routeKey" class="dashboard-layout">
       <GoalsPanel :account="account" @unauthorized="clearSession" />
+    </main>
+
+    <main v-else-if="route.name === 'profile'" :key="routeKey" class="dashboard-layout">
+      <ProfilePanel :account="account" @unauthorized="clearSession" />
     </main>
 
     <main v-else-if="route.name === 'wellness'" :key="routeKey" class="dashboard-layout">

@@ -951,6 +951,7 @@ async def complete_ai_job_endpoint(
         None,
         "ollama",
         "v4",
+        "v5",
         "deterministic",
         "deterministic_fallback",
     }:
@@ -971,7 +972,7 @@ async def complete_ai_job_endpoint(
             detail="Ollama output requires structured_output",
         )
 
-    if structured_output is not None and output_source not in {"ollama", "deterministic", "v4"}:
+    if structured_output is not None and output_source not in {"ollama", "deterministic", "v4", "v5"}:
         raise HTTPException(
             status_code=400,
             detail="structured_output requires a supported structured source",
@@ -981,7 +982,7 @@ async def complete_ai_job_endpoint(
         payload.get("notify_telegram", True)
     )
 
-    if output_source in {'ollama', 'v4'} and status != 'completed':
+    if output_source in {'ollama', 'v4', 'v5'} and status != 'completed':
         raise HTTPException(status_code=400, detail='Model output requires completed status')
     try:
         document = complete_ai_job(

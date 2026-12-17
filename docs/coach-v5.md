@@ -1,0 +1,63 @@
+# Coach V5 (Ollama local con paquete de análisis; apagado por defecto)
+
+## Por qué
+
+V3 y V4.1 entienden la pregunta con reglas fijas y responden con plantillas, así que no llegan a conclusiones
+(ver el diagnóstico del 17/12/2026). V5 separa los dos trabajos:
+
+1. **Python calcula** todas las cifras (`garmin_sync/coach_analytics.py`).
+2. **El modelo local redacta** la valoración y la recomendación a partir de esas cifras (`garmin_sync/coach_v5.py`).
+3. **Se comprueba** que cada cifra de la respuesta está en el paquete. Si no, se reintenta una vez con la lista
+   de cifras inventadas; si vuelve a fallar, el worker usa la ruta existente (V3, y V4.1 si está activo).
+
+Solo usa Ollama local (`OLLAMA_MODEL`); no hay coste por consulta. La interfaz del modelo es una función
+inyectada, así que cambiar de proveedor en el futuro no toca el análisis.
+
+## Paquete de análisis
+
+| Bloque | Contenido |
+| --- | --- |
+| `question_scope` | Fechas (con `resolve_dates`, relativo a la hora de encolado) y deporte detectado |
+| `activities` | Hechos por actividad: distancia, duración, pulso, potencia media/máxima/normalizada, ritmo o velocidad, carga, TE, vatios o metros por latido, factor de intensidad (NP/FTP de Garmin) |
+| `comparison_with_similar_sessions` | Mediana de hasta 6 sesiones previas del mismo deporte y duración ±35 %, con diferencia en % |
+| `best_power` | Mejor potencia media de 1, 5, 20 y 60 min desde el detalle de Garmin (solo con `COACH_V5_GARMIN_DETAILS_ENABLED=1`) |
+| `recovery` | Pulso en reposo, sueño, puntuación de sueño, estrés y VFC frente a su mediana y rango p25–p75 de 28 días; mínimo 7 días previos |
+| `load` | Carga 7 días frente a media semanal de 28 días por deporte, ratio agudo/crónico y ATL/CTL/TSB de Zepp |
+| `plan_sessions` | Sesiones del plan en esas fechas (solo lectura) |
+| `data_notes` | Lo que falta y por qué, para que la respuesta lo diga |
+
+Valores inválidos (por ejemplo, una puntuación de sueño de Garmin de 0 o 2) se descartan.
+
+## Enrutado
+
+- `COACH_V5_ENABLED=1`: V5 responde primero. Se omite si el trabajo exige un motor (`required_engine`), si es un
+  flujo de propuesta de cambio, si la pregunta pide cambiar el plan o, con V4 activo, si pregunta por parciales o vueltas.
+- Cualquier fallo de V5 (modelo, JSON, cifras sin respaldo, presupuesto) cae a la ruta existente y se registra un
+  evento `coach_v5` en el log del worker.
+- `output_source` es `v5`. **El backend debe desplegarse antes de activar el flag**, porque hasta entonces rechaza ese origen.
+
+## Presupuesto
+
+`COACH_V5_BUDGET_SECONDS` (100 s por defecto) menos lo que el trabajo lleve en cola. Una llamada al modelo y, si hace
+falta, un reintento. El prompt ronda 3.000–4.500 caracteres.
+
+## Evaluación con preguntas reales
+
+`tests/fixtures/coach_v5_real_questions.json` recoge las 8 preguntas reales de las capturas de diciembre de 2026.
+En el Mac, con el `.env` del worker:
+
+```bash
+cd apps/sync-local
+python -m tests.run_coach_v5_eval --packets-only   # paquetes, sin modelo
+python -m tests.run_coach_v5_eval                  # respuestas con Ollama
+```
+
+Solo lee `/status` y `/history`; no completa trabajos ni modifica nada. Los resultados quedan en
+`tests/results/` (ignorado por git).
+
+## Límites conocidos
+
+- La línea base necesita al menos 7 días de bienestar. El worker recibe 28 instantáneas de sincronización, que
+  pueden cubrir menos días si se sincroniza varias veces al día. Siguiente mejora: leer el bienestar diario persistido.
+- V5 no lee vueltas; las preguntas de parciales siguen en V4.1.
+- La VFC solo entra si el proveedor la incluye en la vista de bienestar resuelta.

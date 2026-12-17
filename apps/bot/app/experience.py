@@ -382,6 +382,7 @@ def format_operational_status(sync: dict | None, sync_request: dict | None,
         source_labels = {
             'deterministic': 'V3 determinista',
             'ollama': 'Ollama (ruta antigua)',
+            'v5': 'Coach V5 (Ollama con análisis)',
             'deterministic_fallback': 'respaldo determinista (ruta antigua)',
         }
         source = queue.get('last_completed_output_source')

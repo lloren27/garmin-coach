@@ -24,3 +24,6 @@ malaga_marathon_plan.md
 
 # Coach V5 local evaluation output (may contain personal data)
 apps/sync-local/tests/results/
+
+# Local test Postgres instances
+.step*-postgres.*/

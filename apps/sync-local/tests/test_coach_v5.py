@@ -212,10 +212,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(ungrounded_numbers("Rodaste 1 h 30 min a 4:35 min/km.", packet, ""), ["4:35"])
 
     def test_successful_answer(self):
-        model = fake_model([structured("Tu potencia máxima ayer fue de 720 W.")])
-        result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", context(), now=NOW,
-                              model_call=model)
-        self.assertIn("720 W", result.answer)
+        model = fake_model([structured("Ayer moviste 215 W normalizados en 90 minutos.")])
+        result = run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=model)
+        self.assertIn("215 W", result.answer)
         self.assertIn("Conclusión: Sesión correcta.", result.answer)
         self.assertIn("Recomendación: Mañana rodaje suave", result.answer)
         self.assertEqual(result.structured_output["engine"], "v5")
@@ -224,18 +223,17 @@ class RunTests(unittest.TestCase):
 
     def test_retry_after_ungrounded_numbers(self):
         model = fake_model([
-            structured("Tu potencia máxima ayer fue de 812 W, un récord personal claro."),
-            structured("Tu potencia máxima ayer fue de 720 W."),
+            structured("Ayer moviste 812 W normalizados, un récord personal claro."),
+            structured("Ayer moviste 215 W normalizados."),
         ])
-        result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", context(), now=NOW,
-                              model_call=model)
-        self.assertIn("720", result.answer)
+        result = run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=model)
+        self.assertIn("215", result.answer)
         self.assertIn("812", model.calls[1][-1]["content"])
 
     def test_fails_after_two_ungrounded_answers(self):
-        bad = structured("Tu potencia máxima ayer fue de 812 W, un récord personal claro.")
+        bad = structured("Ayer moviste 812 W normalizados, un récord personal claro.")
         with self.assertRaises(V5Failure) as caught:
-            run_coach_v5("potencia maxima ayer", context(), now=NOW, model_call=fake_model([bad, bad]))
+            run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=fake_model([bad, bad]))
         self.assertEqual(caught.exception.code, "UNGROUNDED_CONTENT")
 
     def test_invented_lap_and_companions_are_rejected(self):
@@ -269,6 +267,42 @@ class RunTests(unittest.TestCase):
                           for o in range(1, 10)]
         packet = build_packet("que tal fue mi entreno del 9 de diciembre", ctx, now=NOW)
         self.assertNotEqual(packet["recovery"]["overall"], "not_assessable")
+
+    def test_salvage_drops_only_bad_sentences(self):
+        bad = structured("Ayer moviste 215 W normalizados.",
+                         interpretation="Fue un 7,5 % más que tus sesiones parecidas. Eso supone un 40 % más de fatiga.")
+        result = run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW,
+                              model_call=fake_model([bad, bad]))
+        self.assertNotIn("40 %", result.answer)
+        self.assertIn("7,5 %", result.answer)
+        self.assertEqual(result.event["validation"], "pruned_after_retry")
+
+    def test_simple_metric_questions_use_templates_without_model(self):
+        model = fake_model([])
+        result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", context(), now=NOW,
+                              model_call=model)
+        self.assertIn("potencia máxima", result.answer)
+        self.assertIn("720 W", result.answer)
+        self.assertEqual(model.calls, [])
+        lap = run_coach_v5("Cual ha sido el parcial más rapido en mi carrera", context(), now=NOW, model_call=model)
+        self.assertIn("No tengo los parciales", lap.answer)
+        self.assertIn("min/km", lap.answer)
+        self.assertEqual(model.calls, [])
+
+    def test_twenty_minute_power_template(self):
+        class Provider:
+            def get_power_samples(self, activity_id, *, timeout_seconds):
+                return [(t, 260.0 if t < 1500 else 150.0) for t in range(0, 5400)]
+        result = run_coach_v5("En mi actividad ciclista del 9 de Diciembre, potencia maxima sostenida durante 20 minutos",
+                              context(), now=NOW, model_call=fake_model([]), power_provider=Provider())
+        self.assertIn("20 minutos", result.answer)
+        self.assertIn("260 W", result.answer)
+
+    def test_verdict_labels(self):
+        activities = context()["sync"]["payload"]["summary"]["activities"]
+        verdict = compare_with_similar(activities[0], activities, 250)["verdict"]
+        self.assertEqual(verdict["intensity_vs_own"], "higher")
+        self.assertEqual(verdict["efficiency_vs_own"], "better")
 
     def test_plan_change_is_not_handled(self):
         with self.assertRaises(V5Failure) as caught:

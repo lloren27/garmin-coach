@@ -46,12 +46,12 @@ class CoachV5WorkerTests(unittest.TestCase):
         self.assertEqual(self.post.call_args.args[1]["output_source"], "deterministic")
 
     def test_enabled_answers_with_v5_and_skips_v3_v4(self):
-        answer = "Tu potencia máxima fue de 720 W; buena sesión y mañana rodaje suave para asimilarla."
+        answer = "El 9 de diciembre moviste 215 W normalizados en 90 minutos."
         with patch.object(worker, "COACH_V5_ENABLED", True), \
              patch.object(worker, "ollama_generate", side_effect=self._answer(answer)), \
              patch.object(worker, "call_coach") as v3, \
              patch.object(worker, "_maybe_run_coach_v4") as v4:
-            worker.process_job({"id": "j", "text": "Cual ha sido mi potencia maxima en el entreno del 2026-12-09",
+            worker.process_job({"id": "j", "text": "Analiza mi entrenamiento del 2026-12-09",
                                 "created_at": _created_now(), "delivery_channel": "web"},
                                v5_context())
         v3.assert_not_called()

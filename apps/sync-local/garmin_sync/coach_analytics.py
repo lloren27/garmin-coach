@@ -311,7 +311,30 @@ def compare_with_similar(target: dict[str, Any], activities: list[dict[str, Any]
             reference = median(paces)
             comparison["pace"] = {"this": format_pace(this), "own_median": format_pace(reference),
                                   "seconds_per_km_faster": _round(reference - this, 0)}
+    comparison["verdict"] = _verdict(comparison)
     return comparison
+
+
+def _delta(comparison: dict[str, Any], key: str) -> float | None:
+    value = comparison.get(key)
+    return value.get("delta_pct") if isinstance(value, dict) else None
+
+
+def _verdict(comparison: dict[str, Any]) -> dict[str, str]:
+    """Plain labels so the writer cannot contradict the numbers."""
+    verdict: dict[str, str] = {}
+    load = _delta(comparison, "training_load")
+    intensity = _delta(comparison, "normalized_power_w") or _delta(comparison, "avg_power_w") \
+        or _delta(comparison, "avg_speed_kmh")
+    if load is not None:
+        verdict["load_vs_own"] = ("much_higher" if load > 30 else "higher" if load > 10
+                                  else "much_lower" if load < -30 else "lower" if load < -10 else "similar")
+    if intensity is not None:
+        verdict["intensity_vs_own"] = ("higher" if intensity > 5 else "lower" if intensity < -5 else "similar")
+    efficiency = _delta(comparison, "watts_per_beat") or _delta(comparison, "metres_per_beat")
+    if efficiency is not None:
+        verdict["efficiency_vs_own"] = ("better" if efficiency > 3 else "worse" if efficiency < -3 else "similar")
+    return verdict
 
 
 # --------------------------------------------------------------------------- load

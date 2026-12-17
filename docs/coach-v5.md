@@ -72,3 +72,15 @@ inventado a partir del ritmo medio), «compañeros» por sesiones propias y 0 d�
 las instantáneas y solo cubría 24 h). Corregido después: salida por campos, notas y validación de parciales y potencia
 máxima, nombres `own_*`, lectura de `payload.wellness` y `wellness_days` persistidos. La mejor potencia de 20 min
 (199 W el 9/12) salió bien con la lectura de detalle de Garmin.
+
+## Segunda evaluación real (17/12/2026) y cambios
+
+Las respuestas ya tenían estructura completa, pero 4/8 cayeron al respaldo (cifras como «14» o «20» sin respaldo y
+parciales descritos) y hubo conclusiones que contradecían las cifras. Cambios:
+
+- Preguntas de una sola métrica (potencia máxima, media o normalizada, pulso, distancia, duración, desnivel, potencia
+  sostenida N min, parciales) se responden con plantilla desde el paquete, sin modelo.
+- Tras el reintento, se eliminan solo las frases con cifras sin respaldo si la respuesta, la conclusión y la
+  recomendación sobreviven; si no, se usa la plantilla factual cuando existe.
+- `comparison_with_similar_sessions.verdict` da etiquetas (`load_vs_own`, `intensity_vs_own`, `efficiency_vs_own`)
+  con las que la conclusión debe concordar.

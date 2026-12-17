@@ -320,6 +320,9 @@ Reglas:
 - Si el atleta pide una puntuación (por ejemplo de 1 a 5), dala y justifícala con las cifras.
 - No des consejos médicos. Si ves señales de sobrecarga (pulso en reposo alto y VFC baja varios días), recomienda consultar a un profesional.
 - No propongas cambios en el plan guardado: puedes sugerir, pero el cambio lo aprueba el atleta en su flujo.
+- La conclusión debe concordar con "verdict" (load_vs_own, intensity_vs_own, efficiency_vs_own) y con "load_trend". No digas "exigente" si load_vs_own es lower o much_lower.
+- Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
+- ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
 - Tono directo, sin halagos. Máximo 220 palabras. Sin tablas ni Markdown complejo.
 
 Glosario del paquete: avg_hr pulso medio; max_hr pulso máximo; avg_power_w potencia media; max_power_w potencia máxima;
@@ -433,6 +436,116 @@ def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
     return problems
 
 
+# --------------------------------------------------------------------------- deterministic factual answers
+
+_ANALYSIS_WORDS = re.compile(r"\b(?:analiz\w*|que tal|valora\w*|compar\w*|como (?:fue|ha ido|me fue)|evalu\w*|"
+                             r"resumen|recomiend\w*|semana|recuper\w*|esperad\w*|puntua\w*|deberia)\b")
+_METRIC_QUESTION = re.compile(r"\b(?:potencia (?:maxima|media|normalizada)|pulso (?:maximo|medio)|"
+                              r"frecuencia cardiaca (?:maxima|media)|distancia|cuantos (?:km|kilometros)|"
+                              r"cuanto (?:dure|duro|tiempo)|desnivel|sostenid\w*)\b")
+
+
+def is_simple_factual(question: str) -> bool:
+    normalized = _normalize(question)
+    if _ANALYSIS_WORDS.search(normalized):
+        return False
+    return bool(_METRIC_QUESTION.search(normalized) or is_lap_question(question))
+
+
+def _number_es(value: Any) -> str:
+    text = f"{value:g}" if isinstance(value, float) else str(value)
+    return text.replace(".", ",")
+
+
+def _activity_label(facts: dict[str, Any]) -> str:
+    sport = {"cycling": "salida en bici", "running": "carrera", "swimming": "sesión de natación",
+             "strength": "sesión de fuerza"}.get(str(facts.get("sport")), "actividad")
+    parts = [f"tu {sport} del {facts.get('date')}"]
+    if facts.get("distance_km"):
+        parts.append(f"{_number_es(facts['distance_km'])} km")
+    if facts.get("duration_min"):
+        parts.append(f"{_number_es(facts['duration_min'])} min")
+    return parts[0] + (f" ({', '.join(parts[1:])})" if len(parts) > 1 else "")
+
+
+def _comparison_line(facts: dict[str, Any], key: str, label: str) -> str:
+    entry = (facts.get("comparison_with_similar_sessions") or {}).get(key)
+    if not isinstance(entry, dict) or entry.get("delta_pct") is None:
+        return ""
+    delta = entry["delta_pct"]
+    direction = "más" if delta > 0 else "menos"
+    return (f" Es un {_number_es(abs(delta))} % {direction} que la mediana de tus sesiones parecidas "
+            f"({_number_es(entry['own_median'])}{label}).")
+
+
+def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
+    """Template answer for a single-metric question, straight from the packet."""
+    activities = packet.get("activities") or []
+    if not activities:
+        return None
+    facts = activities[-1]
+    normalized = _normalize(question)
+    lines: list[str] = []
+    if is_lap_question(question):
+        lines.append(f"No tengo los parciales por vuelta de {_activity_label(facts)}, así que no puedo decirte cuál fue el más rápido.")
+        if facts.get("pace"):
+            lines.append(f"Lo que sí tengo es el ritmo medio: {facts['pace']}.")
+        elif facts.get("avg_speed_kmh"):
+            lines.append(f"Lo que sí tengo es la velocidad media: {_number_es(facts['avg_speed_kmh'])} km/h.")
+        lines.append("Para ver los parciales, activa la lectura de vueltas de Garmin (Coach V4.1).")
+        return " ".join(lines)
+    if wants_power_curve(question):
+        best = next((item for item in packet.get("best_power") or [] if item.get("date") == facts.get("date")), None)
+        if not best:
+            return None
+        windows = best["best_mean_power_w"]
+        minutes = re.search(r"(\d+)\s*(?:min|minutos)", normalized)
+        wanted = f"{minutes.group(1)}min" if minutes and f"{minutes.group(1)}min" in windows else None
+        listing = ", ".join(f"{label.replace('min', ' min')}: {watts} W" for label, watts in windows.items())
+        if wanted:
+            lines.append(f"Tu mejor potencia media sostenida durante {minutes.group(1)} minutos en "
+                         f"{_activity_label(facts)} fue de {windows[wanted]} W.")
+        else:
+            lines.append(f"Tus mejores potencias medias en {_activity_label(facts)}: {listing}.")
+        if packet.get("athlete", {}).get("ftp_w") and wanted:
+            ftp = packet["athlete"]["ftp_w"]
+            lines.append(f"Tu FTP registrado en Garmin es {ftp} W.")
+        if wanted:
+            lines.append(f"Resto de duraciones: {listing}.")
+        return " ".join(lines)
+    metrics = [
+        (r"potencia maxima", "max_power_w", "potencia máxima", " W"),
+        (r"potencia normalizada", "normalized_power_w", "potencia normalizada", " W"),
+        (r"potencia media", "avg_power_w", "potencia media", " W"),
+        (r"(?:pulso|frecuencia cardiaca) maxim", "max_hr", "pulso máximo", " ppm"),
+        (r"(?:pulso|frecuencia cardiaca) medi", "avg_hr", "pulso medio", " ppm"),
+        (r"desnivel", "elevation_gain_m", "desnivel positivo", " m"),
+        (r"distancia|cuantos (?:km|kilometros)", "distance_km", "distancia", " km"),
+        (r"cuanto (?:dure|duro|tiempo)", "duration_min", "duración", " min"),
+    ]
+    for pattern, key, label, unit in metrics:
+        if re.search(pattern, normalized):
+            if key not in facts:
+                return (f"No tengo la {label} de {_activity_label(facts)} en el resumen sincronizado."
+                        if label.startswith(("potencia", "distancia", "duración")) else
+                        f"No tengo el {label} de {_activity_label(facts)} en el resumen sincronizado.")
+            article = "La" if label.startswith(("potencia", "distancia", "duración")) else "El"
+            return (f"{article} {label} de {_activity_label(facts)} fue de {_number_es(facts[key])}{unit}."
+                    + _comparison_line(facts, key, unit))
+    return None
+
+
+def _prune_sentences(text: str, problems: list[str]) -> str:
+    numbers = [p for p in problems if re.fullmatch(r"[\d:.,]+", p)]
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        tokens = set(re.findall(r"\d+(?::\d{2})?(?:[.,]\d+)?", sentence))
+        tokens |= {t.replace(",", ".") for t in tokens}
+        if not any(number in tokens or number.replace(".", ",") in tokens for number in numbers):
+            kept.append(sentence)
+    return " ".join(kept)
+
+
 # --------------------------------------------------------------------------- run
 
 def _content(response: dict[str, Any]) -> str:
@@ -452,8 +565,18 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
     packet = build_packet(question, context, now=now, power_provider=power_provider, deadline=deadline)
     event["phase_seconds"]["packet"] = round(time.monotonic() - started, 3)
     event["scope"] = packet["question_scope"]
+    if is_simple_factual(question):
+        factual = factual_answer(question, packet)
+        if factual:
+            event["validation"] = "factual_template"
+            event["budget_consumed_seconds"] = round(time.monotonic() - started, 3)
+            return V5Result(answer=factual, event=event, structured_output={
+                "engine": "v5", "mode": "factual", "confidence": "alta", "missing_data": [],
+                "packet": _prune(packet)})
     messages = build_messages(question, packet)
     last_problem = "NOT_RUN"
+    last_parsed: V5Answer | None = None
+    last_problems: list[str] = []
     for attempt in range(2):
         remaining = deadline - time.monotonic()
         if remaining < 8:
@@ -481,6 +604,7 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         problems = ungrounded_numbers(answer_text, packet, question)
         problems += unsupported_claims(answer_text, packet)
         if problems:
+            last_parsed, last_problems = parsed, problems
             last_problem = "UNGROUNDED_CONTENT"
             event["ungrounded"] = problems[:10]
             messages = messages + [
@@ -495,8 +619,37 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         structured = {"engine": "v5", "confidence": parsed.confidence,
                       "missing_data": parsed.missing_data, "packet": _prune(packet)}
         return V5Result(answer=answer, structured_output=structured, event=event)
+    salvaged = _salvage(last_parsed, last_problems, packet, question)
+    if salvaged:
+        event["validation"] = "pruned_after_retry"
+        event["budget_consumed_seconds"] = round(time.monotonic() - started, 3)
+        return V5Result(answer=salvaged, event=event, structured_output={
+            "engine": "v5", "mode": "pruned", "confidence": last_parsed.confidence if last_parsed else "baja",
+            "missing_data": last_parsed.missing_data if last_parsed else [], "packet": _prune(packet)})
+    factual = factual_answer(question, packet)
+    if factual:
+        event["validation"] = "factual_fallback"
+        return V5Result(answer=factual, event=event, structured_output={
+            "engine": "v5", "mode": "factual", "confidence": "media", "missing_data": [],
+            "packet": _prune(packet)})
     event["validation"] = last_problem
     raise V5Failure(last_problem, event)
+
+
+def _salvage(parsed: V5Answer | None, problems: list[str], packet: dict[str, Any], question: str) -> str | None:
+    """Drop the sentences with ungrounded numbers; keep the answer if its core survives."""
+    if parsed is None or any(not re.fullmatch(r"[\d:.,]+", p) for p in problems):
+        return None
+    fields = {name: _prune_sentences(getattr(parsed, name), problems)
+              for name in ("direct_answer", "interpretation", "score", "conclusion", "recommendation")}
+    if not fields["direct_answer"] or not fields["conclusion"] or not fields["recommendation"]:
+        return None
+    if len(fields["interpretation"]) < 20:
+        fields["interpretation"] = "Sin más detalle verificable en los datos disponibles."
+    candidate = parsed.model_copy(update=fields).text()
+    if ungrounded_numbers(candidate, packet, question) or unsupported_claims(candidate, packet):
+        return None
+    return candidate
 
 
 # --------------------------------------------------------------------------- Garmin detail provider

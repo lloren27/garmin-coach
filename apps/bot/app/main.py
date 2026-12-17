@@ -781,11 +781,11 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     payload = (sync or {}).get('payload') or {}
     for activity in (payload.get('summary') or {}).get('activities') or []:
         origin = activity.get('source') or 'unknown'
-        if origin in {'garmin', 'zepp', 'strava', 'unknown'}:
+        if origin in {'garmin', 'zepp', 'strava', 'intervals', 'unknown'}:
             sources.add(origin)
     wellness = payload.get('wellness') or {}
     for metric in (wellness.get('effective') or {}).values():
-        if isinstance(metric, dict) and metric.get('source') in {'garmin', 'zepp'}:
+        if isinstance(metric, dict) and metric.get('source') in {'garmin', 'zepp', 'intervals'}:
             sources.add(metric['source'])
     lab_tests = [
         {key: item.get(key) for key in ('id', 'created_at', 'status', 'extracted')}

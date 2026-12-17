@@ -139,6 +139,7 @@ class CoachEvidence(BaseModel):
     source: Literal[
         "garmin",
         "strava",
+        "intervals",
         "zepp",
         "unknown",
         "wattwise",

@@ -23,12 +23,23 @@ def resolve_wellness(
     garmin: dict[str, Any] | None,
     zepp: dict[str, Any] | None,
     wellness_date: str,
+    others: dict[str, dict[str, Any] | None] | None = None,
+    policy: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
-    providers = {"garmin": garmin or {}, "zepp": zepp or {}}
+    """Pick one valid value per metric, following the per-metric provider policy."""
+    providers = {"garmin": garmin or {}, "zepp": zepp or {}, **{k: v or {} for k, v in (others or {}).items()}}
+    return resolve_from_providers(providers, wellness_date, policy)
+
+
+def resolve_from_providers(
+    providers: dict[str, dict[str, Any]],
+    wellness_date: str,
+    policy: dict[str, tuple[str, ...]] | None = None,
+) -> dict[str, Any]:
     resolved: dict[str, Any] = {"date": wellness_date}
-    for metric, sources in EFFECTIVE_SOURCE_POLICY.items():
+    for metric, sources in (policy or EFFECTIVE_SOURCE_POLICY).items():
         for source in sources:
-            candidate = _candidate_for(metric, providers[source])
+            candidate = _candidate_for(metric, providers.get(source) or {})
             if is_valid_metric(metric, candidate):
                 resolved[metric] = _with_source(candidate, source)
                 break
@@ -44,6 +55,9 @@ def is_valid_metric(name: str, candidate: Any) -> bool:
     if name == "steps":
         value = _metric_value(candidate)
         return _is_number(value) and value >= 0
+    if name == "hrv":
+        value = _metric_value(candidate)
+        return _is_number(value) and 5 <= value <= 300
     if name == "stress":
         return isinstance(candidate, dict) and _is_number(candidate.get("avg"))
     if name in {"atl", "ctl", "tsb"}:
@@ -86,6 +100,8 @@ def _valid_sleep(candidate: Any) -> bool:
     total = candidate.get("total_minutes")
     start = candidate.get("start")
     end = candidate.get("end")
+    if _is_number(total) and 0 < total <= 1440 and candidate.get("times_unavailable") is True:
+        return True  # some providers (intervals.icu) report the duration without start and end
     if not (_is_number(total) and total > 0 and isinstance(start, str) and isinstance(end, str)):
         return False
     try:

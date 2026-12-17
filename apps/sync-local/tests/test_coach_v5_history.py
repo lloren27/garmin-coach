@@ -237,6 +237,28 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class EvalTenFixesTest(unittest.TestCase):
+    def test_trend_direction_is_checked(self):
+        packet = {"history": {"efficiency_trend": {"cycling": {"direction": "worse"}}}, "question_scope": {"kind": "history"}}
+        self.assertTrue(unsupported_claims("Tu eficiencia ha mejorado un 13,1 % en bici.", packet))
+        self.assertEqual(unsupported_claims("Tu eficiencia en bici ha empeorado un 13,1 %.", packet), [])
+        self.assertTrue(unsupported_claims("La VFC subió un 5 %, señal de fatiga.", {}))
+
+    def test_relation_computed_in_code(self):
+        from garmin_sync.coach_v5 import load_wellness_relation, relation_answer
+        weekly, series = [], {}
+        for i in range(8):
+            start = date(2026, 10, 19) + timedelta(days=7 * i)
+            weekly.append({"week_start": start.isoformat(), "load": 500 if i in (2, 5) else 200})
+            for d in range(7):
+                series[start + timedelta(days=d)] = {"resting_hr": 50 if i in (2, 5) else 45, "hrv_ms": 50}
+        relation = load_wellness_relation(weekly, series)
+        self.assertEqual(relation["metrics"]["resting_hr"]["difference"], 5.0)
+        text = relation_answer({"history": {"load_wellness_relation": relation}})
+        self.assertIn("empeoró: pulso en reposo", text)
+        self.assertIn("no demuestra causa", text)
+
+
 class IntervalsSourceTest(unittest.TestCase):
     def test_rolling_ftp_and_load_source(self):
         context = _context()

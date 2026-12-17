@@ -36,11 +36,11 @@ QUESTIONS = ROOT / "tests" / "fixtures" / "coach_v5_real_questions.json"
 RESULTS = ROOT / "tests" / "results"
 
 
-def live_context() -> dict:
+def live_context(history_limit: int = 28) -> dict:
     from garmin_sync.ai_worker import get_json
 
     context = {"sync": get_json("/status").get("sync") or {},
-               "history": get_json("/history?limit=28").get("history") or []}
+               "history": get_json(f"/history?limit={history_limit}").get("history") or []}
     try:
         context["wellness_days"] = get_json("/wellness/history?limit=60").get("wellness_days") or {}
     except Exception as exc:  # older backend without the endpoint
@@ -54,10 +54,11 @@ def main() -> int:
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--only", help="Run only the question with this id")
     parser.add_argument("--packets-only", action="store_true")
+    parser.add_argument("--history-limit", type=int, default=28, help="History snapshots to fetch (use 120 for 90-day questions)")
     parser.add_argument("--budget", type=float, default=float(os.getenv("COACH_V5_BUDGET_SECONDS", "100")))
     args = parser.parse_args()
 
-    context = json.loads(args.context.read_text()) if args.context else live_context()
+    context = json.loads(args.context.read_text()) if args.context else live_context(args.history_limit)
     questions = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.only:
         questions = [q for q in questions if q["id"] == args.only]

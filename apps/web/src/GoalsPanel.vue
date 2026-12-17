@@ -8,6 +8,10 @@ const SPORTS = {
   running: 'Carrera', trail: 'Trail', cycling: 'Ciclismo', gravel: 'Gravel', mtb: 'BTT',
   triathlon: 'Triatlón', duathlon: 'Duatlón', swimming: 'Natación', hyrox: 'Hyrox', other: 'Otro',
 }
+const COUNTRIES = {
+  ES: 'España', PT: 'Portugal', FR: 'Francia', AD: 'Andorra', IT: 'Italia', DE: 'Alemania',
+  GB: 'Reino Unido', BE: 'Bélgica', NL: 'Países Bajos', CH: 'Suiza', AT: 'Austria', US: 'Estados Unidos', '': 'Otro',
+}
 const EXPORT_LABELS = {
   none: '', pending: 'Pendiente de añadir a intervals.icu', exported: 'En tu calendario de intervals.icu',
   failed: 'No se pudo añadir a intervals.icu',
@@ -20,6 +24,7 @@ const notice = ref('')
 const busy = ref(false)
 const search = reactive({ q: '', sport: '', from: '' })
 const results = ref(null)
+const upcoming = ref([])
 const choosing = ref(null)
 const goalForm = reactive({ priority: 'A', course_name: '', target_kind: 'finish', target_value: '' })
 const creating = ref(false)
@@ -132,6 +137,17 @@ function friendlyError(detail) {
     'start_date must be within the last year or the next three': 'La fecha debe estar entre el año pasado y los próximos tres.',
     'website must start with http:// or https://': 'La web debe empezar por http:// o https://.',
     'time target must be H:MM or H:MM:SS': 'Escribe el tiempo como H:MM o H:MM:SS.',
+    'country must be an ISO code like ES': 'Elige el país de la lista.',
+    'sports must list 1 to 6 sports': 'Elige un deporte.',
+    'unknown sport': 'Elige un deporte de la lista.',
+    'start_date must be YYYY-MM-DD': 'La fecha no es válida.',
+    'name is required': 'Escribe el nombre del evento.',
+    'course name is required': 'Pon nombre al recorrido o deja vacíos distancia y desnivel.',
+    'distance_km out of range': 'La distancia no es válida.',
+    'elevation_m out of range': 'El desnivel no es válido.',
+    'target.value is required': 'Escribe el valor de la meta.',
+    'target.value must be a whole number': 'La meta debe ser un número entero.',
+    'course_name is not one of the event\'s courses': 'Ese recorrido no es de este evento.',
   }
   return known[detail] || (detail ? `No se pudo guardar: ${detail}` : 'No se pudo completar la acción.')
 }
@@ -178,6 +194,22 @@ async function loadGoals() {
   }
 }
 
+async function loadUpcoming() {
+  try {
+    upcoming.value = (await api('/api/web/events')).events
+  } catch (cause) {
+    upcoming.value = []
+  }
+}
+
+function openCreate() {
+  creating.value = true
+  duplicates.value = []
+  eventForm.name = search.q.trim()
+  if (search.sport) eventForm.sport = search.sport
+  Object.assign(goalForm, { priority: 'A', course_name: '', target_kind: 'finish', target_value: '' })
+}
+
 async function runSearch() {
   busy.value = true
   notice.value = ''
@@ -189,11 +221,7 @@ async function runSearch() {
   if (search.from) params.set('from', search.from)
   try {
     results.value = (await api(`/api/web/events?${params}`)).events
-    if (!results.value.length) {
-      creating.value = true
-      eventForm.name = search.q.trim()
-      if (search.sport) eventForm.sport = search.sport
-    }
+    if (!results.value.length) openCreate()
   } catch (cause) {
     if (cause.status !== 401) error.value = cause.message
   } finally {
@@ -223,7 +251,8 @@ async function saveGoal() {
     choosing.value = null
     results.value = null
     creating.value = false
-    await loadGoals()
+    duplicates.value = []
+    await Promise.all([loadGoals(), loadUpcoming()])
     notice.value = `«${goal.event.name}» añadido a tus objetivos.`
     confirmExport.value = goal.id
   } catch (cause) {
@@ -234,9 +263,10 @@ async function saveGoal() {
 }
 
 function eventPayload() {
-  const course = eventForm.course_name.trim()
+  const courseName = eventForm.course_name.trim() || (eventForm.distance_km || eventForm.elevation_m ? 'Recorrido' : '')
+  const course = courseName
     ? [{
-        name: eventForm.course_name.trim(),
+        name: courseName,
         ...(eventForm.distance_km ? { distance_km: Number(eventForm.distance_km) } : {}),
         ...(eventForm.elevation_m ? { elevation_m: Number(eventForm.elevation_m) } : {}),
       }]
@@ -251,23 +281,23 @@ function eventPayload() {
 async function createEvent(force = false) {
   busy.value = true
   error.value = ''
+  let event = null
   try {
     const body = await api(`/api/web/events${force ? '?force=true' : ''}`, {
       method: 'POST', body: JSON.stringify(eventPayload()),
     })
-    if (!body.created) {
-      duplicates.value = body.duplicates
-      return
-    }
-    duplicates.value = []
-    creating.value = false
-    startGoal(body.event)
-    results.value = [body.event]
+    if (body.created) event = body.event
+    else duplicates.value = body.duplicates
   } catch (cause) {
     if (cause.status !== 401) error.value = cause.message
   } finally {
     busy.value = false
   }
+  if (!event) return
+  // Creating an event from here always means "this is my goal": save both in one step.
+  choosing.value = event
+  goalForm.course_name = event.courses?.[0]?.name || ''
+  await saveGoal()
 }
 
 async function updateGoal(goal, changes, message) {
@@ -285,7 +315,7 @@ async function updateGoal(goal, changes, message) {
   }
 }
 
-onMounted(loadGoals)
+onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
 </script>
 
 <template>
@@ -430,6 +460,22 @@ onMounted(loadGoals)
       <button class="secondary-button" type="submit" :disabled="busy">Buscar</button>
     </form>
 
+    <p class="goal-meta">El buscador busca en el catálogo de trAIner (eventos creados por los usuarios y las carreras que tengas en intervals.icu). Si tu carrera no está, créala: quedará guardada para ti y para otros.</p>
+
+    <div v-if="!results && upcoming.length" class="goal-results">
+      <h2>Próximos eventos del catálogo</h2>
+      <ul class="goal-list">
+        <li v-for="event in upcoming" :key="event.id" class="goal-card">
+          <div>
+            <strong>{{ event.name }}</strong>
+            <div class="goal-meta">{{ dateLabel(event.start_date) }} · {{ sportsLabel(event.sports) }}
+              <span v-if="placeLabel(event)"> · {{ placeLabel(event) }}</span><span v-if="event.mine"> · creado por ti</span></div>
+          </div>
+          <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button>
+        </li>
+      </ul>
+    </div>
+
     <div v-if="results" class="goal-results">
       <p v-if="!results.length">No hemos encontrado ningún evento. Puedes crearlo.</p>
       <ul v-else class="goal-list">
@@ -443,7 +489,7 @@ onMounted(loadGoals)
           <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button>
         </li>
       </ul>
-      <button v-if="!creating" class="text-button" type="button" @click="creating = true; eventForm.name = search.q">
+      <button v-if="!creating" class="text-button" type="button" @click="openCreate">
         ¿No aparece? Crear evento</button>
     </div>
 
@@ -489,8 +535,10 @@ onMounted(loadGoals)
       <input id="event-date" v-model="eventForm.start_date" type="date" required />
       <label for="event-city">Ciudad</label>
       <input id="event-city" v-model="eventForm.city" maxlength="100" />
-      <label for="event-country">País (código)</label>
-      <input id="event-country" v-model="eventForm.country" maxlength="2" />
+      <label for="event-country">País</label>
+      <select id="event-country" v-model="eventForm.country">
+        <option v-for="(label, code) in COUNTRIES" :key="code" :value="code">{{ label }}</option>
+      </select>
       <label for="event-course">Recorrido (opcional)</label>
       <input id="event-course" v-model="eventForm.course_name" maxlength="80" placeholder="Ej.: Largo" />
       <label for="event-distance">Distancia (km)</label>
@@ -499,6 +547,22 @@ onMounted(loadGoals)
       <input id="event-elevation" v-model="eventForm.elevation_m" type="number" min="0" step="1" />
       <label for="event-web">Web</label>
       <input id="event-web" v-model="eventForm.website" type="url" maxlength="500" placeholder="https://" />
+      <label for="event-priority">Prioridad del objetivo</label>
+      <select id="event-priority" v-model="goalForm.priority">
+        <option value="A">A · Carrera principal</option>
+        <option value="B">B · Importante</option>
+        <option value="C">C · Preparación</option>
+      </select>
+      <label for="event-target">Meta</label>
+      <select id="event-target" v-model="goalForm.target_kind">
+        <option value="finish">Terminar</option>
+        <option value="time">Tiempo</option>
+        <option value="position">Puesto</option>
+        <option value="power">Potencia media (W)</option>
+        <option value="other">Otra</option>
+      </select>
+      <input v-if="goalForm.target_kind !== 'finish'" v-model="goalForm.target_value" aria-label="Valor de la meta del evento"
+        :placeholder="goalForm.target_kind === 'time' ? 'H:MM' : ''" required />
       <label class="goal-check"><input v-model="eventForm.visibility" type="checkbox" true-value="private" false-value="public" />
         Solo para mí (no lo verán otros usuarios)</label>
 
@@ -510,9 +574,9 @@ onMounted(loadGoals)
             <button class="text-button" type="button" @click="startGoal(event)">Usar este</button>
           </li>
         </ul>
-        <button class="text-button" type="button" :disabled="busy" @click="createEvent(true)">No, es otro: crearlo</button>
+        <button class="text-button" type="button" :disabled="busy" @click="createEvent(true)">No, es otro: crearlo y añadirlo</button>
       </div>
-      <button v-else class="primary-button" type="submit" :disabled="busy">Crear evento</button>
+      <button v-else class="primary-button" type="submit" :disabled="busy">Crear evento y añadirlo a mis objetivos</button>
       <button class="text-button" type="button" @click="creating = false; duplicates = []">Cancelar</button>
     </form>
   </section>

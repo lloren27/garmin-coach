@@ -8,6 +8,10 @@ const SPORTS = {
   running: 'Carrera', trail: 'Trail', cycling: 'Ciclismo', gravel: 'Gravel', mtb: 'BTT',
   triathlon: 'Triatlón', duathlon: 'Duatlón', swimming: 'Natación', hyrox: 'Hyrox', other: 'Otro',
 }
+const COUNTRIES = {
+  ES: 'España', PT: 'Portugal', FR: 'Francia', AD: 'Andorra', IT: 'Italia', DE: 'Alemania',
+  GB: 'Reino Unido', BE: 'Bélgica', NL: 'Países Bajos', CH: 'Suiza', AT: 'Austria', US: 'Estados Unidos', '': 'Otro',
+}
 const EXPORT_LABELS = {
   none: '', pending: 'Pendiente de añadir a intervals.icu', exported: 'En tu calendario de intervals.icu',
   failed: 'No se pudo añadir a intervals.icu',
@@ -133,6 +137,17 @@ function friendlyError(detail) {
     'start_date must be within the last year or the next three': 'La fecha debe estar entre el año pasado y los próximos tres.',
     'website must start with http:// or https://': 'La web debe empezar por http:// o https://.',
     'time target must be H:MM or H:MM:SS': 'Escribe el tiempo como H:MM o H:MM:SS.',
+    'country must be an ISO code like ES': 'Elige el país de la lista.',
+    'sports must list 1 to 6 sports': 'Elige un deporte.',
+    'unknown sport': 'Elige un deporte de la lista.',
+    'start_date must be YYYY-MM-DD': 'La fecha no es válida.',
+    'name is required': 'Escribe el nombre del evento.',
+    'course name is required': 'Pon nombre al recorrido o deja vacíos distancia y desnivel.',
+    'distance_km out of range': 'La distancia no es válida.',
+    'elevation_m out of range': 'El desnivel no es válido.',
+    'target.value is required': 'Escribe el valor de la meta.',
+    'target.value must be a whole number': 'La meta debe ser un número entero.',
+    'course_name is not one of the event\'s courses': 'Ese recorrido no es de este evento.',
   }
   return known[detail] || (detail ? `No se pudo guardar: ${detail}` : 'No se pudo completar la acción.')
 }
@@ -248,9 +263,10 @@ async function saveGoal() {
 }
 
 function eventPayload() {
-  const course = eventForm.course_name.trim()
+  const courseName = eventForm.course_name.trim() || (eventForm.distance_km || eventForm.elevation_m ? 'Recorrido' : '')
+  const course = courseName
     ? [{
-        name: eventForm.course_name.trim(),
+        name: courseName,
         ...(eventForm.distance_km ? { distance_km: Number(eventForm.distance_km) } : {}),
         ...(eventForm.elevation_m ? { elevation_m: Number(eventForm.elevation_m) } : {}),
       }]
@@ -519,8 +535,10 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       <input id="event-date" v-model="eventForm.start_date" type="date" required />
       <label for="event-city">Ciudad</label>
       <input id="event-city" v-model="eventForm.city" maxlength="100" />
-      <label for="event-country">País (código)</label>
-      <input id="event-country" v-model="eventForm.country" maxlength="2" />
+      <label for="event-country">País</label>
+      <select id="event-country" v-model="eventForm.country">
+        <option v-for="(label, code) in COUNTRIES" :key="code" :value="code">{{ label }}</option>
+      </select>
       <label for="event-course">Recorrido (opcional)</label>
       <input id="event-course" v-model="eventForm.course_name" maxlength="80" placeholder="Ej.: Largo" />
       <label for="event-distance">Distancia (km)</label>

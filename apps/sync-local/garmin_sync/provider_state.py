@@ -44,8 +44,10 @@ def context_provider_states(extra, now):
     collected = extra.get('generated_at')
     for scope, statuses in [('activities', extra.get('activity_provider_status') or {}),
                             ('wellness', (extra.get('wellness') or {}).get('provider_status') or extra.get('provider_status') or {})]:
-        providers = ('garmin', 'zepp', 'strava') if scope == 'activities' else ('garmin', 'zepp')
+        providers = ('garmin', 'zepp', 'strava', 'intervals') if scope == 'activities' else ('garmin', 'zepp', 'intervals')
         for provider in providers:
+            if provider == 'intervals' and provider not in statuses:
+                continue  # only report intervals.icu once it is configured
             result[f'{provider}.{scope}'] = state_record(statuses.get(provider), scope=scope,
                                                        now=now, collected_at=collected)
     raw = extra.get('wattwise_live')

@@ -2333,6 +2333,8 @@ def _activity_source_label(activity: dict[str, Any]) -> str:
     source = activity.get("source")
     if source == "zepp":
         return "Zepp"
+    if source == "intervals":
+        return "intervals.icu"
     if source == "strava":
         device = str(activity.get("source_device") or "").lower()
         return "CMF vía Strava" if "cmf" in device or "nothing" in device else "Strava"

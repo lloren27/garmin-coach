@@ -6,15 +6,30 @@ import math
 from typing import Any
 
 
+ENRICH_FIELDS = ('training_load', 'normalized_power', 'avg_power', 'max_power', 'intensity_factor',
+                 'rolling_ftp', 'ftp_at_activity', 'decoupling_pct', 'efficiency_factor', 'lap_count',
+                 'avg_hr', 'max_hr', 'elevation_gain_m', 'race')
+
+
 def merge_activities(
     garmin: list[dict[str, Any]],
     zepp: list[dict[str, Any]],
     strava: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Combine normalized records in provider-priority order."""
+    """Combine normalized records in provider-priority order (Garmin, Zepp, Strava)."""
+    return merge_provider_batches([garmin, zepp, strava or []])
 
+
+def merge_by_order(batches: dict[str, list[dict[str, Any]]], order: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Merge any providers' activities: the first provider in `order` wins a duplicate."""
+    ranked = [batches.get(name) or [] for name in order]
+    ranked += [rows for name, rows in batches.items() if name not in order]
+    return merge_provider_batches(ranked)
+
+
+def merge_provider_batches(batches: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
-    for provider_activities in (garmin, zepp, strava or []):
+    for provider_activities in batches:
         batch = _unique_by_id(provider_activities)
         # A fuzzy match must be one-to-one in both directions within a provider.
         # Otherwise the arrival order would decide which real session disappears.
@@ -42,6 +57,15 @@ def merge_activities(
                         row[field] = item[field]
                 if not row.get('started_at') and item.get('started_at'):
                     row['started_at'] = item['started_at']
+                # Analysis fields the primary record lacks (Garmin runs often come without a
+                # training load) are filled from the secondary one, and the origin is recorded.
+                enriched = []
+                for field in ENRICH_FIELDS:
+                    if row.get(field) in (None, '', 0) and item.get(field) not in (None, '', 0):
+                        row[field] = deepcopy(item[field])
+                        enriched.append(field)
+                if enriched:
+                    row.setdefault('enriched_from', {}).update({f: item.get('source') or 'unknown' for f in enriched})
                 row['source_records'] = _origins(row, item)
             else:
                 if candidates:
@@ -100,7 +124,8 @@ def _is_duplicate(garmin: dict[str, Any], zepp: dict[str, Any]) -> bool:
 def _same_garmin_strava_recording(left, right):
     # Garmin's timer and Strava's elapsed time can differ substantially with
     # pauses. Require a tight recording fingerprint before ignoring duration.
-    if {left.get('source'), right.get('source')} != {'garmin', 'strava'}:
+    sources = {left.get('source'), right.get('source')}
+    if 'garmin' not in sources or not sources & {'strava', 'intervals'}:
         return False
     a, b = _positive_number(left.get('km')), _positive_number(right.get('km'))
     hr_a, hr_b = _positive_number(left.get('avg_hr')), _positive_number(right.get('avg_hr'))

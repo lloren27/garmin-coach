@@ -14,7 +14,9 @@ import httpx
 from dotenv import load_dotenv
 from garminconnect import Garmin
 
-from .activity_merge import merge_activities
+from .activity_merge import merge_activities, merge_by_order
+from .intervals_icu_provider import IntervalsIcuProvider
+from .provider_registry import activity_order, capabilities, wellness_order, wellness_policy
 from .running_analytics import enrich_running_load
 from .strava_activity_provider import StravaActivityProvider, StravaTokenStore
 from .wellness_resolver import resolve_wellness
@@ -485,6 +487,7 @@ def collect_wellness_history(
     dates: list[date],
     zepp_provider: ZeppProvider,
     timezone_name: str,
+    intervals_provider: IntervalsIcuProvider | None = None,
 ) -> dict[str, Any]:
     ordered_dates = sorted(dates)
     garmin_days = {
@@ -499,9 +502,18 @@ def collect_wellness_history(
         day.isoformat(): _zepp_result_data(zepp_results.get(day.isoformat()))
         for day in ordered_dates
     }
+    intervals_days: dict[str, Any] = {}
+    intervals_status: dict[str, Any] = {"status": "disabled"}
+    if intervals_provider is not None and intervals_provider.enabled:
+        try:
+            intervals_days, intervals_status = intervals_provider.fetch_wellness(ordered_dates)
+        except Exception:
+            intervals_days, intervals_status = {}, {"status": "api_error"}
+    policy = wellness_policy(wellness_order())
     history = {
         day_text: {
-            "effective": resolve_wellness(garmin_days[day_text], zepp_days[day_text], day_text),
+            "effective": resolve_wellness(garmin_days[day_text], zepp_days[day_text], day_text,
+                                          others={"intervals": intervals_days.get(day_text)}, policy=policy),
         }
         for day_text in garmin_days
     }
@@ -517,11 +529,14 @@ def collect_wellness_history(
         "timezone": timezone_name,
         "garmin": garmin_days,
         "zepp": zepp_days,
+        "intervals": intervals_days,
         "history": history,
         "effective": history[today]["effective"],
         "provider_status": {
             "zepp": _stamp_status(zepp_status, ordered_dates[0], ordered_dates[-1]),
             "garmin": _stamp_status(garmin_status, ordered_dates[0], ordered_dates[-1]),
+            **({"intervals": _stamp_status(intervals_status, ordered_dates[0], ordered_dates[-1])}
+               if intervals_provider is not None and intervals_provider.enabled else {}),
         },
     }
 
@@ -1010,10 +1025,18 @@ def _build_payload() -> dict[str, Any]:
     strava_activities, strava_activity_status = _fetch_provider_activities(
         strava_activity_provider, *_strava_activity_date_range()
     )
-    activities = merge_activities(
-        garmin_activities,
-        zepp_activities,
-        strava_activities,
+    intervals_provider = IntervalsIcuProvider(
+        api_key=os.getenv("INTERVALS_ICU_API_KEY", ""),
+        athlete_id=os.getenv("INTERVALS_ICU_ATHLETE_ID", "0"),
+        timezone_name=timezone_name,
+    )
+    intervals_activities, intervals_activity_status = _fetch_provider_activities(
+        intervals_provider, *_intervals_activity_date_range()
+    )
+    activities = merge_by_order(
+        {"garmin": garmin_activities, "zepp": zepp_activities, "strava": strava_activities,
+         "intervals": intervals_activities},
+        activity_order(),
     )
     summary = summarize_normalized(activities, profile)
     wellness_dates = _wellness_dates()
@@ -1030,8 +1053,13 @@ def _build_payload() -> dict[str, Any]:
             "garmin": _stamp_status(garmin_status, _today()-timedelta(days=120), _today()),
             "zepp": _stamp_status(activity_status, activity_start, activity_end),
             "strava": _stamp_status(strava_activity_status, *_strava_activity_date_range()),
+            **({"intervals": _stamp_status(intervals_activity_status, *_intervals_activity_date_range())}
+               if intervals_provider.enabled else {}),
         },
-        "wellness": collect_wellness_history(client, wellness_dates, zepp_provider, timezone_name),
+        "providers": {"activity_order": list(activity_order()), "wellness_order": list(wellness_order()),
+                      "capabilities": capabilities(tuple(dict.fromkeys(activity_order() + wellness_order())))},
+        "wellness": collect_wellness_history(client, wellness_dates, zepp_provider, timezone_name,
+                                             intervals_provider),
         "physiology": compact_physiology(client),
         "plan_level": choose_plan_level(summary),
         "race": {
@@ -1081,6 +1109,14 @@ def _activity_date_range() -> tuple[date, date]:
         lookback = int(os.getenv("ZEPP_ACTIVITY_SYNC_LOOKBACK_DAYS", "3"))
     except ValueError:
         lookback = 3
+    return _today() - timedelta(days=max(0, lookback)), _today()
+
+
+def _intervals_activity_date_range() -> tuple[date, date]:
+    try:
+        lookback = int(os.getenv("INTERVALS_ACTIVITY_SYNC_LOOKBACK_DAYS", "120"))
+    except ValueError:
+        lookback = 120
     return _today() - timedelta(days=max(0, lookback)), _today()
 
 

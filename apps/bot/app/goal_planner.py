@@ -366,3 +366,42 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
             "ftp": ftp,
         },
     }
+
+
+ADJUST_REASONS = {"fatigue", "missed_session", "availability", "poor_sleep"}
+
+
+def adjustment_proposal(active_plan: dict[str, Any] | None, new_plan: dict[str, Any], *, reason: str,
+                        today: date) -> dict[str, Any]:
+    """Compare the active plan's remaining sessions with a recomputed week. Nothing is saved here."""
+    if reason not in ADJUST_REASONS:
+        raise PlanInputError("reason must be fatigue, missed_session, availability or poor_sleep")
+
+    def key(session: dict[str, Any]) -> tuple:
+        return (session.get("date"), session.get("sport"), session.get("session_type"),
+                session.get("duration_min"))
+
+    before = [
+        {k: s.get(k) for k in ("date", "sport", "session_type", "title", "duration_min", "status")}
+        for s in (active_plan or {}).get("sessions") or []
+        if str(s.get("date") or "") >= today.isoformat() and s.get("status", "planned") == "planned"
+    ]
+    after = [{k: s.get(k) for k in ("date", "sport", "session_type", "title", "duration_min")}
+             for s in new_plan["sessions"]]
+    before_keys, after_keys = {key(s) for s in before}, {key(s) for s in after}
+    removed = [s for s in before if key(s) not in after_keys]
+    added = [s for s in after if key(s) not in before_keys]
+    summary = {
+        "fatigue": "Bajo la carga de los próximos días porque indicas cansancio.",
+        "poor_sleep": "Bajo la intensidad hasta que se recuperen el sueño y la VFC.",
+        "missed_session": "Reorganizo lo que queda de semana sin acumular la sesión perdida.",
+        "availability": "Recoloco las sesiones en los días que tienes disponibles.",
+    }[reason]
+    return {
+        "reason": reason, "summary": summary, "before": before, "after": after,
+        "removed": removed, "added": added, "unchanged": len(before) - len(removed),
+        "load_before": sum(int(s.get("estimated_load") or 0) for s in (active_plan or {}).get("sessions") or []
+                           if str(s.get("date") or "") >= today.isoformat()),
+        "load_after": new_plan["goal_plan"]["week_load_planned"],
+        "readiness": new_plan["goal_plan"]["readiness"], "reasons": new_plan["goal_plan"]["reasons"],
+    }

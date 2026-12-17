@@ -851,6 +851,29 @@ async def web_goal_plan_save(payload: dict, account: dict = Depends(require_web_
     return await asyncio.to_thread(build_and_save)
 
 
+@app.post("/api/web/goals/plan/adjust")
+async def web_goal_plan_adjust(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Propose an adjustment of the coming days; with confirm=true it is saved as the active plan."""
+    _goals_available()
+    reason = payload.get("reason") if isinstance(payload, dict) else None
+    if reason not in goal_planner.ADJUST_REASONS:
+        raise HTTPException(status_code=422, detail="reason must be fatigue, missed_session, availability or poor_sleep")
+    owner_id = account["owner_id"]
+
+    def propose() -> dict:
+        request = {**payload, "fatigue_reported": reason in {"fatigue", "poor_sleep"} or payload.get("fatigue_reported") is True}
+        new_plan = _goal_plan_for(owner_id, request)
+        today = datetime.now(MADRID).date()
+        proposal = goal_planner.adjustment_proposal(load_active_training_plan(owner_id), new_plan, reason=reason, today=today)
+        if payload.get("confirm") is True:
+            new_plan["goal_plan"]["adjustment"] = {k: proposal[k] for k in ("reason", "summary")}
+            saved = save_training_plan(new_plan, owner_id)
+            return {"proposal": proposal, "saved": True, "plan_id": saved["id"]}
+        return {"proposal": proposal, "saved": False}
+
+    return await asyncio.to_thread(propose)
+
+
 def _sync_goal_owner() -> str:
     owner_id = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
     if not owner_id:

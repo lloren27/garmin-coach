@@ -132,3 +132,30 @@ test('previews a goal plan and saves it only after confirmation', async () => {
   expect(wrapper.text()).toContain('Plan guardado como tu plan activo')
   wrapper.unmount()
 })
+
+test('adjustment is proposed first and applied only after confirmation', async () => {
+  const bodies = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/adjust': (_u, init) => {
+      const body = JSON.parse(init.body)
+      bodies.push(body)
+      return response(200, body.confirm ? { saved: true, proposal: {} } : { saved: false, proposal: {
+        summary: 'Bajo la carga.', load_before: 480, load_after: 300, removed: [{ date: '2026-12-19', title: 'Umbral', duration_min: 75 }],
+        added: [{ date: '2026-12-19', title: 'Rodaje suave', duration_min: 60 }] } })
+    },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Proponer ajuste').trigger('click')
+  await flushPromises()
+  expect(bodies[0].reason).toBe('fatigue')
+  expect(bodies[0].confirm).toBeUndefined()
+  expect(wrapper.text()).toContain('480 → 300 TSS')
+  await wrapper.findAll('button').find((b) => b.text() === 'Aplicar ajuste').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, aplicar').trigger('click')
+  await flushPromises()
+  expect(bodies[1].confirm).toBe(true)
+  expect(wrapper.text()).toContain('Ajuste aplicado')
+  wrapper.unmount()
+})

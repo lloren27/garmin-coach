@@ -115,6 +115,15 @@ class WebGoalsRoutesTests(unittest.TestCase):
         active = store.load_active_training_plan("owner-a")
         self.assertEqual(active["id"], saved.json()["plan_id"])
         self.assertTrue(active.get("goal_plan", {}).get("macro") or active.get("document", {}).get("goal_plan"))
+        self.assertEqual(self.client.post("/api/web/goals/plan/adjust", json={"reason": "x"}, headers=headers).status_code, 422)
+        proposal = self.client.post("/api/web/goals/plan/adjust", json={"reason": "fatigue"}, headers=headers).json()
+        self.assertFalse(proposal["saved"])
+        self.assertEqual(store.load_active_training_plan("owner-a")["id"], saved.json()["plan_id"])
+        self.assertEqual(proposal["proposal"]["readiness"], "recovery")
+        applied = self.client.post("/api/web/goals/plan/adjust", json={"reason": "fatigue", "confirm": True},
+                                   headers=headers).json()
+        self.assertTrue(applied["saved"])
+        self.assertEqual(store.load_active_training_plan("owner-a")["id"], applied["plan_id"])
 
 
 if __name__ == "__main__":

@@ -134,3 +134,28 @@ class PlanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdjustmentTests(unittest.TestCase):
+    def test_fatigue_proposal_lists_changes_and_lower_load(self):
+        active = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        tired = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281, fatigue_reported=True)
+        proposal = gp.adjustment_proposal(active, tired, reason="fatigue", today=TODAY)
+        self.assertEqual(proposal["readiness"], "recovery")
+        self.assertLess(proposal["load_after"], proposal["load_before"])
+        self.assertTrue(any(s["session_type"] == "quality" for s in proposal["removed"]))
+        self.assertIn("cansancio", proposal["summary"])
+
+    def test_same_inputs_change_nothing_and_bad_reason(self):
+        active = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        again = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        proposal = gp.adjustment_proposal(active, again, reason="availability", today=TODAY)
+        self.assertEqual((proposal["removed"], proposal["added"]), ([], []))
+        with self.assertRaises(gp.PlanInputError):
+            gp.adjustment_proposal(active, again, reason="whim", today=TODAY)
+
+    def test_done_sessions_are_not_touched(self):
+        active = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        active["sessions"][0]["status"] = "completed"
+        proposal = gp.adjustment_proposal(active, active, reason="missed_session", today=TODAY)
+        self.assertEqual(len(proposal["before"]), len(active["sessions"]) - 1)

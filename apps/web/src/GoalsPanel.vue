@@ -73,6 +73,34 @@ async function savePlan() {
   }
 }
 
+const ADJUST_REASONS = {
+  fatigue: 'Estoy cansado', poor_sleep: 'He dormido mal', missed_session: 'He perdido una sesión',
+  availability: 'Cambian mis días disponibles',
+}
+const adjustReason = ref('fatigue')
+const adjustment = ref(null)
+const confirmAdjust = ref(false)
+
+async function proposeAdjustment(confirm = false) {
+  busy.value = true
+  error.value = ''
+  try {
+    const body = await api('/api/web/goals/plan/adjust', {
+      method: 'POST', body: JSON.stringify({ ...planRequest(), reason: adjustReason.value, ...(confirm ? { confirm: true } : {}) }),
+    })
+    adjustment.value = body.proposal
+    confirmAdjust.value = false
+    if (body.saved) {
+      adjustment.value = null
+      notice.value = 'Ajuste aplicado: tu plan activo se ha actualizado. El anterior queda en el historial.'
+    }
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
 function weekdayLabel(value) {
   return WEEKDAYS[(new Date(`${value}T12:00:00Z`).getUTCDay() + 6) % 7]
 }
@@ -354,6 +382,31 @@ onMounted(loadGoals)
         </template>
         <button v-else class="primary-button" type="button" :disabled="busy" @click="confirmPlan = true">Usar este plan</button>
         <p v-if="planSaved" role="status">{{ planSaved }}</p>
+      </div>
+
+      <h2>Ajustar la semana</h2>
+      <label for="adjust-reason">Motivo</label>
+      <select id="adjust-reason" v-model="adjustReason">
+        <option v-for="(label, key) in ADJUST_REASONS" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <button class="secondary-button" type="button" :disabled="busy" @click="proposeAdjustment(false)">Proponer ajuste</button>
+      <div v-if="adjustment" class="goal-plan-preview">
+        <p>{{ adjustment.summary }} Carga de los próximos días: {{ adjustment.load_before }} → {{ adjustment.load_after }} TSS.</p>
+        <p v-if="!adjustment.removed.length && !adjustment.added.length">No hace falta cambiar nada.</p>
+        <ul v-else class="goal-week">
+          <li v-for="item in adjustment.removed" :key="'r' + item.date + item.title">
+            <s>{{ weekdayLabel(item.date) }} · {{ item.title }} · {{ item.duration_min }} min</s></li>
+          <li v-for="item in adjustment.added" :key="'a' + item.date + item.title">
+            <strong>{{ weekdayLabel(item.date) }} · {{ item.title }} · {{ item.duration_min }} min</strong></li>
+        </ul>
+        <template v-if="adjustment.removed.length || adjustment.added.length">
+          <template v-if="confirmAdjust">
+            <p>¿Aplicar este ajuste a tu plan activo?</p>
+            <button class="primary-button" type="button" :disabled="busy" @click="proposeAdjustment(true)">Sí, aplicar</button>
+            <button class="text-button" type="button" @click="confirmAdjust = false">No</button>
+          </template>
+          <button v-else class="primary-button" type="button" @click="confirmAdjust = true">Aplicar ajuste</button>
+        </template>
       </div>
     </section>
 

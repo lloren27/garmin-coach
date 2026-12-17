@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -150,6 +151,18 @@ async function selectPlan() {
 
 function sessionUrl(session) {
   return `/api/web/training-plan/${encodeURIComponent(selectedPlan.value)}/sessions/${encodeURIComponent(session.id)}`
+}
+
+const intensityLabels = { recovery: 'recuperación', easy: 'suave', low: 'baja', moderate: 'moderada', steady: 'sostenida', tempo: 'tempo', threshold: 'umbral', hard: 'alta', high: 'alta', very_hard: 'muy alta', max: 'máxima' }
+const sportIcons = { running: 'running', cycling: 'cycling', swimming: 'swimming', strength: 'strength', recovery: 'recovery', none: 'rest' }
+
+function sportIcon(sport) { return sportIcons[sport] || 'other' }
+function intensityLabel(value) { return intensityLabels[String(value).toLowerCase()] || value }
+function statusTone(status) {
+  if (['completed', 'completed_as_planned', 'manually_completed'].includes(status)) return 'done'
+  if (['partial', 'partially_completed', 'substituted'].includes(status)) return 'partial'
+  if (status === 'skipped') return 'skipped'
+  return 'pending'
 }
 
 const sportLabels = { running: 'Carrera', cycling: 'Ciclismo', swimming: 'Natación', strength: 'Fuerza', other: 'Otro', recovery: 'Recuperación', none: 'Descanso' }
@@ -353,31 +366,37 @@ onBeforeUnmount(() => controller?.abort())
         <ol v-else class="training-session-list">
           <li v-for="session in result.plan.sessions" :key="session.id" class="training-session-card">
             <div class="training-session-heading">
-              <span class="training-session-date">{{ dateLabel(session.date) }}</span>
-              <span class="training-session-status">{{ sessionStatuses[session.status] || session.status }}</span>
+              <span class="training-session-date"><AppIcon name="calendar" :size="15" />{{ dateLabel(session.date) }}</span>
+              <span class="training-session-status" :data-tone="statusTone(session.status)">{{ sessionStatuses[session.status] || session.status }}</span>
             </div>
-            <h3>{{ sessionTitle(session) }}</h3>
+            <h3 class="training-session-title">{{ sessionTitle(session) }}</h3>
             <p v-if="componentCapability && session.components?.length > 1 && session.title" class="training-original-title">Título original: {{ session.title }}</p>
             <p v-if="session.description" class="training-session-description">{{ session.description }}</p>
             <div class="training-session-targets">
-              <span v-if="session.duration_min != null || session.duration_max != null">Previsto: {{ session.duration_min != null ? session.duration_min : '—' }}<template v-if="session.duration_max != null && session.duration_max !== session.duration_min">–{{ session.duration_max }}</template> min</span>
-              <span v-if="session.distance_km != null">Previsto: {{ session.distance_km }} km</span>
-              <span v-if="session.intensity">Intensidad prevista: {{ session.intensity }}</span>
-              <span v-if="session.target_pace">Ritmo previsto: {{ session.target_pace }}</span>
-              <span v-if="session.target_power_w != null">Potencia prevista: {{ session.target_power_w }} W</span>
+              <span v-if="session.duration_min != null || session.duration_max != null"><AppIcon name="clock" :size="15" />Previsto: {{ session.duration_min != null ? session.duration_min : '—' }}<template v-if="session.duration_max != null && session.duration_max !== session.duration_min">–{{ session.duration_max }}</template> min</span>
+              <span v-if="session.distance_km != null"><AppIcon name="route" :size="15" />Previsto: {{ session.distance_km }} km</span>
+              <span v-if="session.intensity"><AppIcon name="gauge" :size="15" />Intensidad prevista: {{ intensityLabel(session.intensity) }}</span>
+              <span v-if="session.target_pace"><AppIcon name="running" :size="15" />Ritmo previsto: {{ session.target_pace }}</span>
+              <span v-if="session.target_power_w != null"><AppIcon name="bolt" :size="15" />Potencia prevista: {{ session.target_power_w }} W</span>
             </div>
             <div v-if="componentCapability && session.components?.length" class="training-components">
               <h4>Deportes previstos y realizados</h4>
               <ol class="training-component-list">
                 <li v-for="component in orderedComponents(session)" :key="component.id" class="training-component">
-                  <div class="training-component-heading"><strong>Previsto: {{ sportLabels[component.sport] || component.sport }}</strong>
+                  <div class="training-component-heading">
+                    <span class="training-sport-badge" :data-sport="component.sport"><AppIcon :name="sportIcon(component.sport)" :size="22" /></span>
+                    <div class="training-component-title">
+                      <span class="training-component-kicker">Tramo {{ component.position + 1 }} · Previsto</span>
+                      <strong>{{ sportLabels[component.sport] || component.sport }}</strong>
+                    </div>
                     <span v-if="!activitiesFor(session, component).length" class="training-component-empty">Sin actividad vinculada</span>
-                    <button v-if="session.status === 'planned' && !['recovery', 'none'].includes(component.sport)" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id" @click="searchComponent(session, component)">{{ suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id ? 'Ocultar sugerencias' : 'Buscar actividad' }}</button>
+                    <span v-else class="training-component-done"><AppIcon name="check" :size="14" />Vinculada</span>
+                    <button v-if="session.status === 'planned' && !['recovery', 'none'].includes(component.sport)" type="button" class="secondary-button icon-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id" @click="searchComponent(session, component)"><AppIcon name="search" :size="16" />{{ suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id ? 'Ocultar sugerencias' : 'Buscar actividad' }}</button>
                   </div>
                   <ul v-if="activitiesFor(session, component).length" class="training-activity-list">
                     <li v-for="activity in activitiesFor(session, component)" :key="activity.id">
                       <div class="training-activity-details">
-                        <span>Realizado: {{ sportLabels[activity.sport] || activity.sport || 'Actividad' }} · {{ dateLabel(activity.date) }}<template v-if="startedAtLabel(activity.started_at)"> · {{ startedAtLabel(activity.started_at) }}</template></span>
+                        <span class="training-activity-title"><AppIcon :name="sportIcon(activity.sport)" :size="16" />Realizado: {{ sportLabels[activity.sport] || activity.sport || 'Actividad' }} · <template v-if="startedAtLabel(activity.started_at)">{{ startedAtLabel(activity.started_at) }}</template><template v-else>{{ dateLabel(activity.date) }}</template></span>
                         <strong v-if="activity.substitution_confirmed" class="training-substitution">Sustitución confirmada · {{ sportLabels[component.sport] || component.sport }} → {{ sportLabels[activity.sport] || activity.sport }}</strong>
                         <span class="training-activity-metrics"><span v-if="activity.duration_minutes != null">{{ activity.duration_minutes }} min</span><span v-if="activity.distance_km != null">{{ activity.distance_km }} km</span><span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span></span>
                       </div>
@@ -386,14 +405,14 @@ onBeforeUnmount(() => controller?.abort())
                   <button v-if="writeCapability && session.status === 'planned' && !session.activities?.length && session.components.length > 1" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'DELETE', `/components/${encodeURIComponent(component.id)}`)">Quitar tramo</button>
                 </li>
               </ol>
-              <details v-if="writeCapability && session.status === 'planned' && !session.activities?.length && !['recovery', 'none'].includes(session.components[0].sport)">
-                <summary>＋ Añadir nuevo tramo de deporte</summary>
+              <details v-if="writeCapability && session.status === 'planned' && !session.activities?.length && !['recovery', 'none'].includes(session.components[0].sport)" class="training-add-component">
+                <summary><AppIcon name="plus" :size="16" />Añadir nuevo tramo de deporte</summary>
               <div class="training-component-controls">
                 <label :for="`sport-${session.id}`">Deporte del nuevo tramo</label>
-                <select :id="`sport-${session.id}`" v-model="newSports[session.id]"><option value="cycling">Ciclismo</option><option value="running">Carrera</option><option value="swimming">Natación</option><option value="strength">Fuerza</option><option value="other">Otro</option></select>
+                <select :id="`sport-${session.id}`" :value="newSports[session.id] || 'cycling'" @change="newSports[session.id] = $event.target.value"><option value="cycling">Ciclismo</option><option value="running">Carrera</option><option value="swimming">Natación</option><option value="strength">Fuerza</option><option value="other">Otro</option></select>
                 <label :for="`before-${session.id}`">Insertar antes de</label>
                 <select :id="`before-${session.id}`" v-model="beforeComponents[session.id]"><option :value="undefined">Al final</option><option v-for="component in orderedComponents(session)" :key="component.id" :value="component.id">{{ componentLabel(component) }}</option></select>
-                <button type="button" class="secondary-button" :disabled="busy" @click="addComponent(session)">Añadir tramo</button>
+                <button type="button" class="secondary-button icon-button" :disabled="busy" @click="addComponent(session)"><AppIcon name="plus" :size="16" />Añadir tramo</button>
               </div>
               </details>
             </div>
@@ -417,7 +436,7 @@ onBeforeUnmount(() => controller?.abort())
               </button>
               <div v-if="session.status === 'planned' && suggestionsOpen[session.id]" class="training-suggestions">
                 <h4>Actividades sugeridas<template v-if="componentCapability && selectedComponent(session)"> · {{ sportLabels[selectedComponent(session).sport] || selectedComponent(session).sport }}</template></h4>
-                <label v-if="componentCapability && selectedComponent(session)"><input v-model="otherSports[session.id]" type="checkbox" @change="suggestionsOpen[session.id] = false; showSuggestions(session)" /> Buscar actividades de otros deportes</label>
+                <label v-if="componentCapability && selectedComponent(session)" class="check-label"><input v-model="otherSports[session.id]" type="checkbox" @change="suggestionsOpen[session.id] = false; showSuggestions(session)" /> Buscar actividades de otros deportes</label>
                 <p v-if="!suggestions[session.id]?.length">No hay actividades disponibles en las fechas cercanas.</p>
                 <ul v-else class="training-activity-list">
                   <li v-for="activity in suggestions[session.id]" :key="activity.id">
@@ -429,8 +448,8 @@ onBeforeUnmount(() => controller?.abort())
                         <span v-if="activity.has_conflict" class="training-activity-conflict">Conflicto detectado</span>
                       </span>
                     </div>
-                    <label v-if="otherSports[session.id]"><input v-model="substitutionAccepted[activity.id]" type="checkbox" /> Confirmo sustituir el deporte previsto</label>
-                    <button v-if="writeCapability" type="button" class="secondary-button" :disabled="busy || (otherSports[session.id] && !substitutionAccepted[activity.id])" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="linkActivity(session, activity)">Vincular</button>
+                    <label v-if="otherSports[session.id]" class="check-label"><input v-model="substitutionAccepted[activity.id]" type="checkbox" /> Confirmo sustituir el deporte previsto</label>
+                    <button v-if="writeCapability" type="button" class="secondary-button icon-button" :disabled="busy || (otherSports[session.id] && !substitutionAccepted[activity.id])" :aria-label="`Vincular actividad de ${dateLabel(activity.date)}`" @click="linkActivity(session, activity)"><AppIcon name="link" :size="16" />Vincular</button>
                   </li>
                 </ul>
               </div>
@@ -440,7 +459,7 @@ onBeforeUnmount(() => controller?.abort())
                 <button type="button" class="secondary-button" :disabled="busy || !resultChoices[session.id]" @click="mutate(session, 'PATCH', '/result', { status: resultChoices[session.id] }); resultChoices[session.id] = undefined">Guardar resultado</button>
               </div>
               <details v-if="writeCapability && (session.status !== 'planned' || session.activities?.length)" class="training-edit">
-                <summary>Editar resultado y vínculos</summary>
+                <summary><AppIcon name="chevron" :size="16" class="summary-chevron" />Editar resultado y vínculos</summary>
                 <p v-if="session.status !== 'planned' && session.activities?.length">Para desvincular una actividad, reabre primero la sesión.</p>
                 <div v-if="session.status !== 'planned' && resultOptions(session).length" class="training-result-controls">
                   <label :for="`result-${session.id}`">Corregir resultado</label>

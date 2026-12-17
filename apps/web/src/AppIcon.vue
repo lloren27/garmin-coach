@@ -1,0 +1,89 @@
+<script setup>
+// Iconos propios de trAIner: trazo redondeado de 1.8 px sobre rejilla de 24 px,
+// con un detalle relleno (opacidad .35) que les da el acento de la marca.
+defineProps({
+  name: { type: String, required: true },
+  size: { type: [Number, String], default: 18 },
+})
+</script>
+
+<template>
+  <svg class="app-icon" :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <template v-if="name === 'cycling'">
+      <circle cx="5.5" cy="16.5" r="3.6" />
+      <circle cx="18.5" cy="16.5" r="3.6" />
+      <circle cx="18.5" cy="16.5" r="1" fill="currentColor" stroke="none" opacity=".35" />
+      <circle cx="5.5" cy="16.5" r="1" fill="currentColor" stroke="none" opacity=".35" />
+      <path d="M5.5 16.5 9.6 9h6.2l2.7 7.5M9.6 9l3.4 7.5 2.8-7.5M8.4 6.5h3M15.8 9l-.9-3.2h2.3" />
+    </template>
+    <template v-else-if="name === 'running'">
+      <circle cx="15.2" cy="4.4" r="1.9" fill="currentColor" fill-opacity=".35" />
+      <path d="m8.4 21 2.7-5.4 3.3 2.3V22M11.1 15.6l1.6-6.1-3.8 1.4-1.9 3.2M12.7 9.5l2.9 3.1 3.6.8" />
+      <path d="M3 9.5h3M2 13h2.6" opacity=".55" />
+    </template>
+    <template v-else-if="name === 'swimming'">
+      <circle cx="16.8" cy="6.4" r="1.9" fill="currentColor" fill-opacity=".35" />
+      <path d="m6.2 12.6 4.4-3.8 3.4 3.4M13 7.4l-2.4 1.4" />
+      <path d="M2.5 16.4c1.6 0 1.6-1.2 3.2-1.2s1.6 1.2 3.2 1.2 1.6-1.2 3.2-1.2 1.6 1.2 3.2 1.2 1.6-1.2 3.2-1.2 1.6 1.2 3 1.2" />
+      <path d="M2.5 20.2c1.6 0 1.6-1.2 3.2-1.2s1.6 1.2 3.2 1.2 1.6-1.2 3.2-1.2 1.6 1.2 3.2 1.2 1.6-1.2 3.2-1.2 1.6 1.2 3 1.2" opacity=".55" />
+    </template>
+    <template v-else-if="name === 'strength'">
+      <path d="M8 12h8" />
+      <rect x="4.6" y="7.2" width="3.4" height="9.6" rx="1.2" fill="currentColor" fill-opacity=".35" />
+      <rect x="16" y="7.2" width="3.4" height="9.6" rx="1.2" fill="currentColor" fill-opacity=".35" />
+      <path d="M2.4 9.6v4.8M21.6 9.6v4.8" />
+    </template>
+    <template v-else-if="name === 'recovery'">
+      <path d="M12 20.4s-7.6-4.3-7.6-10A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.6 2.8c0 5.7-7.6 10-7.6 10Z" fill="currentColor" fill-opacity=".18" />
+      <path d="M6.8 12.6h2.6l1.4-2.4 2.2 4.6 1.4-2.2h2.8" />
+    </template>
+    <template v-else-if="name === 'rest'">
+      <path d="M19.4 14.6A8 8 0 0 1 9.4 4.6a8 8 0 1 0 10 10Z" fill="currentColor" fill-opacity=".25" />
+      <path d="M15 4.5h3.2L15 8h3.2" />
+    </template>
+    <template v-else-if="name === 'plus'">
+      <path d="M12 5.5v13M5.5 12h13" />
+    </template>
+    <template v-else-if="name === 'search'">
+      <circle cx="10.6" cy="10.6" r="6.2" fill="currentColor" fill-opacity=".14" />
+      <path d="m15.2 15.2 4.8 4.8M8 9a3 3 0 0 1 2.6-1.5" />
+    </template>
+    <template v-else-if="name === 'clock'">
+      <circle cx="12" cy="13" r="7.6" />
+      <path d="M12 9v4l2.6 1.8M9.8 2.8h4.4" />
+    </template>
+    <template v-else-if="name === 'bolt'">
+      <path d="M13.2 2.8 5.6 13.4h5.6l-1.2 7.8 7.6-10.6h-5.6l1.2-7.8Z" fill="currentColor" fill-opacity=".25" />
+    </template>
+    <template v-else-if="name === 'gauge'">
+      <path d="M4.2 17.4a8.6 8.6 0 1 1 15.6 0" />
+      <path d="m12 14.2 3.6-4.6" />
+      <circle cx="12" cy="14.4" r="1.6" fill="currentColor" fill-opacity=".35" />
+    </template>
+    <template v-else-if="name === 'route'">
+      <circle cx="6" cy="18" r="2.2" fill="currentColor" fill-opacity=".35" />
+      <path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7.6" />
+      <path d="m15.4 3.6 2.4 2.4-2.4 2.4" />
+    </template>
+    <template v-else-if="name === 'calendar'">
+      <rect x="3.6" y="5" width="16.8" height="15.4" rx="3" />
+      <path d="M3.6 10h16.8M8.2 3v3.6M15.8 3v3.6" />
+      <rect x="7.4" y="13" width="3.2" height="3.2" rx=".8" fill="currentColor" stroke="none" opacity=".45" />
+    </template>
+    <template v-else-if="name === 'check'">
+      <path d="m5.4 12.6 4.2 4.2 9-9.6" />
+    </template>
+    <template v-else-if="name === 'link'">
+      <path d="M10.2 13.8a3.8 3.8 0 0 0 5.4 0l3-3a3.8 3.8 0 0 0-5.4-5.4l-1 1" />
+      <path d="M13.8 10.2a3.8 3.8 0 0 0-5.4 0l-3 3a3.8 3.8 0 0 0 5.4 5.4l1-1" />
+    </template>
+    <template v-else-if="name === 'chevron'">
+      <path d="m9 5.6 6.4 6.4L9 18.4" />
+    </template>
+    <template v-else>
+      <circle cx="12" cy="12" r="7.6" />
+      <path d="m9.4 14.6 1.6-4.8 4.8-1.6-1.6 4.8-4.8 1.6Z" fill="currentColor" fill-opacity=".3" />
+    </template>
+  </svg>
+</template>

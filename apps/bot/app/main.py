@@ -77,7 +77,7 @@ from .delay_notices import (
 from .response_timing import format_late_delivery
 from .store import load_queue_snapshot, load_operational_documents
 from .queue_status import empty_snapshot
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
 from . import (
@@ -808,6 +808,22 @@ async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(r
     return await asyncio.to_thread(_goal_call, events_catalog.update_goal, account["owner_id"], goal_id, payload)
 
 
+def _done_this_week(owner_id: str, today: date) -> list[dict]:
+    """Completed activities of the current week, with their training load, for the planner."""
+    monday = today - timedelta(days=today.weekday())
+    try:
+        rows = activity_repository.read_activity_range(owner_id, monday, today + timedelta(days=1))
+    except Exception:
+        logger.exception("Could not read this week's activities for the goal planner")
+        return []
+    done = []
+    for row in rows:
+        document = row.get("document") if isinstance(row.get("document"), dict) else {}
+        done.append({"date": str(row.get("activity_date"))[:10], "sport": row.get("sport"),
+                     "training_load": document.get("training_load")})
+    return done
+
+
 def _goal_plan_for(owner_id: str, payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Invalid plan request")
@@ -824,6 +840,7 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
             events_catalog.list_goals(owner_id), today=today,
             wellness_days=_effective_wellness_days(owner_id, 35), availability=availability, ftp=ftp,
             fatigue_reported=payload.get("fatigue_reported") is True, owner_id=owner_id,
+            done_activities=_done_this_week(owner_id, today),
         )
     except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))

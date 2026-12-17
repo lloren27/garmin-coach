@@ -5,6 +5,8 @@ Usage (from apps/bot, key only in the environment):
         --goal "Castellón Gravel Race|2027-02-21|gravel|A" --goal "Millars UCI Gran Fondo|2027-03-14|cycling|A" \
         --ftp 281 [--days 1,2,3,5,6] [--hours 8] [--fatigue] [--json]
 
+--days uses 0=Monday … 6=Sunday. --hours is total weekly time, strength included.
+
 Nothing is written anywhere: it only reads wellness from intervals.icu and prints the plan.
 """
 from __future__ import annotations
@@ -15,7 +17,9 @@ import os
 import sys
 from datetime import date, timedelta
 
-import requests
+import base64
+import urllib.parse
+import urllib.request
 
 from app import goal_planner
 
@@ -24,14 +28,14 @@ def fetch_wellness(today: date, days: int = 35) -> dict[str, dict]:
     key = os.getenv("INTERVALS_ICU_API_KEY", "").strip()
     if not key:
         return {}
-    response = requests.get(
-        "https://intervals.icu/api/v1/athlete/0/wellness",
-        params={"oldest": (today - timedelta(days=days)).isoformat(), "newest": today.isoformat()},
-        auth=("API_KEY", key), timeout=30,
-    )
-    response.raise_for_status()
+    query = urllib.parse.urlencode({"oldest": (today - timedelta(days=days)).isoformat(), "newest": today.isoformat()})
+    token = base64.b64encode(f"API_KEY:{key}".encode()).decode()
+    request = urllib.request.Request(f"https://intervals.icu/api/v1/athlete/0/wellness?{query}",
+                                     headers={"Authorization": f"Basic {token}", "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed https host
+        records = json.load(response)
     out = {}
-    for record in response.json():
+    for record in records:
         out[str(record.get("id"))[:10]] = {
             "ctl": record.get("ctl"), "atl": record.get("atl"), "hrv": record.get("hrv"),
             "resting_hr": record.get("restingHR"),

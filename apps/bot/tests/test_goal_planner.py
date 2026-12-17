@@ -32,7 +32,9 @@ class MacroTests(unittest.TestCase):
         phases = [w["phase"] for w in self.macro]
         self.assertEqual(self.macro[0]["week_start"], "2026-12-14")
         self.assertEqual(self.macro[-1]["week_start"], "2027-03-08")
-        self.assertEqual(phases[-5:], ["taper", "race", "recovery", "taper", "race"])
+        self.assertEqual(phases[-6:], ["specific", "taper", "race", "recovery", "specific", "race"])
+        between = [w["target_load"] for w in self.macro[-3:-1]]
+        self.assertTrue(all(load > self.macro[-4]["target_load"] for load in between))
         self.assertIn("specific", phases)
         race_weeks = [w for w in self.macro if w["phase"] == "race"]
         self.assertEqual([w["events"][0]["name"] for w in race_weeks], ["Castellón Gravel Race", "Millars UCI Gran Fondo"])
@@ -129,11 +131,55 @@ class PlanTests(unittest.TestCase):
         goals = [{"id": "r", "priority": "A", "event": {"name": "Maratón", "start_date": "2027-04-25",
                                                         "sports": ["running"]}}]
         plan = gp.build_goal_plan(goals, today=TODAY, wellness_days=wellness(), ftp=None)
-        self.assertEqual({s["sport"] for s in plan["sessions"]} - {"strength"}, {"running"})
+        sports = [s["sport"] for s in plan["sessions"] if s["sport"] != "strength"]
+        self.assertGreater(sports.count("running"), sports.count("cycling"))
+        self.assertLessEqual(sports.count("cycling"), 1)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixesTests(unittest.TestCase):
+    def test_start_from_lower_of_ctl_atl_and_cap(self):
+        macro = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(ctl=63.3, atl=45), ftp=281)["goal_plan"]["macro"]
+        self.assertLess(macro[0]["target_load"], 63.3 * 7)
+        b_goals = [{**GOALS[0], "priority": "B"}, GOALS[1]]
+        plan = gp.build_goal_plan(b_goals, today=TODAY, wellness_days=wellness(), ftp=281)
+        self.assertLessEqual(max(w["target_load"] for w in plan["goal_plan"]["macro"]), round((63.3 + 20) * 7))
+
+    def test_quality_days_are_spaced(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        hard = sorted(date.fromisoformat(s["date"]) for s in plan["sessions"]
+                      if s["session_type"] == "quality" or (s["session_type"] == "long" and "tempo" in s["description"]))
+        for before, after in zip(hard, hard[1:]):
+            self.assertGreaterEqual((after - before).days, 2)
+
+    def test_trained_today_and_load_done_are_discounted(self):
+        base = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        done = [{"date": "2026-12-15", "training_load": 120}, {"date": TODAY.isoformat(), "training_load": 62}]
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281, done_activities=done)
+        self.assertFalse([s for s in plan["sessions"] if s["date"] == TODAY.isoformat()])
+        self.assertEqual(plan["goal_plan"]["load_done_this_week"], 182)
+        self.assertLess(plan["goal_plan"]["week_load_planned"], base["goal_plan"]["week_load_planned"])
+
+    def test_fatigue_long_ride_has_no_tempo(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281, fatigue_reported=True)
+        long = [s for s in plan["sessions"] if s["session_type"] == "long"][0]
+        self.assertNotIn("tempo", long["description"])
+        self.assertIn("169–211 W", long["description"])
+
+    def test_hours_include_strength(self):
+        availability = gp.Availability.from_payload({"days": [1, 3, 5, 6], "weekly_hours": 7})
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), availability=availability, ftp=281)
+        self.assertLessEqual(sum(s["duration_min"] for s in plan["sessions"]), 7 * 60 + 1)
+
+    def test_labels_match_watts(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        text = " ".join(s["description"] for s in plan["sessions"])
+        self.assertNotIn("sweet spot alto", text)
+        self.assertNotIn("tempo (zona 3) dentro de zona 2", text)
+        self.assertEqual(plan["goal_plan"]["tsb"], 5.4)
 
 
 class AdjustmentTests(unittest.TestCase):

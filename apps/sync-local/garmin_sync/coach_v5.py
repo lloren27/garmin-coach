@@ -140,7 +140,8 @@ _POWER_CURVE = re.compile(r"\b(?:sostenid\w*|mejor(?:es)? (?:esfuerzo|potencia)|
                           r"\d+\s*(?:min|minutos)\b.*potencia|potencia.*\d+\s*(?:min|minutos)\b|ftp)")
 
 
-_LAP_QUESTION = re.compile(r"\b(?:parcial\w*|vueltas?|laps?|splits?|kilometro mas rapido|km mas rapido)\b")
+_LAP_QUESTION = re.compile(r"\b(?:parcial\w*|vueltas?|laps?|splits?|kilometro mas rapido|km mas rapido|mitad(?:es)?|"
+                           r"perdiendo rendimiento|conforme pasaban|hasta el final)\b")
 
 
 def is_lap_question(question: str) -> bool:
@@ -326,6 +327,34 @@ def race_calendar(question: str, context: dict[str, Any], today: date) -> list[d
     return events
 
 
+def _clock_seconds(text: str) -> int | None:
+    parts = [int(p) for p in re.findall(r"\d+", str(text))]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    return None
+
+
+def race_vs_target(facts: dict[str, Any], race: dict[str, Any]) -> dict[str, Any]:
+    """Finish time and pace against the targets, computed so the writer never does the subtraction."""
+    out: dict[str, Any] = {}
+    minutes = facts.get("duration_min")
+    target = _clock_seconds(race.get("target") or "")
+    if minutes and target:
+        actual = round(minutes * 60)
+        hours, rest = divmod(actual, 3600)
+        out["finish_time"] = f"{hours}:{rest // 60:02d}:{rest % 60:02d}"
+        diff = actual - target
+        out["vs_target_time"] = (f"{abs(diff) // 60} min {abs(diff) % 60} s "
+                                 + ("más lento" if diff > 0 else "más rápido") + " que el objetivo")
+    pace, target_pace = _clock_seconds(facts.get("pace") or ""), _clock_seconds(race.get("target_pace") or "")
+    if pace and target_pace:
+        diff = pace - target_pace
+        out["vs_target_pace"] = f"{abs(diff)} s/km " + ("más lento" if diff > 0 else "más rápido") + " que el objetivo"
+    return out
+
+
 def races_to_remember(packet: dict[str, Any]) -> list[dict[str, str]]:
     """Upcoming races named in a question, to keep for later questions."""
     return [{"name": r["name"], "date": r["date"], "source": "pregunta anterior"}
@@ -457,6 +486,7 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
                 facts["is_race"] = True
                 race = next(r for r in packet["athlete"]["races"] if r["date"] == facts["date"])
                 facts["race"] = {k: race[k] for k in ("name", "target", "target_pace") if race.get(k)}
+                facts["race"].update(race_vs_target(facts, facts["race"]))
             detailed.append(facts)
         packet["activities"] = detailed
     if not targets and kind == "activity":
@@ -600,7 +630,7 @@ Reglas:
 - En planning, responde con un plan concreto por días o por semanas, según lo que pida, con el número de días pedido.
 - Habla siempre de tú al atleta. Si hay que proponer una semana, propónla tú.
 - athlete.races trae weeks_after_previous: úsalo para la distancia entre carreras, no las semanas desde hoy.
-- Si una actividad tiene race, nómbrala y compara su ritmo con target_pace.
+- Si una actividad tiene race, nómbrala y usa finish_time, vs_target_time y vs_target_pace tal cual; no restes tú.
 - No afirmes tendencias, estabilidad ni relaciones causales que no estén calculadas en el paquete.
 - Si plan_sessions está vacío y piden mover o reorganizar sesiones, dilo en la primera frase y propone una semana tipo.
 - Si history.load_counts_only existe, aclara que la carga solo cuenta esos deportes.
@@ -827,6 +857,21 @@ def _claims_against_labels(normalized: str, packet: dict[str, Any]) -> list[str]
             r"\b(?:bienestar|sueno|descanso)\b[^.]{0,40}\btendencia (?:negativa|positiva|a la baja|al alza|clara)\b",
             normalized):
         problems.append(f"con {wellness_days} días de bienestar no hay tendencia")
+    if wellness_days is not None and wellness_days < 14 and re.search(
+            r"\b(?:bienestar|sueno|recuperacion)\b[^.]{0,30}\b(?:es |esta |parece )?(?:preocupante|estable|bueno|malo|"
+            r"excelente|deficiente|normal)\b", normalized):
+        problems.append(f"con {wellness_days} días de bienestar y sin línea base no califiques el bienestar")
+    if kind == "activity" and "laps" not in json.dumps(packet) and re.search(
+            r"\b(?:se mantuvo|fue) (?:estable|constante)\b|\bsin caida\b", normalized):
+        problems.append("sin parciales no se puede decir si el rendimiento se mantuvo")
+    for race in (packet.get("athlete") or {}).get("races") or []:
+        weeks = race.get("weeks_after_previous")
+        match = re.search(r"\b(una|dos|tres|cuatro|cinco|seis|\d+) semanas? de (?:diferencia|separacion)\b", normalized)
+        if weeks is not None and match:
+            said = _NUMBER_WORDS.get(match.group(1)) or ({"una": 1, "cinco": 5}.get(match.group(1))) or (
+                int(match.group(1)) if match.group(1).isdigit() else None)
+            if said is not None and abs(said - weeks) >= 1:
+                problems.append(f"entre {race.get('previous_race')} y {race['name']} hay {_number_es(weeks)} semanas")
     ctl = (packet.get("load") or {}).get("zepp_ctl")
     if ctl is not None and ctl < 30 and re.search(r"\bbase aerobica (?:solida|buena|alta|amplia)\b|forma (?:alta|buena|solida)", normalized):
         problems.append(f"un CTL de {_number_es(ctl)} es bajo: no es una base sólida")
@@ -962,7 +1007,11 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
     normalized = _normalize(question)
     lines: list[str] = []
     if is_lap_question(question):
-        lines.append(f"No tengo los parciales por vuelta de {_activity_label(facts)}, así que no puedo decirte cuál fue el más rápido.")
+        if re.search(r"\b(?:mitad\w*|perdiendo|conforme|hasta el final)\b", normalized):
+            lines.append(f"No tengo los parciales por vuelta de {_activity_label(facts)}, así que no puedo comparar "
+                         "cómo fue el principio con el final ni decir si hubo caída de rendimiento.")
+        else:
+            lines.append(f"No tengo los parciales por vuelta de {_activity_label(facts)}, así que no puedo decirte cuál fue el más rápido.")
         if facts.get("pace"):
             lines.append(f"Lo que sí tengo es el ritmo medio: {facts['pace']}.")
         elif facts.get("avg_speed_kmh"):
@@ -1288,6 +1337,17 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         event["budget_consumed_seconds"] = round(time.monotonic() - started, 3)
         return V5Result(answer=early, event=event, structured_output={
             "engine": "v5", "mode": "template", "confidence": "alta", "missing_data": [], "packet": _prune(packet)})
+    if (is_lap_question(question) and "laps" not in json.dumps(packet)
+            and (packet.get("question_scope") or {}).get("kind") == "activity"):
+        laps = factual_answer(question, packet)
+        if laps:
+            if _ANALYSIS_WORDS.search(_normalize(question)) or re.search(r"\b(?:ritmo|pulsaciones|pulso)\b", _normalize(question)):
+                laps = " ".join(part for part in (laps, assessment_answer(packet, question)) if part)
+            event["validation"] = "lap_template"
+            event["budget_consumed_seconds"] = round(time.monotonic() - started, 3)
+            return V5Result(answer=laps, event=event, structured_output={
+                "engine": "v5", "mode": "factual", "confidence": "alta", "missing_data": ["vueltas"],
+                "packet": _prune(packet)})
     if is_simple_factual(question) and (packet.get("question_scope") or {}).get("kind") == "activity":
         factual = factual_answer(question, packet)
         if factual:

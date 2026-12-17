@@ -213,5 +213,25 @@ class EvalEightFixesTest(unittest.TestCase):
         self.assertEqual(races[-1]["weeks_after_previous"], 3)
 
 
+class EvalNineFixesTest(unittest.TestCase):
+    def test_race_vs_target(self):
+        from garmin_sync.coach_v5 import race_vs_target
+        out = race_vs_target({"duration_min": 223.2, "pace": "5:16 min/km"}, {"target": "3:40:00", "target_pace": "5:13/km"})
+        self.assertEqual(out["vs_target_pace"], "3 s/km más lento que el objetivo")
+        self.assertTrue(out["vs_target_time"].startswith("3 min"))
+
+    def test_halves_question_uses_template(self):
+        from garmin_sync.coach_v5 import is_lap_question
+        self.assertTrue(is_lap_question("¿Qué diferencias hubo entre la primera y la segunda mitad?"))
+
+    def test_race_gap_and_wellness_adjectives(self):
+        packet = {"athlete": {"races": [{"name": "Millars", "date": "2027-03-14", "weeks_after_previous": 3,
+                                         "previous_race": "Castellón"}]},
+                  "wellness_trend": {"days_with_data": 4}, "question_scope": {"kind": "planning"}}
+        self.assertTrue(unsupported_claims("Hay una semana de diferencia entre ambas.", packet))
+        self.assertTrue(unsupported_claims("Tu bienestar es preocupante.", packet))
+        self.assertEqual(unsupported_claims("Hay tres semanas de diferencia entre ambas.", packet), [])
+
+
 if __name__ == "__main__":
     unittest.main()

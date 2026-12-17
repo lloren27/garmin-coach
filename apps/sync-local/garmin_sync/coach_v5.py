@@ -307,7 +307,8 @@ def race_calendar(question: str, context: dict[str, Any], today: date) -> list[d
     """Races from the profile and from the question, each marked past or upcoming from today."""
     events: list[dict[str, Any]] = []
     payload = _payload(context)
-    stored = [payload.get("race")] + list(payload.get("races") or []) + list(context.get("saved_races") or [])
+    stored = (goals_to_races(context.get("goals") or []) + [payload.get("race")] + list(payload.get("races") or [])
+              + list(context.get("saved_races") or []))
     for race in stored:
         if not isinstance(race, dict) or not race.get("date"):
             continue
@@ -315,7 +316,8 @@ def race_calendar(question: str, context: dict[str, Any], today: date) -> list[d
             when = date.fromisoformat(str(race["date"])[:10])
         except ValueError:
             continue
-        extra = {k: race[k] for k in ("target", "target_pace") if race.get(k)}
+        extra = {k: race[k] for k in ("target", "target_pace", "priority", "course", "distance_km", "sports")
+                 if race.get(k)}
         if any(item["date"] == when.isoformat() for item in events):
             continue
         events.append(_event(str(race.get("name") or "carrera"), when, today,
@@ -367,6 +369,28 @@ def race_vs_target(facts: dict[str, Any], race: dict[str, Any]) -> dict[str, Any
         diff = pace - target_pace
         out["vs_target_pace"] = f"{abs(diff)} s/km " + ("más lento" if diff > 0 else "más rápido") + " que el objetivo"
     return out
+
+
+def goals_to_races(goals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Athlete goals from the backend (Stage 4) in the race-calendar shape. Goals win over other sources."""
+    races = []
+    for goal in goals:
+        event = goal.get("event") if isinstance(goal, dict) else None
+        if not isinstance(event, dict) or not event.get("start_date") or goal.get("status", "active") != "active":
+            continue
+        race: dict[str, Any] = {"name": event.get("name") or "carrera", "date": event["start_date"],
+                                "source": "objetivo", "priority": goal.get("priority"),
+                                "sports": event.get("sports")}
+        course = next((c for c in event.get("courses") or [] if c.get("name") == goal.get("course_name")), None)
+        if goal.get("course_name"):
+            race["course"] = goal["course_name"]
+        if course and course.get("distance_km"):
+            race["distance_km"] = course["distance_km"]
+        target = goal.get("target") or {}
+        if target.get("kind") == "time" and target.get("value"):
+            race["target"] = target["value"]
+        races.append(race)
+    return races
 
 
 def races_to_remember(packet: dict[str, Any]) -> list[dict[str, str]]:

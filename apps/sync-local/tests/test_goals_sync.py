@@ -114,3 +114,36 @@ class GoalsSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoachGoalsTest(unittest.TestCase):
+    def test_goals_become_races_and_win_over_saved(self):
+        from garmin_sync.coach_v5 import goals_to_races, race_calendar
+        goals = [
+            {**GOAL, "target": {"kind": "time", "value": "4:30"}},
+            {"id": "g2", "priority": "B", "status": "active", "target": {"kind": "finish"},
+             "event": {"name": "Millars UCI Gran Fondo", "start_date": "2027-03-14", "sports": ["cycling"]}},
+            {"id": "g3", "status": "cancelled", "event": {"name": "X", "start_date": "2027-04-01"}},
+        ]
+        races = goals_to_races(goals)
+        self.assertEqual([r["name"] for r in races], ["Castellón Gravel Race", "Millars UCI Gran Fondo"])
+        self.assertEqual(races[0]["distance_km"], 110)
+        self.assertEqual(races[0]["target"], "4:30")
+        calendar = race_calendar("¿cómo preparo mis carreras?", {
+            "goals": goals, "saved_races": [{"name": "castellon", "date": "2027-02-21", "source": "pregunta anterior"}],
+        }, date(2026, 12, 17))
+        self.assertEqual(calendar[0]["source"], "objetivo")
+        self.assertEqual(calendar[0]["priority"], "A")
+        self.assertEqual(calendar[1]["weeks_after_previous"], 3.0)
+        self.assertEqual(len(calendar), 2)
+
+    def test_fetch_goals_tolerates_missing_endpoint(self):
+        from unittest import mock
+        import httpx
+        from garmin_sync import ai_worker
+        request = httpx.Request("GET", "https://api/goals")
+        error = httpx.HTTPStatusError("404", request=request, response=httpx.Response(404, request=request))
+        with mock.patch.object(ai_worker, "get_json", side_effect=error):
+            self.assertEqual(ai_worker.fetch_goals(), [])
+        with mock.patch.object(ai_worker, "get_json", return_value={"goals": [GOAL, "bad"]}):
+            self.assertEqual(ai_worker.fetch_goals(), [GOAL])

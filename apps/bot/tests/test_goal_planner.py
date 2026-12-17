@@ -227,3 +227,30 @@ class AdjustmentTests(unittest.TestCase):
         active["sessions"][0]["status"] = "completed"
         proposal = gp.adjustment_proposal(active, active, reason="missed_session", today=TODAY)
         self.assertEqual(len(proposal["before"]), len(active["sessions"]) - 1)
+
+
+class ResolvedMetricShapeTests(unittest.TestCase):
+    """Production wellness is the resolver's effective view: {"value": x, "source": ...}."""
+
+    def test_signals_and_plan_accept_resolved_metric_dicts(self):
+        from datetime import date as _date, timedelta as _td
+        today = _date(2026, 12, 17)
+        days = {}
+        for i in range(30):
+            d = (today - _td(days=i)).isoformat()
+            days[d] = {"ctl": {"value": 63.0, "source": "intervals"}, "atl": {"value": 58.0, "source": "intervals"},
+                       "hrv": {"value": 60 + i % 3, "source": "intervals"}, "resting_hr": {"value": 48, "source": "zepp"}}
+        signals = gp.signals_from_wellness(days, today)
+        self.assertEqual((signals.ctl, signals.atl), (63.0, 58.0))
+        self.assertEqual(gp.number({"value": 5}), 5.0)
+        self.assertIsNone(gp.number({"source": "x"}))
+        self.assertEqual(gp.number({"ftp": 281}), 281.0)
+
+    def test_build_plan_with_resolved_wellness_and_dict_load(self):
+        wrapped = {d: {k: {"value": v, "source": "intervals"} for k, v in vals.items()}
+                   for d, vals in wellness().items()}
+        plain = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wrapped, ftp=281,
+                                  done_activities=[{"date": TODAY.isoformat(), "training_load": {"value": 40}}])
+        self.assertEqual(plan["goal_plan"]["ctl"], plain["goal_plan"]["ctl"])
+        self.assertEqual(plan["goal_plan"]["load_done_this_week"], 40)

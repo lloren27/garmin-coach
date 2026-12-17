@@ -74,17 +74,27 @@ class Signals:
         return None if self.ctl is None or self.atl is None else self.ctl - self.atl
 
 
+def number(value: Any) -> float | None:
+    """A plain number, or the ``value`` of a resolved metric such as {"value": 63, "source": "intervals"}."""
+    if isinstance(value, dict):
+        value = value.get("value", value.get("ftp", value.get("watts")))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 def signals_from_wellness(days: dict[str, dict[str, Any]], today: date) -> Signals:
     """CTL/ATL from the latest day that has them; HRV and resting HR of the last 3 days vs 28-day baseline."""
     ordered = sorted((d, v) for d, v in (days or {}).items() if isinstance(v, dict) and d <= today.isoformat())
     signals = Signals()
     for _day, values in reversed(ordered):
-        if values.get("ctl") is not None and values.get("atl") is not None:
-            signals.ctl, signals.atl = float(values["ctl"]), float(values["atl"])
+        ctl, atl = number(values.get("ctl")), number(values.get("atl"))
+        if ctl is not None and atl is not None:
+            signals.ctl, signals.atl = ctl, atl
             break
 
     def series(key: str) -> list[float]:
-        return [float(v[key]) for _d, v in ordered[-28:] if isinstance(v.get(key), (int, float))]
+        return [n for _d, v in ordered[-28:] if (n := number(v.get(key))) is not None]
 
     hrv, rhr = series("hrv"), series("resting_hr")
     if len(hrv) >= 10:
@@ -418,7 +428,7 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     week_start = _week_start(today)
     done = [a for a in done_activities or [] if isinstance(a, dict)]
     trained_today = any(str(a.get("date")) == today.isoformat() for a in done)
-    load_done = sum(float(a.get("training_load") or 0) for a in done
+    load_done = sum(number(a.get("training_load")) or 0.0 for a in done
                     if week_start.isoformat() <= str(a.get("date")) <= today.isoformat())
     # The 7-day window spans the rest of this week (minus what is already done) and the start of next week.
     days_this_week = 7 - today.weekday()

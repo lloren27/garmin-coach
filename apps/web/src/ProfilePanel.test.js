@@ -103,3 +103,22 @@ test('rejects unsupported files without calling the server', async () => {
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(wrapper.text()).toContain('PDF o DOCX')
 })
+
+test('adds the name from the header', async () => {
+  const fetch = router({
+    'GET /api/web/profile': response(200, { ...base, profile: { age: 37, sex: 'hombre' } }),
+    'PATCH /api/web/profile': (url, init) => response(200, { ...base, profile: { age: 37, sex: 'hombre', ...JSON.parse(init.body) } }),
+  })
+  const wrapper = mount(ProfilePanel, { props: { account: { csrf_token: 'csrf' } }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.find('.profile-name-add').trigger('click')
+  await flushPromises()
+  expect(document.activeElement.id).toBe('pf-name')
+  await wrapper.find('#pf-name').setValue('Carlos Llorente')
+  await wrapper.find('form.profile-form').trigger('submit')
+  await flushPromises()
+  const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PATCH')
+  expect(JSON.parse(init.body)).toEqual({ name: 'Carlos Llorente' })
+  expect(wrapper.find('#profile-personal').text()).toBe('Carlos Llorente')
+  wrapper.unmount()
+})

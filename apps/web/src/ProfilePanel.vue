@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
@@ -134,12 +134,14 @@ function dateLabel(value, withTime = false) {
   }).format(date)
 }
 
-function startEdit(section) {
+async function startEdit(section, focusKey = null) {
   for (const key of Object.keys(draft)) delete draft[key]
   for (const key of SECTIONS[section]) draft[key] = profile.value[key] ?? ''
   editing.value = section
   notice.value = ''
   error.value = ''
+  await nextTick()
+  document.getElementById(`pf-${focusKey || SECTIONS[section][0]}`)?.focus()
 }
 
 function changes(section) {
@@ -271,57 +273,56 @@ onMounted(load)
     <div v-if="loading" class="loading-panel">Cargando tu perfil…</div>
 
     <template v-else-if="data">
-      <section class="profile-hero" aria-label="Resumen del perfil">
+      <section class="profile-hero" :class="{ editing: editing === 'personal' }" aria-labelledby="profile-personal">
         <div class="profile-avatar" aria-hidden="true">{{ initials }}</div>
         <div class="profile-hero-main">
-          <h2>{{ profile.name || 'Añade tu nombre' }}</h2>
+          <div class="section-kicker">DATOS PERSONALES</div>
+          <h2 id="profile-personal">
+            <template v-if="profile.name">{{ profile.name }}</template>
+            <button v-else-if="editing !== 'personal'" type="button" class="profile-name-add" @click="startEdit('personal')">Añade tu nombre</button>
+            <template v-else>Tus datos</template>
+          </h2>
           <p class="profile-email">{{ data.email }}</p>
-          <ul class="profile-chips">
-            <li v-if="profile.age">{{ profile.age }} años</li>
-            <li v-if="profile.sex">{{ display('sex') }}</li>
-            <li v-if="profile.weight_kg">{{ display('weight_kg') }} kg</li>
-            <li v-if="profile.height_cm">{{ display('height_cm') }} cm</li>
-            <li v-if="wattsPerKg" class="accent">{{ wattsPerKg }} W/kg</li>
-          </ul>
+          <form v-if="editing === 'personal'" class="profile-form" @submit.prevent="saveSection('personal')">
+            <div v-for="key in SECTIONS.personal" :key="key" class="profile-field" :class="{ wide: key === 'notes' || key === 'name' }">
+              <label :for="'pf-' + key">{{ FIELDS[key].label }}<small v-if="FIELDS[key].unit">({{ FIELDS[key].unit }})</small></label>
+              <select v-if="FIELDS[key].type === 'select'" :id="'pf-' + key" v-model="draft[key]">
+                <option value="">Sin indicar</option>
+                <option v-for="(label, value) in SEX" :key="value" :value="value">{{ label }}</option>
+              </select>
+              <textarea v-else-if="FIELDS[key].type === 'textarea'" :id="'pf-' + key" v-model="draft[key]" rows="3"
+                :maxlength="FIELDS[key].max" placeholder="Lesiones, preferencias, horarios…"></textarea>
+              <input v-else :id="'pf-' + key" v-model="draft[key]" :type="FIELDS[key].type === 'number' ? 'number' : 'text'"
+                :min="FIELDS[key].min" :max="FIELDS[key].type === 'number' ? FIELDS[key].max : undefined"
+                :maxlength="FIELDS[key].type === 'text' ? FIELDS[key].max : undefined" :step="FIELDS[key].step"
+                :autocomplete="key === 'name' ? 'name' : 'off'" />
+            </div>
+            <div class="profile-form-actions">
+              <button class="primary-button" type="submit" :disabled="busy">{{ busy ? 'Guardando…' : 'Guardar' }}</button>
+              <button class="text-button" type="button" @click="editing = null">Cancelar</button>
+            </div>
+          </form>
+          <template v-else>
+            <ul class="profile-chips">
+              <li v-for="key in ['age', 'sex', 'weight_kg', 'height_cm']" :key="key" :class="{ empty: profile[key] == null }">
+                <button type="button" @click="startEdit('personal', key)">
+                  <template v-if="profile[key] != null">{{ display(key) }}{{ FIELDS[key].unit ? ' ' + FIELDS[key].unit : '' }}</template>
+                  <template v-else>+ {{ FIELDS[key].label.toLowerCase() }}</template>
+                </button>
+              </li>
+              <li v-if="wattsPerKg" class="accent"><span>{{ wattsPerKg }} W/kg</span></li>
+            </ul>
+            <p v-if="profile.notes" class="profile-hero-note"><strong>Notas para el coach:</strong> {{ profile.notes }}</p>
+          </template>
         </div>
-        <div class="profile-meter" :style="{ '--fill': completeness + '%' }">
-          <div class="profile-meter-ring"><span>{{ completeness }}<small>%</small></span></div>
-          <p v-if="missing.length">Faltan: {{ missing.map((key) => FIELDS[key].label.toLowerCase()).join(', ') }}</p>
-          <p v-else>Perfil completo</p>
-        </div>
-      </section>
-
-      <section class="profile-section" aria-labelledby="profile-personal">
-        <div class="panel-heading">
-          <div><span class="section-kicker">QUIÉN ERES</span><h2 id="profile-personal">Datos personales</h2></div>
+        <div class="profile-hero-side">
           <button v-if="editing !== 'personal'" class="secondary-button" type="button" @click="startEdit('personal')">Editar</button>
+          <div class="profile-meter" :style="{ '--fill': completeness + '%' }">
+            <div class="profile-meter-ring"><span class="profile-meter-value"><b>{{ completeness }}</b><small>%</small></span></div>
+            <p v-if="missing.length">Faltan: {{ missing.map((key) => FIELDS[key].label.toLowerCase()).join(', ') }}</p>
+            <p v-else>Perfil completo</p>
+          </div>
         </div>
-        <form v-if="editing === 'personal'" class="profile-form" @submit.prevent="saveSection('personal')">
-          <div v-for="key in SECTIONS.personal" :key="key" class="profile-field" :class="{ wide: key === 'notes' || key === 'name' }">
-            <label :for="'pf-' + key">{{ FIELDS[key].label }}<small v-if="FIELDS[key].unit"> ({{ FIELDS[key].unit }})</small></label>
-            <select v-if="FIELDS[key].type === 'select'" :id="'pf-' + key" v-model="draft[key]">
-              <option value="">Sin indicar</option>
-              <option v-for="(label, value) in SEX" :key="value" :value="value">{{ label }}</option>
-            </select>
-            <textarea v-else-if="FIELDS[key].type === 'textarea'" :id="'pf-' + key" v-model="draft[key]" rows="3"
-              :maxlength="FIELDS[key].max" placeholder="Lesiones, preferencias, horarios…"></textarea>
-            <input v-else :id="'pf-' + key" v-model="draft[key]" :type="FIELDS[key].type === 'number' ? 'number' : 'text'"
-              :min="FIELDS[key].min" :max="FIELDS[key].type === 'number' ? FIELDS[key].max : undefined"
-              :maxlength="FIELDS[key].type === 'text' ? FIELDS[key].max : undefined" :step="FIELDS[key].step" />
-          </div>
-          <div class="profile-form-actions">
-            <button class="primary-button" type="submit" :disabled="busy">{{ busy ? 'Guardando…' : 'Guardar' }}</button>
-            <button class="text-button" type="button" @click="editing = null">Cancelar</button>
-          </div>
-        </form>
-        <dl v-else class="profile-grid">
-          <div v-for="key in SECTIONS.personal.filter((k) => k !== 'notes')" :key="key" class="profile-tile">
-            <dt>{{ FIELDS[key].label }}</dt>
-            <dd v-if="display(key)">{{ display(key) }}<small v-if="FIELDS[key].unit"> {{ FIELDS[key].unit }}</small></dd>
-            <dd v-else class="empty">Sin indicar</dd>
-          </div>
-          <div v-if="profile.notes" class="profile-tile wide"><dt>Notas para el coach</dt><dd class="note">{{ profile.notes }}</dd></div>
-        </dl>
       </section>
 
       <section class="profile-section" aria-labelledby="profile-performance">
@@ -424,8 +425,8 @@ onMounted(load)
           <li v-for="platform in data.platforms" :key="platform.id" class="platform-card" :data-status="platform.status">
             <div class="platform-head">
               <span class="platform-logo" aria-hidden="true">{{ platform.label.slice(0, 1) }}</span>
-              <strong>{{ platform.label }}</strong>
-              <span class="profile-status" :data-tone="STATUS[platform.status].tone">{{ STATUS[platform.status].label }}</span>
+              <div class="platform-title"><strong>{{ platform.label }}</strong>
+                <span class="profile-status" :data-tone="STATUS[platform.status].tone">{{ STATUS[platform.status].label }}</span></div>
             </div>
             <p>{{ platform.offers }}</p>
             <p class="goal-meta">
@@ -441,8 +442,8 @@ onMounted(load)
           <li v-for="platform in data.upcoming_platforms" :key="platform.id" class="platform-card" data-status="upcoming">
             <div class="platform-head">
               <span class="platform-logo" aria-hidden="true">{{ platform.label.slice(0, 1) }}</span>
-              <strong>{{ platform.label }}</strong>
-              <span class="profile-status" data-tone="soon">Próximamente</span>
+              <div class="platform-title"><strong>{{ platform.label }}</strong>
+                <span class="profile-status" data-tone="soon">Próximamente</span></div>
             </div>
             <p>{{ platform.offers }}</p>
           </li>

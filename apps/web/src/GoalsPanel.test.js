@@ -273,3 +273,31 @@ test('from the goal form, fixing the event returns to the goal form with the new
   expect(wrapper.text()).not.toContain('1000 km')
   wrapper.unmount()
 })
+
+test('changing plan settings after a preview recomputes it and shows warnings', async () => {
+  vi.useFakeTimers()
+  const bodies = []
+  const preview = {
+    sessions: [],
+    goal_plan: { ctl: 63, tsb: 8, readiness: 'normal', reasons: [], week_load_planned: 100, week_load_target: 130,
+      warnings: ['Con 2 h por semana la carga máxima ronda 130 TSS'],
+      macro: [{ week_start: '2026-12-14', phase: 'build', label: 'Construcción', target_load: 130, events: [] }] },
+  }
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/preview': (_u, init) => { bodies.push(JSON.parse(init.body)); return response(200, { plan: preview }) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Crear mi plan').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Esta semana (')
+  expect(wrapper.text()).toContain('la carga máxima ronda 130 TSS')
+  await wrapper.find('#plan-hours').setValue('2')
+  await vi.advanceTimersByTimeAsync(700)
+  await flushPromises()
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1].availability.weekly_hours).toBe(2)
+  vi.useRealTimers()
+  wrapper.unmount()
+})

@@ -223,3 +223,47 @@ test('event of someone else: only goal fields are editable', async () => {
   expect(patches).toEqual([{ priority: 'B', course_name: 'Largo', target: { kind: 'finish' } }])
   wrapper.unmount()
 })
+
+test('edits own catalogue event without a goal (wrong distance)', async () => {
+  const mine = { ...castellon, mine: true, courses: [{ name: 'Largo', distance_km: 1000 }] }
+  const patches = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [] }),
+    'GET /api/web/events': response(200, { events: [mine] }),
+    'PATCH /api/web/events/e1': (_u, init) => {
+      patches.push(JSON.parse(init.body))
+      return response(200, { ...mine, courses: [{ name: 'Largo', distance_km: 100 }] })
+    },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Editar evento').trigger('click')
+  expect(wrapper.find('#edit-priority').exists()).toBe(false)
+  await wrapper.find('input[aria-label="Distancia (km)"]').setValue('100')
+  await wrapper.find('form.goal-edit').trigger('submit')
+  await flushPromises()
+  expect(patches).toHaveLength(1)
+  expect(patches[0].courses).toEqual([{ name: 'Largo', distance_km: 100 }])
+  expect(wrapper.text()).toContain('Evento actualizado.')
+  wrapper.unmount()
+})
+
+test('from the goal form, fixing the event returns to the goal form with the new distance', async () => {
+  const mine = { ...castellon, mine: true, courses: [{ name: 'Largo', distance_km: 1000 }] }
+  router({
+    'GET /api/web/goals': response(200, { goals: [] }),
+    'GET /api/web/events': response(200, { events: [mine] }),
+    'PATCH /api/web/events/e1': response(200, { ...mine, courses: [{ name: 'Largo', distance_km: 100 }] }),
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Elegir como objetivo').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text().includes('Editar el evento')).trigger('click')
+  await wrapper.find('input[aria-label="Distancia (km)"]').setValue('100')
+  await wrapper.find('form.goal-edit').trigger('submit')
+  await flushPromises()
+  expect(wrapper.find('#goal-priority').exists()).toBe(true)
+  expect(wrapper.text()).toContain('Largo · 100 km')
+  expect(wrapper.text()).not.toContain('1000 km')
+  wrapper.unmount()
+})

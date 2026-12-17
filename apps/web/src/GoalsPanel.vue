@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -306,8 +306,13 @@ const editForm = reactive({
   name: '', start_date: '', city: '', country: '', website: '', courses: [],
 })
 
+function startEventEdit(event, resume = false) {
+  choosing.value = null
+  startEdit({ id: null, priority: 'A', course_name: '', target: { kind: 'finish' }, event, resume })
+}
 function startEdit(goal) {
   editing.value = goal
+  nextTick(() => document.querySelector('.goal-edit')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }))
   const target = goal.target || { kind: 'finish' }
   Object.assign(editForm, {
     priority: goal.priority, course_name: goal.course_name || '', target_kind: target.kind,
@@ -323,6 +328,7 @@ function startEdit(goal) {
 
 async function saveEdit() {
   const goal = editing.value
+  let updatedEvent = null
   busy.value = true
   error.value = ''
   try {
@@ -334,7 +340,7 @@ async function saveEdit() {
           ...(c.distance_km !== '' ? { distance_km: Number(c.distance_km) } : {}),
           ...(c.elevation_m !== '' ? { elevation_m: Number(c.elevation_m) } : {}),
         }))
-      await api(`/api/web/events/${goal.event.id}`, {
+      updatedEvent = await api(`/api/web/events/${goal.event.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: editForm.name.trim(), start_date: editForm.start_date, city: editForm.city.trim() || null,
@@ -346,15 +352,19 @@ async function saveEdit() {
         editForm.course_name = courses[0]?.name || ''
       }
     }
-    const target = editForm.target_kind === 'finish'
-      ? { kind: 'finish' } : { kind: editForm.target_kind, value: editForm.target_value.trim() }
-    await api(`/api/web/goals/${goal.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ priority: editForm.priority, course_name: editForm.course_name || null, target }),
-    })
+    if (goal.id) {
+      const target = editForm.target_kind === 'finish'
+        ? { kind: 'finish' } : { kind: editForm.target_kind, value: editForm.target_value.trim() }
+      await api(`/api/web/goals/${goal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ priority: editForm.priority, course_name: editForm.course_name || null, target }),
+      })
+    }
     editing.value = null
+    if (results.value) results.value = null
     await Promise.all([loadGoals(), loadUpcoming()])
-    notice.value = 'Objetivo actualizado.'
+    notice.value = goal.id ? 'Objetivo actualizado.' : 'Evento actualizado.'
+    if (goal.resume && updatedEvent?.id) startGoal({ ...goal.event, ...updatedEvent, mine: true })
   } catch (cause) {
     if (cause.status !== 401) error.value = cause.message
   } finally {
@@ -433,6 +443,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
 
     <form v-if="editing" class="goal-form goal-edit" @submit.prevent="saveEdit">
       <h2>Editar: {{ editing.event.name }}</h2>
+      <template v-if="editing.id">
       <label for="edit-priority">Prioridad</label>
       <select id="edit-priority" v-model="editForm.priority">
         <option value="A">A · Carrera principal</option>
@@ -449,6 +460,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       </select>
       <input v-if="editForm.target_kind !== 'finish'" v-model="editForm.target_value" aria-label="Valor de la meta editada"
         :placeholder="editForm.target_kind === 'time' ? 'H:MM' : ''" required />
+      </template>
       <template v-if="editing.event.mine">
         <label for="edit-name">Nombre del evento</label>
         <input id="edit-name" v-model="editForm.name" required minlength="3" maxlength="200" />
@@ -468,7 +480,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
             <input :id="`edit-course-${index}`" v-model="course.name" maxlength="80" placeholder="Nombre" />
             <input v-model="course.distance_km" type="number" min="0.1" max="1000" step="0.1" aria-label="Distancia (km)" placeholder="km" />
             <input v-model="course.elevation_m" type="number" min="0" step="1" aria-label="Desnivel (m)" placeholder="m+" />
-            <label class="goal-check"><input v-model="editForm.course_name" type="radio" :value="course.name" /> El mío</label>
+            <label v-if="editing.id" class="goal-check"><input v-model="editForm.course_name" type="radio" :value="course.name" /> El mío</label>
           </div>
         </template>
         <button class="text-button" type="button" @click="editForm.courses.push({ name: '', distance_km: '', elevation_m: '' })">
@@ -591,7 +603,9 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
             <div class="goal-meta">{{ dateLabel(event.start_date) }} · {{ sportsLabel(event.sports) }}
               <span v-if="placeLabel(event)"> · {{ placeLabel(event) }}</span><span v-if="event.mine"> · creado por ti</span></div>
           </div>
-          <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button>
+          <span class="goal-actions">
+            <button v-if="event.mine" class="text-button" type="button" @click="startEventEdit(event)">Editar evento</button>
+            <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button></span>
         </li>
       </ul>
     </div>
@@ -606,7 +620,9 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
               <span v-if="placeLabel(event)"> · {{ placeLabel(event) }}</span></div>
             <a v-if="event.website" :href="event.website" target="_blank" rel="noopener noreferrer">Web del evento</a>
           </div>
-          <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button>
+          <span class="goal-actions">
+            <button v-if="event.mine" class="text-button" type="button" @click="startEventEdit(event)">Editar evento</button>
+            <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button></span>
         </li>
       </ul>
       <button v-if="!creating" class="text-button" type="button" @click="openCreate">
@@ -640,6 +656,8 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       <input v-if="goalForm.target_kind !== 'finish'" v-model="goalForm.target_value" aria-label="Valor de la meta"
         :placeholder="goalForm.target_kind === 'time' ? 'H:MM' : ''" required />
       <button class="primary-button" type="submit" :disabled="busy">Guardar objetivo</button>
+      <button v-if="choosing.mine" class="text-button" type="button" @click="startEventEdit(choosing, true)">
+        ¿Distancia o datos mal? Editar el evento</button>
       <button class="text-button" type="button" @click="choosing = null">Cancelar</button>
     </form>
 

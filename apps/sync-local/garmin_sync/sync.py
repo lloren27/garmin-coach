@@ -16,7 +16,7 @@ from garminconnect import Garmin
 
 from .activity_merge import merge_activities, merge_by_order
 from .intervals_icu_provider import IntervalsIcuProvider
-from .provider_registry import activity_order, capabilities, wellness_order, wellness_policy
+from .provider_registry import activity_order, capabilities, load_order, wellness_order, wellness_policy
 from .running_analytics import enrich_running_load
 from .strava_activity_provider import StravaActivityProvider, StravaTokenStore
 from .wellness_resolver import resolve_wellness
@@ -509,7 +509,7 @@ def collect_wellness_history(
             intervals_days, intervals_status = intervals_provider.fetch_wellness(ordered_dates)
         except Exception:
             intervals_days, intervals_status = {}, {"status": "api_error"}
-    policy = wellness_policy(wellness_order())
+    policy = wellness_policy(wellness_order(), load_order())
     history = {
         day_text: {
             "effective": resolve_wellness(garmin_days[day_text], zepp_days[day_text], day_text,

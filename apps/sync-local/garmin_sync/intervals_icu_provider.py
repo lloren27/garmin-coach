@@ -185,11 +185,20 @@ def normalize_activity(record: dict[str, Any], local_timezone: ZoneInfo) -> dict
         "elevation_gain_m": ("total_elevation_gain", "icu_elevation_gain"),
         "calories": ("calories",),
         "intensity_factor": ("icu_intensity",),
+        "ftp_at_activity": ("icu_ftp",),
+        "rolling_ftp": ("icu_rolling_ftp",),
+        "lap_count": ("icu_lap_count",),
     }
     for output, keys in fields.items():
         value = _number(_first(record, *keys))
         if value is not None and value > 0:
             activity[output] = round(value, 2) if output == "intensity_factor" else round(value)
+    for output, key in (("decoupling_pct", "decoupling"), ("efficiency_factor", "icu_efficiency_factor")):
+        value = _number(record.get(key))
+        if value is not None:
+            activity[output] = round(value, 2)
+    if record.get("race") is True:
+        activity["race"] = True
     if activity.get("intensity_factor", 0) > 3:  # intervals.icu reports it as a percentage
         activity["intensity_factor"] = round(activity["intensity_factor"] / 100, 2)
     if record.get("trainer") is True or sport_type.lower().startswith("virtual"):
@@ -220,6 +229,12 @@ def normalize_wellness(record: dict[str, Any]) -> dict[str, Any]:
         if score:
             sleep["score"] = round(score)
         out["sleep"] = sleep
+    vo2 = _number(record.get("vo2max"))
+    if vo2:
+        out["vo2max"] = {"value": round(vo2, 1), "observed_at": day}
+    sleeping_hr = _number(record.get("avgSleepingHR"))
+    if sleeping_hr and "sleep" in out:
+        out["sleep"]["avg_hr"] = round(sleeping_hr)
     steps = _number(record.get("steps"))
     if steps:
         out["steps"] = {"value": round(steps), "observed_at": day}

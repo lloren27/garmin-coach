@@ -39,7 +39,7 @@ CATALOG: dict[str, ProviderSpec] = {
                             "sport_load", "recovery_factor"})),
     "intervals": ProviderSpec(
         "intervals", "intervals.icu", activities=True,
-        wellness=frozenset({"sleep", "resting_hr", "hrv", "steps", "atl", "ctl", "tsb"}),
+        wellness=frozenset({"sleep", "resting_hr", "hrv", "steps", "atl", "ctl", "tsb", "vo2max"}),
         laps=True, power_streams=True, blocks_strava_sourced=True),
     "strava": ProviderSpec(
         "strava", "Strava", activities=True,
@@ -49,10 +49,11 @@ CATALOG: dict[str, ProviderSpec] = {
 DEFAULT_ACTIVITY_ORDER = ("garmin", "intervals", "zepp", "strava")
 # Wellness defaults keep today's behaviour (Zepp first for the strap worn all day).
 DEFAULT_WELLNESS_ORDER = ("zepp", "garmin", "intervals")
-# Metrics where only some providers are trusted, whatever the order (today's policy).
-METRIC_RESTRICTIONS: dict[str, tuple[str, ...]] = {
-    "atl": ("zepp", "intervals"), "ctl": ("zepp", "intervals"), "tsb": ("zepp", "intervals"),
-}
+# Training-load metrics use their own order: values from different providers are on different
+# scales (intervals.icu computes CTL from every activity; Zepp from what the strap sees), so the
+# first available provider is used for all three and they are never mixed.
+LOAD_METRICS = ("atl", "ctl", "tsb")
+DEFAULT_LOAD_ORDER = ("intervals", "zepp")
 
 
 def _order(raw: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -78,13 +79,19 @@ def wellness_order(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
                  if CATALOG[name].wellness)
 
 
-def wellness_policy(order: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+def load_order(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    env = os.environ if environ is None else environ
+    return tuple(name for name in _order(env.get("LOAD_METRICS_PROVIDERS"), DEFAULT_LOAD_ORDER)
+                 if set(LOAD_METRICS) <= CATALOG[name].wellness)
+
+
+def wellness_policy(order: tuple[str, ...], loads: tuple[str, ...] | None = None) -> dict[str, tuple[str, ...]]:
     """For each metric, the providers that offer it, in the user's order."""
     policy = {}
     for metric in WELLNESS_METRICS:
-        allowed = METRIC_RESTRICTIONS.get(metric)
-        sources = tuple(name for name in order if metric in CATALOG[name].wellness
-                        and (allowed is None or name in allowed))
+        candidates = (loads if loads is not None else DEFAULT_LOAD_ORDER) if metric in LOAD_METRICS else order
+        sources = tuple(name for name in candidates if metric in CATALOG[name].wellness
+                        and (metric not in LOAD_METRICS or name in order))
         if sources:
             policy[metric] = sources
     return policy

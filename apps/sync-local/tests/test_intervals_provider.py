@@ -44,6 +44,9 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual((activity["normalized_power"], activity["training_load"]), (199, 95))
         self.assertEqual(activity["intensity_factor"], 0.72)
         self.assertEqual(activity["started_at_utc"], "2026-12-14T08:30:00+00:00")
+        rich = normalize_activity(dict(RIDE, icu_rolling_ftp=262, decoupling=4.31, icu_lap_count=5, race=True), MADRID)
+        self.assertEqual((rich["rolling_ftp"], rich["decoupling_pct"], rich["lap_count"], rich["race"]),
+                         (262, 4.31, 5, True))
 
     def test_wellness_camel_and_snake(self):
         camel = normalize_wellness({"id": "2026-12-14", "restingHR": 44, "hrv": 61.2, "sleepSecs": 25200,
@@ -80,7 +83,14 @@ class RegistryAndMergeTest(unittest.TestCase):
     def test_default_wellness_policy_keeps_previous_behaviour(self):
         policy = wellness_policy(wellness_order({}))
         for metric, sources in EFFECTIVE_SOURCE_POLICY.items():
+            if metric in {"atl", "ctl", "tsb"}:
+                continue
             self.assertEqual(policy[metric][:len(sources)], sources, metric)
+
+    def test_load_metrics_prefer_intervals_when_configured(self):
+        self.assertEqual(wellness_policy(("zepp", "garmin", "intervals"))["ctl"], ("intervals", "zepp"))
+        self.assertEqual(wellness_policy(("zepp", "garmin"))["ctl"], ("zepp",))
+        self.assertEqual(wellness_policy(("zepp", "intervals"), ("zepp", "intervals"))["tsb"], ("zepp", "intervals"))
 
     def test_user_order_changes_priority(self):
         policy = wellness_policy(wellness_order({"WELLNESS_PROVIDERS": "intervals,garmin"}))

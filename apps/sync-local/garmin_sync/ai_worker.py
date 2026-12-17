@@ -14,7 +14,7 @@ from datetime import date as Date
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -27,6 +27,27 @@ from .ai_contracts import CoachDecision, CoachStructuredResponse
 from .coach_validation import CoachValidationError
 from .coach_job_time import job_created_at
 from .coach_engine_contract import required_engine_error
+from .coach_v4 import (
+    GarminConnectSplitsProvider,
+    V4Failure,
+    V4_NUM_CTX_DEFAULT,
+    V4_NUM_PREDICT,
+    can_v3_answer_completely,
+    configured_deadline_seconds,
+    is_v4_eligible,
+    run_coach_v4,
+)
+from .coach_v5 import (
+    GarminActivityDetailsProvider,
+    V5Failure,
+    is_lap_question,
+    load_saved_races,
+    model_call_from_ollama,
+    races_to_remember,
+    run_coach_v5,
+    save_races,
+    v5_enabled,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -34,6 +55,8 @@ BOT_APP_DIR = PROJECT_ROOT / "apps" / "bot"
 if str(BOT_APP_DIR) not in sys.path:
     sys.path.insert(0, str(BOT_APP_DIR))
 
+from app.config import settings
+from app.delay_notice_threshold import parse_delay_notice_seconds
 from app.response_timing import MADRID, UNKNOWN_VALIDITY_PREFIX, late_response_prefix
 
 try:
@@ -45,6 +68,14 @@ except Exception:
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "garmin-coach:9b")
 COACH_ANALYSIS_V3_ENABLED = os.getenv('COACH_ANALYSIS_V3_ENABLED', '').strip().lower() in {'1', 'true', 'on'}
+COACH_V4_ENABLED = os.getenv('COACH_V4_ENABLED', '').strip().lower() in {'1', 'true', 'on'}
+try:
+    COACH_V4_NUM_CTX = int(os.getenv("COACH_V4_NUM_CTX", str(V4_NUM_CTX_DEFAULT)))
+except ValueError:
+    COACH_V4_NUM_CTX = V4_NUM_CTX_DEFAULT
+if COACH_V4_NUM_CTX not in {4096, 8192}:
+    COACH_V4_NUM_CTX = V4_NUM_CTX_DEFAULT
+COACH_V4_SPLITS_PROVIDER = GarminConnectSplitsProvider()
 MAX_JOBS = int(os.getenv("GARMIN_COACH_AI_MAX_JOBS", "3"))
 OLLAMA_TIMEOUT_SECONDS = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "600"))
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "32768"))
@@ -64,7 +95,13 @@ PIPER_NOISE_W_SCALE = os.getenv("PIPER_NOISE_W_SCALE", "0.55")
 PIPER_SENTENCE_SILENCE = os.getenv("PIPER_SENTENCE_SILENCE", "0.25")
 PIPER_VOLUME = os.getenv("PIPER_VOLUME", "1.0")
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
+COACH_RACES_FILE = Path(os.getenv("COACH_RACES_FILE", "~/Library/Application Support/Garmin Coach/races.json")).expanduser()
 VOICE_DIR = Path(os.getenv("GARMIN_COACH_VOICE_DIR", "~/Library/Application Support/Garmin Coach/voice")).expanduser()
+COACH_V5_ENABLED = v5_enabled()
+COACH_V5_BUDGET_SECONDS = max(30.0, min(140.0, float(os.getenv("COACH_V5_BUDGET_SECONDS", "100"))))
+COACH_V5_NUM_CTX = max(4096, int(os.getenv("COACH_V5_NUM_CTX", "8192")))
+COACH_V5_NUM_PREDICT = max(300, int(os.getenv("COACH_V5_NUM_PREDICT", "900")))
+COACH_V5_DETAILS_PROVIDER = GarminActivityDetailsProvider()
 ANSWER_MAX_CHARS = max(300, min(3500, int(os.getenv("GARMIN_COACH_ANSWER_MAX_CHARS", "3200"))))
 INTENSITY_LABELS = frozenset(
     {
@@ -724,12 +761,13 @@ def ollama_generate(
     timeout_seconds: float,
     num_predict: int | None = None,
     response_schema: dict[str, Any] | None = None,
+    num_ctx: int | None = None,
 ) -> dict[str, Any]:
     options = {
         "temperature": 0 if response_schema else 0.2,
         "top_p": 0.9,
         "top_k": 20,
-        "num_ctx": OLLAMA_NUM_CTX,
+        "num_ctx": num_ctx or OLLAMA_NUM_CTX,
         "num_predict": num_predict or OLLAMA_NUM_PREDICT,
     }
 
@@ -1244,8 +1282,9 @@ def _compact_activities(activities: list[Any]) -> list[dict[str, Any]]:
         "source_device", "source_records", "duplicate_candidates",
         "km", "duration_s", "hours", "pace", "avg_speed_kmh", "avg_hr", "max_hr",
         "training_effect", "anaerobic_training_effect", "training_load", "provider_exercise_load",
-        "calories", "elevation_gain_m", "avg_power", "normalized_power", "running_load",
-        "running_load_source", "hr_reserve_pct",
+        "calories", "elevation_gain_m", "avg_power", "normalized_power", "max_power", "running_load",
+        "running_load_source", "hr_reserve_pct", "intensity_factor", "rolling_ftp", "ftp_at_activity",
+        "decoupling_pct", "efficiency_factor", "lap_count", "race", "indoor", "enriched_from",
     }
     return [
         {key: value for key, value in activity.items() if key in allowed}
@@ -1436,6 +1475,197 @@ def late_response_details(
     return "late", prefix, spoken_note
 
 
+def _emit_coach_v4_event(event: dict[str, Any]) -> None:
+    fields = (
+        "job_id", "engine", "model", "route", "routing_reason", "tool_requested",
+        "tool_executed", "validation", "model_calls", "cache_used", "phase_seconds",
+        "job_age_seconds", "budget_threshold_seconds", "budget_threshold_source",
+        "budget_remaining_seconds", "budget_total_execution_seconds", "budget_inference_seconds",
+        "budget_consumed_seconds", "fallback_reason",
+    )
+    safe = {key: event[key] for key in fields if key in event}
+    print(json.dumps({"type": "coach_v4_execution", **safe}, ensure_ascii=False))
+
+
+def _fetch_v4_activity_candidates(
+    job_id: str,
+    start_date: Date,
+    end_date_exclusive: Date,
+    sport: str,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    if not SYNC_SECRET:
+        raise RuntimeError("SYNC_SECRET_UNAVAILABLE")
+    params = urlencode({
+        "start_date": start_date.isoformat(),
+        "end_date_exclusive": end_date_exclusive.isoformat(),
+        "sport": sport,
+    })
+    response = httpx.get(
+        f"{API_URL}/ai/jobs/{quote(str(job_id), safe='')}/activities?{params}",
+        headers=headers(),
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("ACTIVITY_RESPONSE_INVALID")
+    return payload
+
+
+def _maybe_run_coach_v4(
+    job: dict[str, Any],
+    question: str,
+    v3_result: CoachRunResult,
+    *,
+    created_at: datetime,
+) -> CoachRunResult:
+    job_id = str(job.get("id") or "")
+    configured_notice_seconds = parse_delay_notice_seconds(settings.coach_delay_notice_seconds)
+    threshold, threshold_source = configured_deadline_seconds(
+        float(configured_notice_seconds) if configured_notice_seconds is not None else 150.0,
+        "COACH_DELAY_NOTICE_SECONDS" if configured_notice_seconds is not None
+        else "v4_default_150s_notice_missing_or_invalid",
+    )
+
+    def skip(reason: str) -> CoachRunResult:
+        _emit_coach_v4_event({
+            "job_id": job_id,
+            "engine": "v4.1",
+            "model": OLLAMA_MODEL,
+            "route": "v3",
+            "routing_reason": reason,
+            "tool_requested": None,
+            "tool_executed": [],
+            "validation": "not_run",
+            "model_calls": 0,
+            "cache_used": False,
+            "phase_seconds": {},
+            "budget_threshold_seconds": threshold,
+            "budget_threshold_source": threshold_source,
+            "budget_consumed_seconds": 0.0,
+            "fallback_reason": None,
+        })
+        return v3_result
+
+    if not COACH_V4_ENABLED:
+        return v3_result
+    if not COACH_ANALYSIS_V3_ENABLED:
+        return skip("V3_DISABLED")
+    if job.get("required_engine"):
+        return skip("EXPLICIT_ENGINE_REQUIREMENT")
+    if can_v3_answer_completely(question, v3_result, now=created_at):
+        return skip("V3_COMPLETE_WITH_STRUCTURED_EVIDENCE")
+    if not is_v4_eligible(question):
+        return skip("NO_V4_CAPABILITY_FOR_QUERY")
+
+
+    def model_call(messages: list[dict[str, str]], timeout: float, schema: dict[str, Any]) -> dict[str, Any]:
+        return ollama_generate(
+            messages,
+            think=False,
+            timeout_seconds=timeout,
+            num_predict=V4_NUM_PREDICT,
+            response_schema=schema,
+            num_ctx=COACH_V4_NUM_CTX,
+        )
+
+    try:
+        result = run_coach_v4(
+            job_id,
+            question,
+            job,
+            model_call=model_call,
+            fetch_activities=_fetch_v4_activity_candidates,
+            splits_provider=COACH_V4_SPLITS_PROVIDER,
+            now=datetime.now(MADRID),
+            threshold_seconds=threshold,
+            threshold_source=threshold_source,
+        )
+    except V4Failure as exc:
+        event = exc.event
+        event["route"] = "fallback"
+        event["routing_reason"] = "V4_TECHNICAL_FAILURE"
+        event["fallback_reason"] = exc.code
+        _emit_coach_v4_event(event)
+        return v3_result
+    except Exception:
+        _emit_coach_v4_event({
+            "job_id": job_id, "engine": "v4.1", "model": OLLAMA_MODEL,
+            "route": "fallback", "routing_reason": "V4_UNEXPECTED_FAILURE",
+            "tool_requested": None, "tool_executed": [], "validation": "unexpected_error",
+            "model_calls": 0, "cache_used": False, "phase_seconds": {},
+            "budget_threshold_seconds": threshold, "budget_threshold_source": threshold_source,
+            "budget_consumed_seconds": 0.0, "fallback_reason": "V4_UNEXPECTED_ERROR",
+        })
+        return v3_result
+
+    event = result.event
+    if result.status == "skipped" or result.answer is None:
+        event["route"] = "v3"
+        event["routing_reason"] = result.status.upper()
+        _emit_coach_v4_event(event)
+        return v3_result
+    event["route"] = "v4"
+    event["routing_reason"] = "V3_INCOMPLETE_OR_UNSUPPORTED"
+    _emit_coach_v4_event(event)
+    return CoachRunResult(result.answer, None, "v4")
+
+
+def _emit_coach_v5_event(event: dict[str, Any]) -> None:
+    print(json.dumps({"type": "coach_v5", **event}, ensure_ascii=False, default=str))
+
+
+def _maybe_run_coach_v5(
+    job: dict[str, Any],
+    question: str,
+    context: dict[str, Any],
+    *,
+    created_at: datetime,
+) -> CoachRunResult | None:
+    """Run V5 first when enabled; return None to keep the existing V3/V4 route."""
+    if not COACH_V5_ENABLED:
+        return None
+    job_id = str(job.get("id") or "")
+    if job.get("required_engine"):
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "EXPLICIT_ENGINE_REQUIREMENT"})
+        return None
+    if COACH_V4_ENABLED and is_lap_question(question):
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "LAP_QUERY_FOR_V4"})
+        return None
+    if context.get("change_proposal_allowed_now") is True:
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "CHANGE_PROPOSAL_FLOW"})
+        return None
+    age = max(0.0, (datetime.now(MADRID) - created_at).total_seconds())
+    budget = COACH_V5_BUDGET_SECONDS - min(age, COACH_V5_BUDGET_SECONDS)
+    if budget < 20:
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "QUEUE_AGE_EXHAUSTED_BUDGET"})
+        return None
+    model_call = model_call_from_ollama(
+        ollama_generate, num_ctx=COACH_V5_NUM_CTX, num_predict=COACH_V5_NUM_PREDICT,
+    )
+    try:
+        result = run_coach_v5(
+            question, {**context, "saved_races": load_saved_races(COACH_RACES_FILE)},
+            now=created_at, model_call=model_call,
+            power_provider=COACH_V5_DETAILS_PROVIDER if COACH_V5_DETAILS_PROVIDER.enabled else None,
+            budget_seconds=budget,
+        )
+    except V5Failure as exc:
+        _emit_coach_v5_event({"job_id": job_id, "route": "fallback", "reason": exc.code, **exc.event})
+        return None
+    except Exception as exc:
+        _emit_coach_v5_event({"job_id": job_id, "route": "fallback",
+                              "reason": f"UNEXPECTED_{type(exc).__name__}"})
+        return None
+    _emit_coach_v5_event({"job_id": job_id, "route": "v5", **result.event})
+    try:
+        save_races(COACH_RACES_FILE, races_to_remember(result.structured_output.get("packet") or {}))
+    except OSError:
+        pass  # remembering races is a convenience; never fail the answer for it
+    return CoachRunResult(result.answer, result.structured_output, "v5")
+
+
 def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
     job_id = job["id"]
     delivery_channel = job.get("delivery_channel", "telegram")
@@ -1492,8 +1722,10 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
         enqueued_at = job_created_at(job)
         if COACH_ANALYSIS_V3_ENABLED:
             context = add_week_assessment_context(question, job, context, now=enqueued_at)
+        coach_result = _maybe_run_coach_v5(job, question, context, created_at=enqueued_at)
         try:
-            coach_result = call_coach(question, context, job_id=job_id, now=enqueued_at)
+            if coach_result is None:
+                coach_result = call_coach(question, context, job_id=job_id, now=enqueued_at)
         except (httpx.HTTPError, ValueError) as exc:
             if COACH_ANALYSIS_V3_ENABLED:
                 raise
@@ -1515,6 +1747,11 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
                     },
                     ensure_ascii=False,
                 )
+            )
+
+        if coach_result.source != "v5":
+            coach_result = _maybe_run_coach_v4(
+                job, question, coach_result, created_at=enqueued_at,
             )
 
         answer = coach_result.answer

@@ -1,0 +1,58 @@
+[
+ {
+  "id": "web-2026-12-10-max-power",
+  "channel": "web",
+  "asked_at": "2026-12-10T00:15:18+01:00",
+  "question": "Cual ha sido mi potencia maxima en el entreno de ayer",
+  "expect": "Da la potencia máxima de la actividad del 2026-12-09 y la sitúa frente a sesiones similares."
+ },
+ {
+  "id": "web-2026-12-10-20min-power",
+  "channel": "web",
+  "asked_at": "2026-12-10T00:17:25+01:00",
+  "question": "En mi actividad ciclista del 9 de Diciembre , quiero que identifiques mi potencia maxiama sostenida durante 20 minutos.",
+  "expect": "Da la mejor potencia media de 20 min (requiere COACH_V5_GARMIN_DETAILS_ENABLED=1) o explica por qué falta."
+ },
+ {
+  "id": "web-2026-12-10-analyze-ride",
+  "channel": "web",
+  "asked_at": "2026-12-10T00:26:50+01:00",
+  "question": "Analiza mi entrenamiento de ciclismo del 9 de diciembre.",
+  "expect": "Valora la sesión con cifras y comparación, concluye y recomienda; no muestra puntuaciones de sueño inválidas."
+ },
+ {
+  "id": "web-2026-12-14-fastest-split",
+  "channel": "web",
+  "asked_at": "2026-12-14T20:10:06+01:00",
+  "question": "Cual ha sido el parcial más rapido en mi carrera de hoy",
+  "expect": "Sin vueltas en el paquete V5: debe decir que no tiene los parciales y dar lo que sí sabe de la carrera."
+ },
+ {
+  "id": "web-2026-12-14-fastest-split-explicit",
+  "channel": "web",
+  "asked_at": "2026-12-14T20:13:48+01:00",
+  "question": "tengo una actividad el Carrera 14 de diciembre de 2026 . ¿ Puedes decirme el parcial más rapido ?",
+  "expect": "Igual que el caso anterior, con la fecha explícita."
+ },
+ {
+  "id": "telegram-2026-11-14-effort-week",
+  "channel": "telegram",
+  "asked_at": "2026-11-14T23:57:00+01:00",
+  "question": "Teniendo en cuenta los datos de la actividad de hoy y haciéndome las preguntas que consideres estrictamente pertinentes para darme más información, compara de manera proporcional los datos de anteriores actividades de bicicleta, como la semana presente (datos de bici y carrera) y mi carga corporal por sueño, actividad, entrenamientos, etc. y quiero que me hagas un resumen con esa proporción de hoy para poder saber si el resultado eñ velocidad y watrios eran los esperados y puntuamos en una horquilla del 1 al 5 donde el 1 es poco esfuerzo y el 5 es mi maximo. ¿Como crees que seria una semana posterior óptima para poder recuperarme de este fin de semana sin dejar de hacer ejercicio por completo?",
+  "expect": "Puntuación 1-5 justificada, comparación con bici previa, carga y bienestar, y propuesta de semana de recuperación sin cambiar el plan."
+ },
+ {
+  "id": "telegram-2026-11-15-analyst-prompt",
+  "channel": "telegram",
+  "asked_at": "2026-11-15T00:09:00+01:00",
+  "question": "Eres un analista de rendimiento deportivo para ciclismo y running. Tu tarea es evaluar de forma objetiva la actividad de hoy del atleta, teniendo en cuenta su historial. No halagues ni suavices: si el rendimiento fue flojo o hubo errores, dilo con claridad y explica por qué. Actividad a evaluar: carrera de gravel de hoy (potencia, FC, velocidad, desnivel, duración, zonas). Historial: entrenamientos y carreras de las últimas 6-8 semanas, incluida la maratón de Málaga de hace 7 días. Recuperación: VFC, FC en reposo, sueño y estrés de los últimos 7 días frente a su línea base personal. Referencias: FTP actual y mejores esfuerzos previos (5, 20 y 60 min). Formato: rendimiento absoluto (0-10), rendimiento ajustado al contexto (0-10), coste fisiológico (bajo/medio/alto/muy alto), 3 puntos fuertes y 3 a mejorar con datos concretos, y recomendación de recuperación para los próximos 7 días. Indica al final tu nivel de confianza y el motivo. Nunca inventes valores.",
+  "expect": "Sigue el formato pedido con cifras del paquete; declara lo que falta (VFC, mejores esfuerzos) y baja la confianza. Texto resumido de la captura original."
+ },
+ {
+  "id": "telegram-2026-11-15-how-was-today",
+  "channel": "telegram",
+  "asked_at": "2026-11-15T23:43:00+01:00",
+  "question": "que tal fue mi entreno de hoy",
+  "expect": "Valoración del entreno del 2026-11-15 con conclusión y recomendación."
+ }
+]

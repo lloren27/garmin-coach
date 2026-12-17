@@ -1,0 +1,133 @@
+{
+  "source": "Synthetic values preserving the observed Garmin response structure",
+  "activity_identity": {
+    "provider": "garmin",
+    "activity_id_type": "integer",
+    "activity_id": 900000001,
+    "activity_sources_verified": false
+  },
+  "units": {
+    "distance": "m",
+    "duration": "s",
+    "speed": "m/s",
+    "heart_rate": "bpm",
+    "power": "W"
+  },
+  "activities": [
+    {
+      "sport": "running",
+      "summary": {
+        "distance": 4008.5,
+        "duration": 1250,
+        "elapsedDuration": 1280,
+        "movingDuration": 1200,
+        "averageSpeed": 3.207,
+        "averageHR": 127,
+        "maxHR": 151,
+        "lapCount": 6,
+        "hasSplits": false,
+        "hasIntensityIntervals": false,
+        "fastestSplit_1000": 295,
+        "fastestSplit_1609": 485,
+        "fastestSplit_5000": 1540
+      },
+      "splits": {
+        "lapDTOs": {
+          "count": 6,
+          "samples": [
+            {
+              "distance": 900,
+              "duration": 310,
+              "movingDuration": 295,
+              "elapsedDuration": 320,
+              "averageSpeed": 2.903,
+              "averageHR": 121,
+              "lapIndex": 1,
+              "messageIndex": 0
+            },
+            {
+              "distance": 8.5,
+              "duration": 2.6,
+              "movingDuration": 2.2,
+              "elapsedDuration": 2.6,
+              "averageSpeed": 3.269,
+              "averageHR": 133,
+              "lapIndex": 6,
+              "messageIndex": 5
+            }
+          ]
+        },
+        "eventDTOs": {
+          "count": 6,
+          "item_shape": {
+            "sectionTypeDTO": {
+              "key": "string",
+              "sectionTypeKey": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "sport": "cycling",
+      "summary": {
+        "distance": 40029.5,
+        "duration": 5600,
+        "elapsedDuration": 6200,
+        "movingDuration": 5350,
+        "averageSpeed": 7.148,
+        "averageHR": 116,
+        "maxHR": 158,
+        "avgPower": 165,
+        "maxPower": 720,
+        "normPower": 190,
+        "lapCount": 4,
+        "hasSplits": false,
+        "hasIntensityIntervals": false,
+        "fastestSplit_40000": 5100
+      },
+      "splits": {
+        "lapDTOs": {
+          "count": 4,
+          "samples": [
+            {
+              "distance": 9000,
+              "duration": 1400,
+              "movingDuration": 1380,
+              "elapsedDuration": 1510,
+              "averageSpeed": 6.429,
+              "averageHR": 107,
+              "averagePower": 149,
+              "maxPower": 720,
+              "normalizedPower": 169,
+              "lapIndex": 1,
+              "messageIndex": 0
+            },
+            {
+              "distance": 29.5,
+              "duration": 10.4,
+              "movingDuration": 8.1,
+              "elapsedDuration": 15.2,
+              "averageSpeed": 2.95,
+              "averageHR": 104,
+              "averagePower": 12,
+              "maxPower": 27,
+              "normalizedPower": 20,
+              "lapIndex": 4,
+              "messageIndex": 5
+            }
+          ]
+        },
+        "eventDTOs": {
+          "count": 29,
+          "item_shape": {
+            "sectionTypeDTO": {
+              "key": "string",
+              "sectionTypeKey": "string"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

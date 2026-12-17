@@ -1,0 +1,98 @@
+[
+ {
+  "id": "I01",
+  "question": "¿Cuánto midió la cuarta vuelta de mi carrera del viernes pasado por la mañana?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "running",
+  "date": "2026-12-18"
+ },
+ {
+  "id": "I02",
+  "question": "Dime la velocidad de la segunda vuelta de la salida en bici del 11 de diciembre.",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "cycling",
+  "date": "2026-12-11"
+ },
+ {
+  "id": "I03",
+  "question": "¿Qué potencia media marqué en la vuelta 3 de la bici del 11 de diciembre?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "cycling",
+  "date": "2026-12-11"
+ },
+ {
+  "id": "I04",
+  "question": "¿Cuál fue la potencia media de la segunda vuelta de ciclismo del 11 de diciembre?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "cycling",
+  "date": "2026-12-11"
+ },
+ {
+  "id": "I05",
+  "question": "De la carrera del viernes pasado que empecé a las 19:45, ¿cuál fue la vuelta más lenta?",
+  "scenario": "base",
+  "capability": "slowest_lap",
+  "sport": "running",
+  "date": "2026-12-18"
+ },
+ {
+  "id": "I06",
+  "question": "¿Cuál fue mi parcial más rápido corriendo el 9 de diciembre?",
+  "scenario": "base",
+  "capability": "fastest_lap",
+  "sport": "running",
+  "date": "2026-12-09"
+ },
+ {
+  "id": "I07",
+  "question": "Muéstrame mis actividades de bici del 14 de diciembre.",
+  "scenario": "base",
+  "capability": "search_activities",
+  "sport": "cycling",
+  "date": "2026-12-14"
+ },
+ {
+  "id": "I08",
+  "question": "¿Qué ritmo llevé en la vuelta 2 de la carrera del 7 de diciembre?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "running",
+  "date": "2026-12-07"
+ },
+ {
+  "id": "I09",
+  "question": "Lista todos los parciales de la carrera del 9 de diciembre.",
+  "scenario": "base",
+  "capability": "list_laps",
+  "sport": "running",
+  "date": "2026-12-09"
+ },
+ {
+  "id": "I10",
+  "question": "¿Cuánto duró y qué pulso medio tuve en la carrera del 9 de diciembre?",
+  "scenario": "base",
+  "capability": "activity_detail",
+  "sport": "running",
+  "date": "2026-12-09"
+ },
+ {
+  "id": "I11",
+  "question": "¿Cuál fue la vuelta más rápida de la salida de bici del jueves pasado?",
+  "scenario": "base",
+  "capability": "fastest_lap",
+  "sport": "cycling",
+  "date": "2026-12-17"
+ },
+ {
+  "id": "I12",
+  "question": "¿A qué ritmo hice la tercera vuelta de la carrera de la tarde del viernes pasado?",
+  "scenario": "base",
+  "capability": "lap_detail",
+  "sport": "running",
+  "date": "2026-12-18"
+ }
+]

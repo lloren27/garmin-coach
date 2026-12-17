@@ -14,10 +14,10 @@ import httpx
 from .config import settings
 from .experience import format_delay_notice
 from . import store, telegram_links
+from .delay_notice_threshold import MAX_DELAY_NOTICE_SECONDS, parse_delay_notice_seconds
 
 
 logger = logging.getLogger(__name__)
-MAX_DELAY_NOTICE_SECONDS = 604800
 DELAY_NOTICE_MAX_JOBS_PER_CYCLE = 20
 DELAY_NOTICE_POLL_SECONDS = 15
 DELAY_NOTICE_SEND_TIMEOUT_SECONDS = 15
@@ -27,19 +27,6 @@ DELAY_NOTICE_COLUMNS = (
     "delay_notice_claim_token",
     "delay_notice_attempts",
 )
-
-
-def parse_delay_notice_seconds(raw: str | None) -> int | None:
-    """Parse the opt-in threshold. ``None`` means disabled or invalid."""
-    if raw is None:
-        return None
-    value = raw.strip()
-    if value in ("", "0") or not re.fullmatch(r"[0-9]+", value):
-        return None
-    seconds = int(value)
-    if not 1 <= seconds <= MAX_DELAY_NOTICE_SECONDS:
-        return None
-    return seconds
 
 
 def is_delay_notice_disabled(raw: str | None) -> bool:

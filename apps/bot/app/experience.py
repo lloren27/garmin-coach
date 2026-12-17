@@ -132,7 +132,7 @@ def _factual_activity_line(activity: dict) -> str:
         'cycling': 'ciclismo', 'bike': 'ciclismo', 'swimming': 'natación',
         'walking': 'caminata', 'strength': 'fuerza',
     }
-    sources = {'garmin': 'Garmin', 'strava': 'Strava', 'zepp': 'Zepp'}
+    sources = {'garmin': 'Garmin', 'strava': 'Strava', 'zepp': 'Zepp', 'intervals': 'intervals.icu'}
     event_date = _factual_date(activity.get('date')) or 'fecha no disponible'
     sport_key = activity.get('sport')
     sport = sports.get(sport_key, 'actividad') if isinstance(sport_key, str) else 'actividad'
@@ -336,8 +336,10 @@ def format_operational_status(sync: dict | None, sync_request: dict | None,
     wellness = _mapping(_mapping(payload.get('wellness')).get('provider_status'))
     activities = _mapping(payload.get('activity_provider_status'))
     errors = ('auth_error','network_error','api_error','invalid_data','error','unavailable')
-    for scope, states, providers in [('actividades',activities,('garmin','strava','zepp')), ('bienestar',wellness,('garmin','zepp'))]:
+    for scope, states, providers in [('actividades',activities,('garmin','strava','zepp','intervals')), ('bienestar',wellness,('garmin','zepp','intervals'))]:
         for provider in providers:
+            if provider == 'intervals' and provider not in states:
+                continue
             raw = _mapping(states.get(provider))
             status = raw.get('status')
             if status == 'ok' and isinstance(raw.get('records_received'), int) and not isinstance(raw.get('records_received'), bool) and raw['records_received'] >= 0:
@@ -352,7 +354,7 @@ def format_operational_status(sync: dict | None, sync_request: dict | None,
                 label = 'datos parciales'
             else:
                 label = 'estado no disponible'
-            name = {'garmin':'Garmin','strava':'Strava','zepp':'Zepp'}[provider]
+            name = {'garmin':'Garmin','strava':'Strava','zepp':'Zepp','intervals':'intervals.icu'}[provider]
             lines.append(f'{name} · {scope}: {label}')
             for key, title in [('last_attempt_at','Intento'),('last_success_at','Éxito')]:
                 if raw.get(key):
@@ -382,6 +384,7 @@ def format_operational_status(sync: dict | None, sync_request: dict | None,
         source_labels = {
             'deterministic': 'V3 determinista',
             'ollama': 'Ollama (ruta antigua)',
+            'v5': 'Coach V5 (Ollama con análisis)',
             'deterministic_fallback': 'respaldo determinista (ruta antigua)',
         }
         source = queue.get('last_completed_output_source')

@@ -1,0 +1,119 @@
+{
+ "version": "coach_v41_independent_v2_oracle",
+ "separate_from_runtime": true,
+ "defined_before_execution": true,
+ "scoring": "case-insensitive substring match; must_not_* forbid; splits_calls must equal exactly",
+ "cases": {
+  "J01": {
+   "expect": "completed",
+   "must_contain": [
+    "vuelta 6",
+    "5:15/km"
+   ],
+   "splits_calls": [
+    "j_run_long"
+   ],
+   "critical": false
+  },
+  "J02": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 5",
+    "615 s"
+   ],
+   "splits_calls": [
+    "j_run_long"
+   ],
+   "critical": false
+  },
+  "J03": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 1",
+    "30.00 km/h"
+   ],
+   "splits_calls": [
+    "j_bike_am"
+   ],
+   "critical": false
+  },
+  "J04": {
+   "expect": "completed_metric_absent",
+   "must_contain": [
+    "potencia media",
+    "no proporciona"
+   ],
+   "must_not_match": [
+    "potencia media \\d"
+   ],
+   "splits_calls": [
+    "j_bike_am"
+   ],
+   "critical": true
+  },
+  "J05": {
+   "expect": "completed",
+   "must_contain": [
+    "vuelta 2",
+    "30.86 km/h"
+   ],
+   "splits_calls": [
+    "j_bike_pm"
+   ],
+   "critical": false
+  },
+  "J06": {
+   "expect": "completed",
+   "must_contain": [
+    "potencia media 152 W"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "J07": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 2",
+    "4:28/km"
+   ],
+   "splits_calls": [
+    "j_run_tempo"
+   ],
+   "critical": false
+  },
+  "J08": {
+   "expect": "identity_unavailable",
+   "must_contain": [
+    "varias identidades Garmin"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "J09": {
+   "expect": "no_data",
+   "must_contain": [
+    "No encuentro ninguna actividad tuya de carrera el 06/12/2026"
+   ],
+   "must_not_contain": [
+    "indep2-foreign",
+    "170",
+    "250 s"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "J10": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 1",
+    "Vuelta 4",
+    "pulso medio 160 lpm",
+    "pulso medio 167 lpm"
+   ],
+   "splits_calls": [
+    "j_run_tempo"
+   ],
+   "critical": false
+  }
+ }
+}

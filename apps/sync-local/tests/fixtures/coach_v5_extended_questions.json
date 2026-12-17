@@ -1,0 +1,142 @@
+[
+ {
+  "id": "ext-01-ride-deep-nov14",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Analízame en profundidad la actividad de ciclismo del 14 de noviembre. ¿Cómo valorarías mi rendimiento, la intensidad y cómo gestioné el esfuerzo durante la actividad?",
+  "expect": "Valoración de la sesión con coste, intensidad y gestión del esfuerzo, frente a sesiones propias."
+ },
+ {
+  "id": "ext-02-ride-laps-nov14",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿En la actividad del 14 de noviembre fui perdiendo rendimiento conforme pasaban los kilómetros o conseguí mantener un esfuerzo bastante constante? Analiza las vueltas si tienes esa información.",
+  "expect": "Usa vueltas si hay; si no, lo dice y nombra la fuente."
+ },
+ {
+  "id": "ext-03-ride-trend-3m",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Cómo ha evolucionado mi rendimiento en bicicleta durante los últimos tres meses? ¿Estoy mejorando o estoy estancado respecto al periodo anterior?",
+  "expect": "Tendencia 3 meses vs periodo anterior, o dice qué falta."
+ },
+ {
+  "id": "ext-04-run-deep-nov8",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Analiza mi carrera del 8 de noviembre. Quiero saber cómo gestioné el ritmo, las pulsaciones y si fui capaz de mantener el rendimiento hasta el final.",
+  "expect": "Ritmo, pulso y mantenimiento; sin inventar parciales."
+ },
+ {
+  "id": "ext-05-run-halves-nov8",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "En la carrera del 8 de noviembre, ¿qué diferencias hubo entre la primera y la segunda mitad? ¿Se aprecia una caída de rendimiento o un aumento de la frecuencia cardíaca respecto al ritmo?",
+  "expect": "Mitades solo con parciales/muestras; si no, lo dice."
+ },
+ {
+  "id": "ext-06-run-compare-3",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Compara mis últimos tres entrenamientos de carrera de características similares. ¿En cuál obtuve un mejor rendimiento y por qué?",
+  "expect": "Tres carreras similares comparadas con criterio."
+ },
+ {
+  "id": "ext-07-history-30d",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Cuántas horas y kilómetros he entrenado durante los últimos 30 días? Sepáralos por deporte y compáralos con los 30 días anteriores.",
+  "expect": "Totales por deporte de dos ventanas de 30 días."
+ },
+ {
+  "id": "ext-08-history-peak-week",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Cuál ha sido mi semana de mayor carga de entrenamiento durante los últimos tres meses? ¿Qué actividades contribuyeron más a esa carga?",
+  "expect": "Semana pico y sus actividades."
+ },
+ {
+  "id": "ext-09-history-efficiency-2m",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿He mejorado mi eficiencia cardiovascular durante los últimos dos meses? Diferencia entre running y ciclismo y utiliza actividades comparables.",
+  "expect": "Eficiencia (W/latido, m/latido) por deporte en actividades comparables."
+ },
+ {
+  "id": "ext-10-history-best-ride-90d",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Cuál ha sido mi mejor actividad de ciclismo durante los últimos 90 días desde el punto de vista del rendimiento? Justifica qué criterio utilizas para elegirla.",
+  "expect": "Elige una con criterio explícito."
+ },
+ {
+  "id": "ext-11-wellness-sleep-7d",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Cómo he dormido durante los últimos siete días comparado con las últimas cuatro semanas? ¿Hay alguna tendencia que deba tener en cuenta?",
+  "expect": "Sueño 7 días vs base 28 días."
+ },
+ {
+  "id": "ext-12-wellness-recovery-now",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Analiza mi estado actual de recuperación teniendo en cuenta los entrenamientos recientes, el sueño, las pulsaciones en reposo y las métricas de Bienestar que tengas disponibles.",
+  "expect": "Recuperación con carga, sueño, FC reposo y Zepp."
+ },
+ {
+  "id": "ext-13-wellness-load-relation",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Existe alguna relación entre mis semanas de mayor carga de entrenamiento y la evolución de mi sueño, estrés y frecuencia cardíaca en reposo?",
+  "expect": "Relación carga-bienestar o dice que faltan datos."
+ },
+ {
+  "id": "ext-14-plan-castellon-gravel",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Tengo la Castellón Gravel Race el 21 de febrero de 2027. Con mi estado de forma actual y los entrenamientos que llevo realizados, ¿qué aspectos debería priorizar para llegar bien preparado?",
+  "expect": "Prioridades hacia la carrera, con datos actuales."
+ },
+ {
+  "id": "ext-15-plan-two-races",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "El 14 de marzo de 2027 tengo la Millars UCI Gran Fondo. ¿Cómo plantearías la preparación de ambas carreras teniendo en cuenta que están bastante próximas?",
+  "expect": "Plan de las dos carreras."
+ },
+ {
+  "id": "ext-16-plan-four-days",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Si esta semana solo pudiera entrenar cuatro días, ¿cómo distribuirías esos entrenamientos entre bicicleta, carrera, fuerza y recuperación teniendo en cuenta mis objetivos? No modifiques todavía mi plan.",
+  "expect": "Cuatro días repartidos, sin cambiar el plan."
+ },
+ {
+  "id": "ext-17-plan-tired-today",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Estoy bastante cansado y llevo varios días durmiendo mal. ¿Consideras que debería realizar el entrenamiento que tengo previsto hoy o sería mejor recuperar?",
+  "expect": "Decide hoy con recuperación y sueño."
+ },
+ {
+  "id": "ext-18-complex-strengths",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "Teniendo en cuenta todo lo que he entrenado durante los últimos tres meses, mi estado de recuperación y mis próximas carreras, ¿cuáles dirías que son actualmente mis tres principales puntos fuertes y mis tres principales debilidades como deportista?",
+  "expect": "Tres fuertes y tres débiles con cifras."
+ },
+ {
+  "id": "ext-19-complex-ftp-zones",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "¿Puedes calcular mi FTP actual y mis zonas de entrenamiento en bicicleta a partir de las actividades que tienes disponibles? Si necesitas algún dato o prueba adicional, dime cuál.",
+  "expect": "FTP estimado (p. ej. 95 % de 20 min) y zonas, o qué prueba falta."
+ },
+ {
+  "id": "ext-20-complex-move-session",
+  "channel": "eval",
+  "asked_at": "2026-12-17T11:00:00+01:00",
+  "question": "He decidido que mañana no voy a poder entrenar y quiero trasladar esa sesión al fin de semana. ¿Puedes proponerme cómo reorganizar mi semana sin perjudicar la preparación de mis próximas carreras?",
+  "expect": "Propone sin cambiar el plan guardado (flujo de aprobación)."
+ }
+]

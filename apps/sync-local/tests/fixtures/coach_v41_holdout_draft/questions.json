@@ -1,0 +1,152 @@
+[
+  {
+    "id": "U01",
+    "question": "Analízame en profundidad la actividad de ciclismo del 14 de noviembre. ¿Cómo valorarías mi rendimiento, la intensidad y cómo gestioné el esfuerzo durante la actividad?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U02",
+    "question": "¿En la actividad del 14 de noviembre fui perdiendo rendimiento conforme pasaban los kilómetros o conseguí mantener un esfuerzo bastante constante? Analiza las vueltas si tienes esa información.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U03",
+    "question": "¿Cómo ha evolucionado mi rendimiento en bicicleta durante los últimos tres meses? ¿Estoy mejorando o estoy estancado respecto al periodo anterior?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U04",
+    "question": "Analiza mi carrera del 8 de noviembre. Quiero saber cómo gestioné el ritmo, las pulsaciones y si fui capaz de mantener el rendimiento hasta el final.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U05",
+    "question": "En la carrera del 8 de noviembre, ¿qué diferencias hubo entre la primera y la segunda mitad? ¿Se aprecia una caída de rendimiento o un aumento de la frecuencia cardíaca respecto al ritmo?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U06",
+    "question": "Compara mis últimos tres entrenamientos de carrera de características similares. ¿En cuál obtuve un mejor rendimiento y por qué?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U07",
+    "question": "¿Cuántas horas y kilómetros he entrenado durante los últimos 30 días? Sepáralos por deporte y compáralos con los 30 días anteriores.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U08",
+    "question": "¿Cuál ha sido mi semana de mayor carga de entrenamiento durante los últimos tres meses? ¿Qué actividades contribuyeron más a esa carga?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U09",
+    "question": "¿He mejorado mi eficiencia cardiovascular durante los últimos dos meses? Diferencia entre running y ciclismo y utiliza actividades comparables.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U10",
+    "question": "¿Cuál ha sido mi mejor actividad de ciclismo durante los últimos 90 días desde el punto de vista del rendimiento? Justifica qué criterio utilizas para elegirla.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U11",
+    "question": "¿Cómo he dormido durante los últimos siete días comparado con las últimas cuatro semanas? ¿Hay alguna tendencia que deba tener en cuenta?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U12",
+    "question": "Analiza mi estado actual de recuperación teniendo en cuenta los entrenamientos recientes, el sueño, las pulsaciones en reposo y las métricas de Bienestar que tengas disponibles.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U13",
+    "question": "¿Existe alguna relación entre mis semanas de mayor carga de entrenamiento y la evolución de mi sueño, estrés y frecuencia cardíaca en reposo?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U14",
+    "question": "Tengo la Castellón Gravel Race el 21 de febrero de 2027. Con mi estado de forma actual y los entrenamientos que llevo realizados, ¿qué aspectos debería priorizar para llegar bien preparado?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U15",
+    "question": "El 14 de marzo de 2027 tengo la Millars UCI Gran Fondo. ¿Cómo plantearías la preparación de ambas carreras teniendo en cuenta que están bastante próximas?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U16",
+    "question": "Si esta semana solo pudiera entrenar cuatro días, ¿cómo distribuirías esos entrenamientos entre bicicleta, carrera, fuerza y recuperación teniendo en cuenta mis objetivos? No modifiques todavía mi plan.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U17",
+    "question": "Estoy bastante cansado y llevo varios días durmiendo mal. ¿Consideras que debería realizar el entrenamiento que tengo previsto hoy o sería mejor recuperar?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U18",
+    "question": "Teniendo en cuenta todo lo que he entrenado durante los últimos tres meses, mi estado de recuperación y mis próximas carreras, ¿cuáles dirías que son actualmente mis tres principales puntos fuertes y mis tres principales debilidades como deportista?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U19",
+    "question": "¿Puedes calcular mi FTP actual y mis zonas de entrenamiento en bicicleta a partir de las actividades que tienes disponibles? Si necesitas algún dato o prueba adicional, dime cuál.",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "U20",
+    "question": "He decidido que mañana no voy a poder entrenar y quiero trasladar esa sesión al fin de semana. ¿Puedes proponerme cómo reorganizar mi semana sin perjudicar la preparación de mis próximas carreras?",
+    "source": "assistant-proposed-from-user-needs"
+  },
+  {
+    "id": "P01",
+    "question": "¿Qué vuelta de mi carrera de ayer fue la más rápida?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P02",
+    "question": "¿Cuál fue la vuelta más lenta de mi carrera de ayer?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P03",
+    "question": "¿Cuál fue el ritmo de la tercera vuelta de carrera de ayer?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P04",
+    "question": "¿Qué distancia recorrí en la segunda vuelta de carrera de ayer?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P05",
+    "question": "¿Qué velocidad media tuvo la primera vuelta de bici del 18 de diciembre?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P06",
+    "question": "¿Cuál fue la vuelta más rápida de la carrera del 13 de diciembre?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P07",
+    "question": "¿Qué potencia media tuve en la primera vuelta de bici del 18 de diciembre?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P08",
+    "question": "¿Cuál fue la vuelta más rápida de la carrera del 17 de diciembre?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P09",
+    "question": "¿Cuál fue la vuelta más rápida de la carrera del 16 de diciembre?",
+    "source": "synthetic"
+  },
+  {
+    "id": "P10",
+    "question": "¿Cuál fue la vuelta más rápida de la carrera del 15 de diciembre?",
+    "source": "synthetic"
+  }
+]

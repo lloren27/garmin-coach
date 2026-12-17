@@ -1,0 +1,59 @@
+{
+  "two_runs": {
+    "extra_activity": {
+      "ref": "run_evening",
+      "owner": "eval-owner",
+      "date": "2026-12-19",
+      "started_at": "2026-12-19T18:00:00+01:00",
+      "sport": "running",
+      "distance_m": 2000,
+      "duration_s": 660,
+      "source_records": [
+        {
+          "source": "garmin",
+          "id": "synthetic-evening"
+        }
+      ],
+      "has_conflict": false,
+      "laps": [
+        {
+          "index": 1,
+          "distance_m": 1000,
+          "duration_s": 340,
+          "complete": true
+        },
+        {
+          "index": 2,
+          "distance_m": 1000,
+          "duration_s": 320,
+          "complete": true
+        }
+      ]
+    },
+    "base_run_started_at": "2026-12-19T08:00:00+01:00"
+  },
+  "best_distance": {
+    "override_ref": "run_a",
+    "distance_m": 6000,
+    "duration_s": 1890,
+    "lap_distance_m": [
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000
+    ],
+    "lap_duration_s": [
+      300,
+      330,
+      315,
+      315,
+      315,
+      315
+    ],
+    "garmin_fastestSplit_5000_s": 1550,
+    "methodology": "unknown",
+    "position": null
+  }
+}

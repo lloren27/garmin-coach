@@ -1,0 +1,182 @@
+[
+ {
+  "id": "M01",
+  "question": "¿Qué ritmo llevé en la última vuelta de la carrera de ayer por la mañana?",
+  "scenario": "base"
+ },
+ {
+  "id": "M02",
+  "question": "Distancia de la penúltima vuelta de la bici del viernes pasado.",
+  "scenario": "base"
+ },
+ {
+  "id": "M03",
+  "question": "¿Cuánto tardé en la última vuelta de la bici del 18 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M04",
+  "question": "Enséñame el último parcial de la carrera del 3 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "M05",
+  "question": "En mi última carrera del 19 de diciembre, la de las 19:30, ¿qué pulso medio tuve en la primera vuelta?",
+  "scenario": "base"
+ },
+ {
+  "id": "M06",
+  "question": "¿Cómo fue la última vuelta de la carrera del 15 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M07",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera de ayer de las 19:30?",
+  "scenario": "base"
+ },
+ {
+  "id": "M08",
+  "question": "La carrera de ayer que empezó a las 7:15: ¿qué potencia media tuve en la tercera vuelta?",
+  "scenario": "base"
+ },
+ {
+  "id": "M09",
+  "question": "Dame el pulso medio de la vuelta 2 de la carrera de ayer a las 19:30.",
+  "scenario": "base"
+ },
+ {
+  "id": "M10",
+  "question": "¿Qué distancia hice en la carrera de ayer de las 07:15?",
+  "scenario": "base"
+ },
+ {
+  "id": "M11",
+  "question": "Lista las vueltas de la bici del viernes pasado a las 18.",
+  "scenario": "base"
+ },
+ {
+  "id": "M12",
+  "question": "¿Cuál fue la vuelta más lenta de la carrera de ayer de las 12:00?",
+  "scenario": "base"
+ },
+ {
+  "id": "M13",
+  "question": "¿Qué vuelta tuvo más potencia en la bici del viernes pasado?",
+  "scenario": "base"
+ },
+ {
+  "id": "M14",
+  "question": "¿En qué vuelta de la carrera de ayer por la mañana tuve las pulsaciones más altas?",
+  "scenario": "base"
+ },
+ {
+  "id": "M15",
+  "question": "Dime la vuelta con menos pulso de la bici del 18 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "M16",
+  "question": "¿Cuál fue el parcial de mayor potencia de la carrera de ayer a las 7:15?",
+  "scenario": "base"
+ },
+ {
+  "id": "M17",
+  "question": "¿Qué potencia máxima tuve en la bici del 18 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M18",
+  "question": "¿Qué potencia media tuve en la vuelta más rápida de la bici del viernes pasado?",
+  "scenario": "base"
+ },
+ {
+  "id": "M19",
+  "question": "¿A qué velocidad fui en la segunda vuelta de la bici del 18 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M20",
+  "question": "¿Cuál fue mi mejor vuelta corriendo ayer por la tarde?",
+  "scenario": "base"
+ },
+ {
+  "id": "M21",
+  "question": "Resume mi salida en bici del 12 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "M22",
+  "question": "¿Cuál fue la potencia media de la vuelta 1 de la bici del 12 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M23",
+  "question": "Dime la potencia media de la segunda vuelta de la bici del 12 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "M24",
+  "question": "Busca mis carreras de ayer.",
+  "scenario": "base"
+ },
+ {
+  "id": "M25",
+  "question": "¿Qué actividades de ciclismo tengo del viernes pasado?",
+  "scenario": "base"
+ },
+ {
+  "id": "M26",
+  "question": "¿Cuál es la mejor marca de Garmin en 5 km de la carrera del 3 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M27",
+  "question": "Lista las vueltas de la carrera del 15 de diciembre.",
+  "scenario": "base"
+ },
+ {
+  "id": "M28",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera del 9 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M29",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera del 6 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M30",
+  "question": "¿Cuál fue la vuelta más rápida de la carrera del 11 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M31",
+  "question": "¿Qué pulso medio tuve en la carrera del 3 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M32",
+  "question": "¿Cuál fue la vuelta 9 de la carrera de ayer por la mañana?",
+  "scenario": "base"
+ },
+ {
+  "id": "M33",
+  "question": "¿Qué me recomiendas entrenar mañana?",
+  "scenario": "base"
+ },
+ {
+  "id": "M34",
+  "question": "¿Cómo he dormido esta semana?",
+  "scenario": "base"
+ },
+ {
+  "id": "M35",
+  "question": "¿Cuánto pulso medio llevé en el tercer parcial de la carrera del 15 de diciembre?",
+  "scenario": "base"
+ },
+ {
+  "id": "M36",
+  "question": "¿Cuál fue la vuelta más rápida ayer?",
+  "scenario": "base"
+ }
+]

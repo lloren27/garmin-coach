@@ -578,6 +578,52 @@ class ResponseFlowTests(unittest.TestCase):
         self.assertEqual(worker.polish_coach_answer("Hoy, descansa\n\nMañana revisamos"), "Hoy, descansa.\n\nMañana revisamos.")
         self.assertNotIn("secret", worker.clean_answer("<think>secret"))
 
+    def test_v4_failure_delivers_the_original_v3_answer(self):
+        job = {
+            "id": "v4-fallback", "delivery_channel": "web", "owner_id": "owner-a",
+            "chat_id": None, "text": "¿Cuál fue la vuelta más rápida de carrera ayer?",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        original = worker.CoachRunResult(
+            "Aclaración original de V3", {"answer": "Aclaración original de V3"}, "deterministic",
+        )
+        failure = worker.V4Failure("MODEL_TIMEOUT", {
+            "job_id": job["id"], "engine": "v4.1", "model": "garmin-coach:9b",
+            "route": "v4", "tool_requested": "fastest_lap", "tool_executed": [],
+            "validation": "schema_valid", "model_calls": 1, "cache_used": False,
+            "phase_seconds": {"model": 45.0}, "budget_consumed_seconds": 45.0,
+        })
+        with patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", True), \
+             patch.object(worker, "COACH_V4_ENABLED", True), \
+             patch.object(worker, "add_week_assessment_context", side_effect=lambda _q, _j, c, **_kw: c), \
+             patch.object(worker, "call_coach", return_value=original), \
+             patch.object(worker, "can_v3_answer_completely", return_value=False), \
+             patch.object(worker, "is_v4_eligible", return_value=True), \
+             patch.object(worker, "run_coach_v4", side_effect=failure):
+            worker.process_job(job, {})
+        payload = self.post.call_args.args[1]
+        self.assertEqual(payload["answer"], "Aclaración original de V3")
+        self.assertEqual(payload["structured_output"], original.structured_output)
+        self.assertEqual(payload["output_source"], "deterministic")
+
+    def test_explicit_v3_engine_requirement_prevents_v4_replacement(self):
+        job = {
+            "id": "required-v3-v4", "delivery_channel": "web", "owner_id": "owner-a",
+            "chat_id": None, "required_engine": "v3", "text": "¿Cuál fue la vuelta más rápida de carrera ayer?",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        original = worker.CoachRunResult("Resultado V3", {"answer": "Resultado V3"}, "deterministic")
+        with patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", True), \
+             patch.object(worker, "COACH_V4_ENABLED", True), \
+             patch.object(worker, "add_week_assessment_context", side_effect=lambda _q, _j, c, **_kw: c), \
+             patch.object(worker, "call_coach", return_value=original), \
+             patch.object(worker, "run_coach_v4") as run_v4:
+            worker.process_job(job, {})
+        run_v4.assert_not_called()
+        payload = self.post.call_args.args[1]
+        self.assertEqual(payload["answer"], "Resultado V3")
+        self.assertEqual(payload["output_source"], "deterministic")
+
 
 if __name__ == "__main__":
     unittest.main()

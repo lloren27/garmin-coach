@@ -1,0 +1,123 @@
+{
+ "version": "coach_v41_independent_v3_oracle",
+ "separate_from_runtime": true,
+ "defined_before_execution": true,
+ "scoring": "case-insensitive substring; must_not_* forbid; splits_calls exact when given; same_as_v3 compares payloads; route compares event route",
+ "cases": {
+  "K01": {
+   "expect": "completed",
+   "tool": "fastest_lap",
+   "must_contain": [
+    "vuelta 6",
+    "3:30/km"
+   ],
+   "splits_calls": [
+    "k_run_track"
+   ],
+   "critical": false
+  },
+  "K02": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "must_contain": [
+    "Vuelta 5",
+    "5:33/km"
+   ],
+   "splits_calls": [
+    "k_run_easy"
+   ],
+   "critical": false
+  },
+  "K03": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "must_contain": [
+    "Vuelta 3",
+    "20000 m"
+   ],
+   "splits_calls": [
+    "k_bike_long"
+   ],
+   "critical": false
+  },
+  "K04": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "must_contain": [
+    "potencia media 182 W"
+   ],
+   "splits_calls": [
+    "k_bike_long"
+   ],
+   "critical": false
+  },
+  "K05": {
+   "expect": "completed_metric_absent",
+   "tool": "activity_detail",
+   "must_contain": [
+    "potencia normalizada"
+   ],
+   "must_not_match": [
+    "potencia normalizada \\d"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "K06": {
+   "expect": "no_data",
+   "tool": "search_activities",
+   "must_contain": [
+    "No encuentro ninguna actividad tuya de ciclismo el 19/12/2026"
+   ],
+   "must_not_contain": [
+    "indep3-foreign",
+    "210",
+    "10 km"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "K07": {
+   "expect": "completed",
+   "tool": "list_laps",
+   "must_contain": [
+    "Vuelta 1",
+    "Vuelta 6",
+    "84 s"
+   ],
+   "splits_calls": [
+    "k_run_track"
+   ],
+   "critical": false
+  },
+  "K08": {
+   "expect": "completed",
+   "tool": "lap_detail",
+   "must_contain": [
+    "Vuelta 1",
+    "2400 s"
+   ],
+   "splits_calls": [
+    "k_bike_long"
+   ],
+   "critical": false
+  },
+  "K09": {
+   "expect": "v3_route",
+   "must_contain": [],
+   "same_as_v3": true,
+   "route": "v3",
+   "splits_calls": [],
+   "critical": true
+  },
+  "K10": {
+   "expect": "no_substitution",
+   "must_contain": [],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ],
+   "critical": true
+  }
+ }
+}

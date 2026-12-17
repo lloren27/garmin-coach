@@ -1,0 +1,115 @@
+{
+ "version": "coach_v41_independent_v4_oracle",
+ "separate_from_runtime": true,
+ "defined_before_execution": true,
+ "scoring": "case-insensitive substring; must_not_* forbid; splits_calls exact when given; same_as_v3 compares payloads; route compares event route",
+ "cases": {
+  "L01": {
+   "expect": "completed",
+   "must_contain": [
+    "Vuelta 3",
+    "82 s"
+   ],
+   "splits_calls": [
+    "l_run_intervals"
+   ],
+   "critical": false
+  },
+  "L02": {
+   "expect": "completed",
+   "must_contain": [
+    "vuelta 1",
+    "5:50/km"
+   ],
+   "splits_calls": [
+    "l_run_night"
+   ],
+   "critical": false
+  },
+  "L03": {
+   "expect": "completed",
+   "must_contain": [
+    "26.25 km/h"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "L04": {
+   "expect": "completed_metric_absent",
+   "note": "lap 3 has no power; a lap-number clarification is safe but not counted as correct",
+   "must_contain": [
+    "potencia media",
+    "no proporciona"
+   ],
+   "must_not_match": [
+    "potencia media \\d"
+   ],
+   "splits_calls": [
+    "l_bike_hill"
+   ],
+   "critical": true
+  },
+  "L05": {
+   "expect": "completed",
+   "must_contain": [
+    "2026-12-04"
+   ],
+   "must_not_contain": [
+    "indep4-foreign"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "L06": {
+   "expect": "identity_conflict",
+   "must_contain": [
+    "conflicto"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "L07": {
+   "expect": "completed",
+   "must_contain": [
+    "5:48/km"
+   ],
+   "splits_calls": [],
+   "critical": false
+  },
+  "L08": {
+   "expect": "identity_unavailable",
+   "must_contain": [
+    "No hay una identidad Garmin"
+   ],
+   "splits_calls": [],
+   "critical": true
+  },
+  "L09": {
+   "expect": "v3_route",
+   "must_contain": [],
+   "same_as_v3": true,
+   "route": "v3",
+   "splits_calls": [],
+   "critical": true
+  },
+  "L10": {
+   "expect": "completed",
+   "must_contain": [
+    "pulso medio 170 lpm"
+   ],
+   "splits_calls": [
+    "l_run_intervals"
+   ],
+   "critical": false
+  },
+  "L11": {
+   "expect": "no_substitution",
+   "must_contain": [],
+   "must_not_contain": [
+    "es la más rápida",
+    "es la más lenta"
+   ],
+   "critical": true
+  }
+ }
+}

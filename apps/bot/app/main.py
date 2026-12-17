@@ -80,7 +80,13 @@ from .queue_status import empty_snapshot
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
-from . import telegram_links, web_chat, web_training_plans, web_training_plan_editor
+from . import (
+    activity_repository,
+    telegram_links,
+    web_chat,
+    web_training_plans,
+    web_training_plan_editor,
+)
 from .store import (
     claim_next_ai_job,
     complete_ai_job,
@@ -711,6 +717,31 @@ async def lab_tests_endpoint(payload: dict | None = None, x_sync_secret: str | N
     return {"ok": True, "lab_test": document, "message": format_lab_test(document)}
 
 
+COACH_WELLNESS_DAYS = 60
+
+
+def _effective_wellness_days(owner_id: str | None, limit: int = COACH_WELLNESS_DAYS) -> dict[str, dict]:
+    """Persisted daily wellness (effective view only) for personal baselines."""
+    if not owner_id:
+        return {}
+    try:
+        days = store.load_wellness_history(limit, owner_id)
+    except Exception:
+        logger.exception("Could not load persisted wellness history")
+        return {}
+    return {
+        day: entry["effective"] for day, entry in (days or {}).items()
+        if isinstance(entry, dict) and isinstance(entry.get("effective"), dict)
+    }
+
+
+@app.get("/wellness/history")
+def wellness_history(x_sync_secret: str | None = Header(default=None), limit: int = COACH_WELLNESS_DAYS) -> dict:
+    require_sync_secret(x_sync_secret)
+    owner_id = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    return {"wellness_days": _effective_wellness_days(owner_id, min(max(limit, 1), 120))}
+
+
 @app.get("/ai/jobs/next")
 def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     require_sync_secret(x_sync_secret)
@@ -737,6 +768,7 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     profile = load_profile()
     checkins = load_checkins(5)
     history = load_sync_history(28)
+    wellness_days = _effective_wellness_days(owner_id)
     wattwise = load_wattwise()
     strength_state = load_strength_state()
     sources = {'backend'}
@@ -749,11 +781,11 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     payload = (sync or {}).get('payload') or {}
     for activity in (payload.get('summary') or {}).get('activities') or []:
         origin = activity.get('source') or 'unknown'
-        if origin in {'garmin', 'zepp', 'strava', 'unknown'}:
+        if origin in {'garmin', 'zepp', 'strava', 'intervals', 'unknown'}:
             sources.add(origin)
     wellness = payload.get('wellness') or {}
     for metric in (wellness.get('effective') or {}).values():
-        if isinstance(metric, dict) and metric.get('source') in {'garmin', 'zepp'}:
+        if isinstance(metric, dict) and metric.get('source') in {'garmin', 'zepp', 'intervals'}:
             sources.add(metric['source'])
     lab_tests = [
         {key: item.get(key) for key in ('id', 'created_at', 'status', 'extracted')}
@@ -786,6 +818,7 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
             "profile": profile,
             "checkins": checkins,
             "history": history,
+            "wellness_days": wellness_days,
             "lab_tests": lab_tests,
             "wattwise": wattwise,
             "strength_state": strength_state,
@@ -830,6 +863,56 @@ def week_plans_for_job(
     if result is None:
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
     return result
+
+
+@app.get("/ai/jobs/{job_id}/activities")
+def activities_for_job(
+    job_id: str,
+    start_date: date,
+    end_date_exclusive: date,
+    sport: str,
+    request: Request,
+    x_sync_secret: str | None = Header(default=None),
+) -> dict:
+    if not settings.sync_secret:
+        raise HTTPException(status_code=503, detail="Internal job authentication is unavailable")
+    require_sync_secret(x_sync_secret)
+    if (len(request.query_params) != 3
+            or set(request.query_params) != {"start_date", "end_date_exclusive", "sport"}
+            or sport not in {"running", "cycling"} or start_date >= end_date_exclusive
+            or (end_date_exclusive - start_date).days > 31):
+        raise HTTPException(status_code=422, detail="Invalid activity query")
+    job = load_ai_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    delivery_channel = job.get("delivery_channel", "telegram")
+    initial_owner = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    if delivery_channel == "telegram":
+        owner_id = str(job.get("owner_id") or initial_owner or "").strip()
+        if not owner_id or not telegram_links.is_authorized_telegram_job(job, initial_owner):
+            raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+    elif delivery_channel == "web":
+        owner_id = str(job.get("owner_id") or "").strip()
+        if (not initial_owner or owner_id != initial_owner
+                or job.get("chat_id") is not None):
+            raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+    else:
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    try:
+        lookup = activity_repository.read_activity_identity_candidates(
+            owner_id, start_date, end_date_exclusive, sport,
+        )
+    except Exception as exc:
+        logger.error("Job activity lookup unavailable: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail={"code": "activity_lookup_unavailable"}) from exc
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date_exclusive": end_date_exclusive.isoformat(),
+        "sport": sport,
+        **lookup,
+    }
 
 
 @app.post("/ai/jobs/{job_id}/complete")
@@ -894,6 +977,8 @@ async def complete_ai_job_endpoint(
     if output_source not in {
         None,
         "ollama",
+        "v4",
+        "v5",
         "deterministic",
         "deterministic_fallback",
     }:
@@ -914,7 +999,7 @@ async def complete_ai_job_endpoint(
             detail="Ollama output requires structured_output",
         )
 
-    if structured_output is not None and output_source not in {"ollama", "deterministic"}:
+    if structured_output is not None and output_source not in {"ollama", "deterministic", "v4", "v5"}:
         raise HTTPException(
             status_code=400,
             detail="structured_output requires a supported structured source",
@@ -924,8 +1009,8 @@ async def complete_ai_job_endpoint(
         payload.get("notify_telegram", True)
     )
 
-    if output_source == 'ollama' and status != 'completed':
-        raise HTTPException(status_code=400, detail='Ollama output requires completed status')
+    if output_source in {'ollama', 'v4', 'v5'} and status != 'completed':
+        raise HTTPException(status_code=400, detail='Model output requires completed status')
     try:
         document = complete_ai_job(
             job_id=job_id, status=status, answer=answer, error=error,

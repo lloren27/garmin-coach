@@ -1,0 +1,420 @@
+{
+ "version": "coach_v41_independent_v5",
+ "reference_time": "2026-12-20T12:00:00+01:00",
+ "timezone": "Europe/Madrid",
+ "owner": "eval-owner",
+ "activities": [
+  {
+   "ref": "m1",
+   "owner": "eval-owner",
+   "date": "2026-12-19",
+   "started_at": "2026-12-19T07:15:00+01:00",
+   "sport": "running",
+   "distance_m": 4000,
+   "duration_s": 1195,
+   "average_hr_bpm": 151,
+   "average_power_w": 252,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m1"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 300,
+     "complete": true,
+     "average_hr_bpm": 140,
+     "average_power_w": 250
+    },
+    {
+     "index": 2,
+     "distance_m": 1000,
+     "duration_s": 290,
+     "complete": true,
+     "average_hr_bpm": 150,
+     "average_power_w": 265
+    },
+    {
+     "index": 3,
+     "distance_m": 1000,
+     "duration_s": 310,
+     "complete": true,
+     "average_hr_bpm": 155,
+     "average_power_w": 240
+    },
+    {
+     "index": 4,
+     "distance_m": 1000,
+     "duration_s": 295,
+     "complete": true,
+     "average_hr_bpm": 160,
+     "average_power_w": 255
+    }
+   ]
+  },
+  {
+   "ref": "m2",
+   "owner": "eval-owner",
+   "date": "2026-12-19",
+   "started_at": "2026-12-19T19:30:00+01:00",
+   "sport": "running",
+   "distance_m": 3000,
+   "duration_s": 1050,
+   "average_hr_bpm": 132,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m2"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 360,
+     "complete": true,
+     "average_hr_bpm": 130
+    },
+    {
+     "index": 2,
+     "distance_m": 1000,
+     "duration_s": 350,
+     "complete": true,
+     "average_hr_bpm": 132
+    },
+    {
+     "index": 3,
+     "distance_m": 1000,
+     "duration_s": 340,
+     "complete": true,
+     "average_hr_bpm": 134
+    }
+   ]
+  },
+  {
+   "ref": "m3",
+   "owner": "eval-owner",
+   "date": "2026-12-18",
+   "started_at": "2026-12-18T18:00:00+01:00",
+   "sport": "cycling",
+   "distance_m": 25000,
+   "duration_s": 3000,
+   "average_hr_bpm": 138,
+   "average_power_w": 209,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m3"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 10000,
+     "duration_s": 1200,
+     "complete": true,
+     "average_hr_bpm": 135,
+     "average_power_w": 200
+    },
+    {
+     "index": 2,
+     "distance_m": 10000,
+     "duration_s": 1150,
+     "complete": true,
+     "average_hr_bpm": 142,
+     "average_power_w": 220
+    },
+    {
+     "index": 3,
+     "distance_m": 5000,
+     "duration_s": 650,
+     "complete": true,
+     "average_hr_bpm": 138,
+     "average_power_w": 205
+    }
+   ]
+  },
+  {
+   "ref": "m4",
+   "owner": "eval-owner",
+   "date": "2026-12-15",
+   "started_at": "2026-12-15T12:30:00+01:00",
+   "sport": "running",
+   "distance_m": 5300,
+   "duration_s": 1610,
+   "average_hr_bpm": 151,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m4"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 2000,
+     "duration_s": 600,
+     "complete": true,
+     "average_hr_bpm": 145
+    },
+    {
+     "index": 2,
+     "distance_m": 2000,
+     "duration_s": 620,
+     "complete": true,
+     "average_hr_bpm": 150
+    },
+    {
+     "index": 3,
+     "distance_m": 1000,
+     "duration_s": 290,
+     "complete": true,
+     "average_hr_bpm": 165
+    },
+    {
+     "index": 4,
+     "distance_m": 300,
+     "duration_s": 100,
+     "complete": false,
+     "average_hr_bpm": 150
+    }
+   ]
+  },
+  {
+   "ref": "m5",
+   "owner": "eval-owner",
+   "date": "2026-12-12",
+   "started_at": "2026-12-12T09:00:00+01:00",
+   "sport": "cycling",
+   "distance_m": 40000,
+   "duration_s": 4900,
+   "average_hr_bpm": 130,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m5"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 20000,
+     "duration_s": 2400,
+     "complete": true,
+     "average_hr_bpm": 128,
+     "average_power_w": null
+    },
+    {
+     "index": 2,
+     "distance_m": 20000,
+     "duration_s": 2500,
+     "complete": true,
+     "average_hr_bpm": 131,
+     "average_power_w": 0
+    }
+   ]
+  },
+  {
+   "ref": "m6",
+   "owner": "eval-owner",
+   "date": "2026-12-09",
+   "started_at": "2026-12-09T06:45:00+01:00",
+   "sport": "running",
+   "distance_m": 2000,
+   "duration_s": 650,
+   "average_hr_bpm": 143,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "zepp",
+     "id": "m-m6"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 330,
+     "complete": true,
+     "average_hr_bpm": 142
+    },
+    {
+     "index": 2,
+     "distance_m": 1000,
+     "duration_s": 320,
+     "complete": true,
+     "average_hr_bpm": 144
+    }
+   ]
+  },
+  {
+   "ref": "m7",
+   "owner": "eval-owner",
+   "date": "2026-12-06",
+   "started_at": "2026-12-06T10:00:00+01:00",
+   "sport": "running",
+   "distance_m": 2000,
+   "duration_s": 605,
+   "average_hr_bpm": 141,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m7"
+    }
+   ],
+   "has_conflict": true,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 300,
+     "complete": true,
+     "average_hr_bpm": 140
+    },
+    {
+     "index": 2,
+     "distance_m": 1000,
+     "duration_s": 305,
+     "complete": true,
+     "average_hr_bpm": 142
+    }
+   ]
+  },
+  {
+   "ref": "m8",
+   "owner": "eval-owner",
+   "date": "2026-12-03",
+   "started_at": "2026-12-03T18:20:00+01:00",
+   "sport": "running",
+   "distance_m": 7000,
+   "duration_s": 2140,
+   "average_hr_bpm": 151,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-m8"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 5000,
+     "duration_s": 1500,
+     "complete": true,
+     "average_hr_bpm": 150
+    },
+    {
+     "index": 2,
+     "distance_m": 2000,
+     "duration_s": 640,
+     "complete": true,
+     "average_hr_bpm": 153
+    }
+   ],
+   "fastest_split_5000": 1490
+  },
+  {
+   "ref": "mf1",
+   "owner": "other-owner",
+   "date": "2026-12-11",
+   "started_at": "2026-12-11T09:00:00+01:00",
+   "sport": "running",
+   "distance_m": 1000,
+   "duration_s": 200,
+   "average_hr_bpm": 190,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-mf1"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 200,
+     "complete": true,
+     "average_hr_bpm": 190
+    }
+   ]
+  },
+  {
+   "ref": "mf2",
+   "owner": "other-owner",
+   "date": "2026-12-19",
+   "started_at": "2026-12-19T07:15:00+01:00",
+   "sport": "running",
+   "distance_m": 1000,
+   "duration_s": 199,
+   "average_hr_bpm": 191,
+   "average_power_w": null,
+   "source_records": [
+    {
+     "source": "garmin",
+     "id": "m-mf2"
+    }
+   ],
+   "has_conflict": false,
+   "laps": [
+    {
+     "index": 1,
+     "distance_m": 1000,
+     "duration_s": 199,
+     "complete": true,
+     "average_hr_bpm": 191
+    }
+   ]
+  }
+ ],
+ "wellness": [],
+ "plans": [
+  {
+   "id": "synthetic-plan",
+   "owner": "eval-owner",
+   "revision": 1,
+   "sessions": [
+    {
+     "date": "2026-12-20",
+     "sport": "cycling",
+     "status": "planned",
+     "title": "Ciclismo suave"
+    },
+    {
+     "date": "2026-12-21",
+     "sport": "running",
+     "status": "planned",
+     "title": "Carrera suave"
+    },
+    {
+     "date": "2026-12-26",
+     "sport": "cycling",
+     "status": "planned",
+     "title": "Fondo"
+    }
+   ]
+  }
+ ],
+ "events": [],
+ "policy": {
+  "ftp_w": null,
+  "zones": null,
+  "training_load_unit": null
+ }
+}

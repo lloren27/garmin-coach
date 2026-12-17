@@ -1266,7 +1266,8 @@ def _compact_activities(activities: list[Any]) -> list[dict[str, Any]]:
         "km", "duration_s", "hours", "pace", "avg_speed_kmh", "avg_hr", "max_hr",
         "training_effect", "anaerobic_training_effect", "training_load", "provider_exercise_load",
         "calories", "elevation_gain_m", "avg_power", "normalized_power", "running_load",
-        "running_load_source", "hr_reserve_pct",
+        "running_load_source", "hr_reserve_pct", "intensity_factor", "rolling_ftp", "ftp_at_activity",
+        "decoupling_pct", "efficiency_factor", "lap_count", "race", "indoor", "enriched_from",
     }
     return [
         {key: value for key, value in activity.items() if key in allowed}

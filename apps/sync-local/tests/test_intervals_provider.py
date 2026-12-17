@@ -118,3 +118,43 @@ class RegistryAndMergeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncIntegrationTest(unittest.TestCase):
+    def test_wellness_history_gets_intervals_baseline_days(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from garmin_sync.sync import collect_wellness_history
+        from tests.test_zepp_sync_payload import DATES, FakeGarmin, FakeZeppProvider
+
+        class FakeIntervals:
+            enabled = True
+
+            def __init__(self):
+                self.asked = []
+
+            def fetch_wellness(self, dates):
+                self.asked = dates
+                return ({d.isoformat(): normalize_wellness({"id": d.isoformat(), "restingHR": 45, "ctl": 60,
+                                                            "atl": 55, "hrv": 50}) for d in dates},
+                        {"status": "ok", "records_received": len(dates)})
+
+        intervals = FakeIntervals()
+        with patch.dict("os.environ", {"INTERVALS_WELLNESS_LOOKBACK_DAYS": "10"}):
+            wellness = collect_wellness_history(FakeGarmin(), DATES, FakeZeppProvider(), "Europe/Madrid", intervals)
+        self.assertEqual(len(intervals.asked), 13)
+        oldest = (DATES[0] - timedelta(days=10)).isoformat()
+        self.assertEqual(wellness["history"][oldest]["effective"]["hrv"]["source"], "intervals")
+        self.assertEqual(wellness["history"][oldest]["effective"]["ctl"]["value"], 60)
+        self.assertEqual(wellness["effective"]["ctl"]["source"], "intervals")
+        self.assertIn("intervals", wellness["provider_status"])
+
+    def test_merge_fills_missing_load_from_intervals(self):
+        intervals = normalize_activity(dict(RIDE, type="Run", icu_weighted_avg_watts=None), MADRID)
+        garmin = {k: v for k, v in intervals.items() if k not in {"training_load", "intensity_factor"}}
+        garmin.update(id="g1", source="garmin", source_activity_id="g1")
+        merged = merge_by_order({"garmin": [garmin], "intervals": [intervals]}, ("garmin", "intervals"))
+        self.assertEqual(merged[0]["source"], "garmin")
+        self.assertEqual(merged[0]["training_load"], 95)
+        self.assertEqual(merged[0]["enriched_from"]["training_load"], "intervals")

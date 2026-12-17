@@ -504,9 +504,10 @@ def collect_wellness_history(
     }
     intervals_days: dict[str, Any] = {}
     intervals_status: dict[str, Any] = {"status": "disabled"}
+    extra_dates = _intervals_wellness_dates(ordered_dates)
     if intervals_provider is not None and intervals_provider.enabled:
         try:
-            intervals_days, intervals_status = intervals_provider.fetch_wellness(ordered_dates)
+            intervals_days, intervals_status = intervals_provider.fetch_wellness(sorted(extra_dates + ordered_dates))
         except Exception:
             intervals_days, intervals_status = {}, {"status": "api_error"}
     policy = wellness_policy(wellness_order(), load_order())
@@ -517,6 +518,15 @@ def collect_wellness_history(
         }
         for day_text in garmin_days
     }
+    # One intervals.icu call covers weeks of wellness: older days enter the history from it alone,
+    # so the coach gets a personal baseline without asking Garmin or Zepp day by day.
+    for day in extra_dates:
+        day_text = day.isoformat()
+        if day_text in intervals_days and day_text not in history:
+            history[day_text] = {"effective": resolve_wellness({}, {}, day_text,
+                                                               others={"intervals": intervals_days[day_text]},
+                                                               policy=policy)}
+    history = dict(sorted(history.items()))
     today = ordered_dates[-1].isoformat()
     garmin_errors = {day: value.pop('_fetch_errors') for day, value in garmin_days.items() if '_fetch_errors' in value}
     zepp_status = dict(provider_status, records_received=sum(bool(v) and any(v.values()) for v in zepp_days.values()))
@@ -1093,6 +1103,15 @@ def _stamp_status(value, start, end):
     if result.get('status') == 'ok':
         result['last_success_at'] = stamp
     return result
+
+
+def _intervals_wellness_dates(recent: list[date]) -> list[date]:
+    try:
+        lookback = int(os.getenv("INTERVALS_WELLNESS_LOOKBACK_DAYS", "60"))
+    except ValueError:
+        lookback = 60
+    first = min(recent) if recent else _today()
+    return [first - timedelta(days=offset) for offset in range(max(0, lookback), 0, -1)]
 
 
 def _wellness_dates() -> list[date]:

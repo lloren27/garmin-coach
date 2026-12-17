@@ -6,6 +6,11 @@ import math
 from typing import Any
 
 
+ENRICH_FIELDS = ('training_load', 'normalized_power', 'avg_power', 'max_power', 'intensity_factor',
+                 'rolling_ftp', 'ftp_at_activity', 'decoupling_pct', 'efficiency_factor', 'lap_count',
+                 'avg_hr', 'max_hr', 'elevation_gain_m', 'race')
+
+
 def merge_activities(
     garmin: list[dict[str, Any]],
     zepp: list[dict[str, Any]],
@@ -52,6 +57,15 @@ def merge_provider_batches(batches: list[list[dict[str, Any]]]) -> list[dict[str
                         row[field] = item[field]
                 if not row.get('started_at') and item.get('started_at'):
                     row['started_at'] = item['started_at']
+                # Analysis fields the primary record lacks (Garmin runs often come without a
+                # training load) are filled from the secondary one, and the origin is recorded.
+                enriched = []
+                for field in ENRICH_FIELDS:
+                    if row.get(field) in (None, '', 0) and item.get(field) not in (None, '', 0):
+                        row[field] = deepcopy(item[field])
+                        enriched.append(field)
+                if enriched:
+                    row.setdefault('enriched_from', {}).update({f: item.get('source') or 'unknown' for f in enriched})
                 row['source_records'] = _origins(row, item)
             else:
                 if candidates:

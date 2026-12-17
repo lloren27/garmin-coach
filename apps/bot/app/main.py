@@ -9,6 +9,7 @@ import threading
 import hmac
 import ipaddress
 from pathlib import Path
+from urllib.parse import unquote
 from contextlib import asynccontextmanager
 from .pending_changes import ProposalError, ProposalConflict
 from .store import VALID_SYNC_MODES, prepare_proposal_context
@@ -121,6 +122,8 @@ from . import web_auth
 from . import activity_repository
 from . import events_catalog
 from . import goal_planner
+from . import lab_tests as web_lab_tests
+from . import web_profile
 from .web_dashboard import MADRID, build_dashboard, week_bounds
 from .web_activities import get_activity_detail, get_activity_month
 from .strength import handle_strength_command
@@ -340,6 +343,121 @@ async def web_wellness(
     except Exception:
         logger.exception("Could not load persisted wellness data")
         raise HTTPException(status_code=503, detail="Wellness data is unavailable")
+
+
+def _profile_owner(account: dict) -> str:
+    # The athlete profile is still a single document (shared with Telegram /perfil and the coach),
+    # so only the account that owns the synced data may read or change it.
+    owner_id = getattr(settings, "web_sync_owner_id", None)
+    if not owner_id:
+        raise HTTPException(status_code=503, detail="Profile owner is not configured")
+    if account.get("owner_id") != owner_id:
+        raise HTTPException(status_code=404, detail="Not found")
+    return owner_id
+
+
+def _profile_view(account: dict) -> dict:
+    return web_profile.build_view(load_profile(), load_sync(), load_lab_tests(100), account)
+
+
+@app.get("/api/web/profile")
+async def web_get_profile(account: dict = Depends(require_web_account)) -> dict:
+    _profile_owner(account)
+    try:
+        return await asyncio.to_thread(_profile_view, account)
+    except Exception:
+        logger.exception("Could not load the athlete profile")
+        raise HTTPException(status_code=503, detail="Profile is unavailable")
+
+
+@app.patch("/api/web/profile")
+async def web_update_profile(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    owner_id = _profile_owner(account)
+    try:
+        update = web_profile.validate_update(payload)
+    except web_profile.ProfileInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    def save() -> dict:
+        save_profile(web_profile.apply_update(load_profile(), update, owner_id))
+        return _profile_view(account)
+
+    return await asyncio.to_thread(save)
+
+
+@app.post("/api/web/profile/lab-tests")
+async def web_upload_lab_test(request: Request, account: dict = Depends(require_web_account)) -> dict:
+    """Upload an effort test (PDF or DOCX) as the raw request body; it is parsed and then dropped."""
+    _profile_owner(account)
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > web_lab_tests.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > web_lab_tests.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File is too large")
+    if not data:
+        raise HTTPException(status_code=422, detail="Empty file")
+    filename = unquote(request.headers.get("x-file-name", ""))[:160] or "prueba_esfuerzo"
+    if not filename.lower().endswith((".pdf", ".docx")):
+        raise HTTPException(status_code=422, detail="Only PDF or DOCX files are supported")
+
+    def parse_and_save() -> dict:
+        try:
+            result = web_lab_tests.parse_lab_test_bytes(bytes(data), filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        except Exception:
+            logger.exception("Could not read uploaded effort test")
+            raise HTTPException(status_code=422, detail="Could not read the document")
+        result["source"] = {"name": filename, "mime_type": request.headers.get("content-type"),
+                            "origin": "web", "size": len(data)}
+        return {"lab_test": web_profile.lab_test_view(save_lab_test(result))}
+
+    return await asyncio.to_thread(parse_and_save)
+
+
+def _find_lab_test(test_id: str) -> dict:
+    for item in load_lab_tests(100):
+        if str(item.get("id")) == test_id:
+            return item
+    raise HTTPException(status_code=404, detail="Not found")
+
+
+@app.post("/api/web/profile/lab-tests/{test_id}/apply")
+async def web_apply_lab_test(test_id: str, payload: dict | None = None,
+                             account: dict = Depends(require_web_account)) -> dict:
+    """Copy the test's values (optionally corrected by the user) into the profile."""
+    owner_id = _profile_owner(account)
+
+    def apply() -> dict:
+        lab_test = _find_lab_test(test_id)
+        if lab_test.get("status") == "discarded":
+            raise HTTPException(status_code=409, detail="The test was discarded")
+        try:
+            update = web_profile.lab_test_update(lab_test, (payload or {}).get("values"))
+        except web_profile.ProfileInputError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        profile = web_profile.apply_update(load_profile(), update, owner_id)
+        profile["lab_test_id"] = lab_test.get("id")
+        save_profile(profile)
+        mark_lab_test_applied(str(lab_test.get("id")))
+        return _profile_view(account)
+
+    return await asyncio.to_thread(apply)
+
+
+@app.post("/api/web/profile/lab-tests/{test_id}/discard")
+async def web_discard_lab_test(test_id: str, account: dict = Depends(require_web_account)) -> dict:
+    _profile_owner(account)
+
+    def discard() -> dict:
+        _find_lab_test(test_id)
+        discard_lab_test(test_id)
+        return _profile_view(account)
+
+    return await asyncio.to_thread(discard)
 
 
 @app.get("/api/web/training-plan")

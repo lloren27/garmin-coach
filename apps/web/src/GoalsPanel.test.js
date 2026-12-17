@@ -102,3 +102,33 @@ test('unauthorized emits event', async () => {
   expect(wrapper.emitted('unauthorized')).toBeTruthy()
   wrapper.unmount()
 })
+
+test('previews a goal plan and saves it only after confirmation', async () => {
+  const calls = []
+  const preview = {
+    sessions: [{ sequence: 0, date: '2026-12-19', title: 'Umbral', duration_min: 75, description: '3×12 min. Potencia objetivo: 253–281 W.' }],
+    goal_plan: { ctl: 63.3, tsb: 5.4, readiness: 'normal', reasons: [], week_load_planned: 480, week_load_target: 479,
+      macro: [{ week_start: '2026-12-14', phase: 'build', label: 'Construcción', target_load: 479, events: [] },
+        { week_start: '2027-02-15', phase: 'race', label: 'Semana de carrera', target_load: 251, events: [{ name: 'Castellón Gravel Race', date: '2027-02-21' }] }] },
+  }
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/preview': (_u, init) => { calls.push(['preview', JSON.parse(init.body)]); return response(200, { plan: preview }) },
+    'POST /api/web/goals/plan': (_u, init) => { calls.push(['save', JSON.parse(init.body)]); return response(200, { plan_id: 'p1' }) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.find('#plan-hours').setValue('8')
+  await wrapper.findAll('button').find((b) => b.text() === 'Ver propuesta').trigger('click')
+  await flushPromises()
+  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, weekly_hours: 8 }, fatigue_reported: false })
+  expect(wrapper.text()).toContain('Umbral')
+  expect(wrapper.text()).toContain('🏁 Castellón Gravel Race')
+  await wrapper.findAll('button').find((b) => b.text() === 'Usar este plan').trigger('click')
+  expect(calls.filter((c) => c[0] === 'save')).toHaveLength(0)
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, guardar plan').trigger('click')
+  await flushPromises()
+  expect(calls.at(-1)[1].confirm).toBe(true)
+  expect(wrapper.text()).toContain('Plan guardado como tu plan activo')
+  wrapper.unmount()
+})

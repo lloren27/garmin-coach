@@ -276,3 +276,9 @@ a{color:inherit}
 .goal-duplicates{border:1px solid #e8c36a;border-radius:10px;padding:10px 14px}
 .goal-results a{color:#6de0d1;font-size:.85rem}
 @media (max-width:640px){.goal-search,.goal-form{grid-template-columns:1fr}}
+.goal-days{display:flex;flex-wrap:wrap;gap:10px}
+.goal-plan-preview{grid-column:1/-1;display:grid;gap:10px}
+.goal-plan-preview h3{margin:6px 0 0;font-size:.95rem}
+.goal-macro,.goal-week{margin:0;padding-left:18px;display:grid;gap:4px}
+.goal-macro li[data-phase="race"]{color:#75ded0}
+.goal-macro li[data-phase="recovery"],.goal-macro li[data-phase="taper"]{color:#9fb7bc}

@@ -29,6 +29,53 @@ const eventForm = reactive({
   course_name: '', distance_km: '', elevation_m: '', visibility: 'public',
 })
 const confirmExport = ref(null)
+const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
+const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, fatigue_reported: false })
+const planPreview = ref(null)
+const planSaved = ref('')
+const confirmPlan = ref(false)
+const READINESS = { normal: 'Normal', controlled: 'Controlada', recovery: 'Descarga' }
+
+function planRequest() {
+  const availability = {
+    days: [...planForm.days].sort(), long_day: planForm.days.includes(planForm.long_day) ? planForm.long_day : Math.max(...planForm.days),
+    strength_sessions: Number(planForm.strength_sessions),
+  }
+  if (planForm.weekly_hours) availability.weekly_hours = Number(planForm.weekly_hours)
+  return { availability, fatigue_reported: planForm.fatigue_reported }
+}
+
+async function previewPlan() {
+  busy.value = true
+  error.value = ''
+  planSaved.value = ''
+  confirmPlan.value = false
+  try {
+    planPreview.value = (await api('/api/web/goals/plan/preview', { method: 'POST', body: JSON.stringify(planRequest()) })).plan
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function savePlan() {
+  busy.value = true
+  error.value = ''
+  try {
+    await api('/api/web/goals/plan', { method: 'POST', body: JSON.stringify({ ...planRequest(), confirm: true }) })
+    planSaved.value = 'Plan guardado como tu plan activo. El anterior queda en el historial.'
+    confirmPlan.value = false
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function weekdayLabel(value) {
+  return WEEKDAYS[(new Date(`${value}T12:00:00Z`).getUTCDay() + 6) % 7]
+}
 
 async function api(url, options = {}) {
   const init = { credentials: 'same-origin', ...options }
@@ -259,6 +306,56 @@ onMounted(loadGoals)
       </li>
     </ul>
     <p v-else class="training-plan-empty">Aún no tienes objetivos. Busca tu próxima carrera.</p>
+
+    <section v-if="goals.length" class="goal-form goal-plan" aria-label="Plan hacia tus objetivos">
+      <h2>Plan hacia tus objetivos</h2>
+      <span>Días disponibles</span>
+      <div class="goal-days">
+        <label v-for="(label, index) in WEEKDAYS" :key="label" class="goal-check">
+          <input v-model="planForm.days" type="checkbox" :value="index" /> {{ label }}</label>
+      </div>
+      <label for="plan-long">Día largo</label>
+      <select id="plan-long" v-model.number="planForm.long_day">
+        <option v-for="index in planForm.days" :key="index" :value="index">{{ WEEKDAYS[index] }}</option>
+      </select>
+      <label for="plan-hours">Horas por semana</label>
+      <input id="plan-hours" v-model="planForm.weekly_hours" type="number" min="2" max="30" step="0.5" placeholder="Automático" />
+      <label for="plan-strength">Sesiones de fuerza</label>
+      <select id="plan-strength" v-model.number="planForm.strength_sessions">
+        <option v-for="n in [0, 1, 2, 3]" :key="n" :value="n">{{ n }}</option>
+      </select>
+      <label class="goal-check"><input v-model="planForm.fatigue_reported" type="checkbox" /> Hoy estoy cansado</label>
+      <button class="secondary-button" type="button" :disabled="busy || planForm.days.length < 2" @click="previewPlan">Ver propuesta</button>
+
+      <div v-if="planPreview" class="goal-plan-preview">
+        <p>
+          Forma actual: CTL {{ planPreview.goal_plan.ctl ?? '—' }} · TSB {{ planPreview.goal_plan.tsb?.toFixed?.(0) ?? '—' }}
+          · Semana {{ READINESS[planPreview.goal_plan.readiness] }}<span v-if="planPreview.goal_plan.reasons.length">
+          ({{ planPreview.goal_plan.reasons.join(', ') }})</span>
+        </p>
+        <ol class="goal-macro">
+          <li v-for="week in planPreview.goal_plan.macro" :key="week.week_start" :data-phase="week.phase">
+            <strong>{{ dateLabel(week.week_start) }}</strong> · {{ week.label }} · {{ week.target_load }} TSS
+            <span v-for="event in week.events" :key="event.date"> · 🏁 {{ event.name }}</span>
+          </li>
+        </ol>
+        <h3>Próximos 7 días ({{ planPreview.goal_plan.week_load_planned }} de {{ planPreview.goal_plan.week_load_target }} TSS)</h3>
+        <ul class="goal-week">
+          <li v-for="session in planPreview.sessions" :key="session.sequence">
+            <strong>{{ weekdayLabel(session.date) }} {{ dateLabel(session.date) }}</strong> · {{ session.title }}
+            · {{ session.duration_min }} min<span v-if="session.optional"> (opcional)</span>
+            <div class="goal-meta">{{ session.description }}</div>
+          </li>
+        </ul>
+        <template v-if="confirmPlan">
+          <p>Se guardará como tu plan activo y el actual pasará al historial. ¿Continuar?</p>
+          <button class="primary-button" type="button" :disabled="busy" @click="savePlan">Sí, guardar plan</button>
+          <button class="text-button" type="button" @click="confirmPlan = false">No</button>
+        </template>
+        <button v-else class="primary-button" type="button" :disabled="busy" @click="confirmPlan = true">Usar este plan</button>
+        <p v-if="planSaved" role="status">{{ planSaved }}</p>
+      </div>
+    </section>
 
     <form class="goal-search" role="search" @submit.prevent="runSearch">
       <label for="goal-q">Buscar carrera o evento</label>

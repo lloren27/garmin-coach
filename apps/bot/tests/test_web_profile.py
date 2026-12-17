@@ -45,6 +45,59 @@ SYNC = {
 }
 
 
+def lab_report_docx() -> bytes:
+    """Layout of a real lab report (cicloergómetro, Skinner y McLellan), with made-up values."""
+    from docx import Document
+
+    document = Document()
+    for line in ("PRUEBA DE ESFUERZO", "NOMBRE: Atleta Prueba\tFECHA:03/05/2026", "SEXO: Varón\tEDAD: 41",
+                 "TALLA: 1,76\tPESO: 70kg", "Clinica y ECG negativa para detectar isquemia inducible",
+                 "Se observan extrasístoles",
+                 "La frecuencia cardiaca máxima está en 178 pulsaciones por minuto (95%la FCMT es de 182). "
+                 "en relación al peso corporal es de 58.2ml·kg-1·min-1.",
+                 "El umbral aeróbico o umbral ventilatorio 1 está situado al 55% de su VO2máx y a un porcentaje de "
+                 "la FCmáx del 70% (131lpm ) indicando que está dentro de los valores. El umbral anaeróbico o umbral "
+                 "ventilatorio 2 está situado al 84% de su VO2máx y a un porcentaje de la FCmáx del 90% (160 lpm)."):
+        document.add_paragraph(line)
+    maximos = document.add_table(rows=3, cols=2)
+    for row, (label, value) in zip(maximos.rows, (("VO2 (ml·kg-1·min-1)", "57.9"), ("FC (lpm)", "178"),
+                                                  ("Velocidad(km·h-1)", "410w"))):
+        row.cells[0].text, row.cells[1].text = label, value
+    skinner = document.add_table(rows=2, cols=6)
+    for cell, text in zip(skinner.rows[0].cells, ("FASE I", "VT1", "FASE II", "VT2", "FASE III", "Valores Máximos")):
+        cell.text = text
+    for cell, text in zip(skinner.rows[1].cells, ("<131 lpm", "131lpm\n\n 205w", "131-160lpm", "160lpm\n   290w",
+                                                  ">160Lpm", "FCmáx = 178lpm\nVmáx = 410w")):
+        cell.text = text
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+class LabReportReaderTests(unittest.TestCase):
+    def test_reads_tables_text_and_header(self):
+        from app.lab_tests import parse_lab_test_bytes
+
+        result = parse_lab_test_bytes(lab_report_docx(), "informe.docx")
+        self.assertEqual(result["profile_update"], {
+            "max_hr": 178, "lactate_hr": 160, "vt1_hr": 131, "vt2_hr": 160, "vo2max": 57.9, "vt1_power": 205,
+            "vt2_power": 290, "max_power": 410, "weight_kg": 70.0, "height_cm": 176, "sex": "hombre"})
+        self.assertEqual(result["extracted"]["test_date"], "2026-05-03")
+        self.assertEqual(result["extracted"]["theoretical_max_hr"], 182)
+        notes = " ".join(result["notes"])
+        self.assertNotIn("alerta", notes)  # "negativa para detectar isquemia" is not an alert
+        self.assertIn("extrasístoles", notes)
+
+    def test_text_only_reports_keep_each_threshold_apart(self):
+        from app.lab_tests import build_result
+
+        text = ("Umbral ventilatorio 1 al 67% de la FCmáx (125lpm). Umbral ventilatorio 2 al 88% (152 lpm). "
+                "Hallazgos: isquemia en esfuerzo.")
+        result = build_result(text, [])
+        self.assertEqual((result["extracted"]["vt1_hr"], result["extracted"]["vt2_hr"]), (125, 152))
+        self.assertIn("alerta", " ".join(result["notes"]))
+
+
 class ProfileLogicTests(unittest.TestCase):
     def test_validate_update_bounds_and_clearing(self):
         self.assertEqual(web_profile.validate_update({"ftp": "281", "weight_kg": "71,46", "notes": " "}),

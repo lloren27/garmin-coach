@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import ActivityDetail from './ActivityDetail.vue'
+import AppIcon from './AppIcon.vue'
 import ActivityHistory from './ActivityHistory.vue'
 import TrainingPlan from './TrainingPlan.vue'
 import GoalsPanel from './GoalsPanel.vue'
@@ -426,8 +427,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           </div>
           <div class="sport-grid">
             <article v-for="sport in sportOrder" :key="sport" class="sport-card" :class="sport">
-              <div class="sport-card-top"><span class="sport-symbol">{{ sport === 'running' ? '↗' : sport === 'cycling'
-                ? '◉' : '✳' }}</span><span class="sport-index">{{ sportNames[sport] }}</span></div>
+              <div class="sport-card-top"><span class="sport-badge" :data-sport="sport"><AppIcon :name="sport" :size="24" /></span><span class="sport-index">{{ sportNames[sport] }}</span></div>
               <div class="sport-card-main"><span class="sport-number">{{ dashboard.sports[sport].sessions }}</span><span
                   class="sport-unit">{{ dashboard.sports[sport].sessions === 1 ? 'sesión' : 'sesiones' }}</span></div>
               <p>{{ sportSubtitles[sport] }}</p>
@@ -448,7 +448,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
               <li v-for="activity in dashboard.activities" :key="activity.id"><a
                   class="activity-row dashboard-activity-row" :href="activityHref(activity.id)"
                   @click.prevent="navigateTo(activityHref(activity.id))"><span class="activity-sport"
-                    :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span><span
+                    :class="activity.sport"><AppIcon :name="activity.sport || 'other'" :size="14" />{{ sportNames[activity.sport] || 'Otro' }}</span><span
                     class="activity-date">{{ dateLabel(activity.date, {
                       weekday: 'short', day: 'numeric', month: 'short'
                     }) }}</span><span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' :

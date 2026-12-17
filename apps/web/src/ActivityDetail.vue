@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps({ activityId: { type: String, required: true } })
 const emit = defineEmits(['navigate', 'unauthorized'])
@@ -91,7 +92,7 @@ watch(() => [props.activityId, retryCount.value], async ([activityId], _previous
     <article v-else-if="activity" class="detail-card">
       <p v-if="activity.has_conflict" role="status" class="conflict-warning">Hay una coincidencia pendiente; esta actividad se conserva y puede contribuir a totales duplicados.</p>
       <div class="detail-heading">
-        <span class="activity-sport" :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span>
+        <span class="activity-sport" :class="activity.sport"><AppIcon :name="activity.sport || 'other'" :size="14" />{{ sportNames[activity.sport] || 'Otro' }}</span>
         <h2>{{ dateLabel(activity.date) }}</h2>
         <p>Hora local: {{ timeLabel(activity.started_at) }}</p>
       </div>

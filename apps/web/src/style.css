@@ -371,3 +371,17 @@ details[open]>summary .summary-chevron{transform:rotate(90deg)}
 .training-suggestions>.check-label{margin-bottom:12px}
 @media(max-width:600px){.training-session-card{padding:18px}.training-component-heading>button{width:100%;justify-content:center}.training-component-title{margin-right:0;flex:1}}
 .training-session-evidence:empty{display:none}
+
+/* ── Paleta e iconos por deporte (compartidos por resumen, histórico y plan) ── */
+.sport-badge,.training-sport-badge{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;background:linear-gradient(145deg,#1f4a4d,#173640);border:1px solid #2f6466;color:#6de0d1}
+.sport-badge[data-sport="running"],.training-sport-badge[data-sport="running"]{color:#ffb27a;background:linear-gradient(145deg,#4a3326,#2c2420);border-color:#6a4630}
+.sport-badge[data-sport="swimming"],.training-sport-badge[data-sport="swimming"]{color:#86c9ff;background:linear-gradient(145deg,#1f3a52,#172a3a);border-color:#2e5676}
+.sport-badge[data-sport="strength"],.training-sport-badge[data-sport="strength"]{color:#c9a8ff;background:linear-gradient(145deg,#352a4d,#231f33);border-color:#4d3f6e}
+.sport-card.running{background:linear-gradient(140deg,#2c2a2a,#1c2329);border-color:#4f4036}
+.sport-card.cycling{background:linear-gradient(140deg,#173a3e,#14282f);border-color:#2f5a5c}
+.sport-card.strength{background:linear-gradient(140deg,#2c2840,#1f2232);border-color:#463e62}
+.activity-sport{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:#1d3f42;color:#8fe6d9}
+.activity-sport.running{background:#3d2c22;color:#ffc499}
+.activity-sport.cycling{background:#1d3f42;color:#8fe6d9}
+.activity-sport.swimming{background:#1e3850;color:#a6d6ff}
+.activity-sport.strength{background:#2f2846;color:#d7c0ff}

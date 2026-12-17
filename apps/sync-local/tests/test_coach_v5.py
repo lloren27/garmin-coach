@@ -430,3 +430,48 @@ class EvalFiveFixesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GoalPlanContextTests(unittest.TestCase):
+    """The coach reads the saved goal plan: phase, week load and adherence."""
+
+    def plan(self):
+        # NOW is Thursday 2026-12-10 (week of Monday 2026-12-07).
+        return {
+            "objective": "Castellon Gravel race (21/02/2027)", "start_date": "2026-12-07", "end_date": "2026-12-13",
+            "goal_plan": {"readiness": "normal", "macro": [
+                {"week_start": "2026-12-07", "phase": "build", "label": "Construcción", "target_load": 450,
+                 "goal": "Castellon Gravel race", "weeks_to_goal": 10, "events": []},
+                {"week_start": "2026-12-14", "phase": "build", "label": "Construcción", "target_load": 480,
+                 "goal": "Castellon Gravel race", "weeks_to_goal": 9, "events": []},
+                {"week_start": "2027-02-15", "phase": "race", "label": "Semana de carrera", "target_load": 300,
+                 "events": [{"name": "Castellon Gravel race", "date": "2027-02-21", "priority": "A"}]}]},
+            "sessions": [
+                {"date": "2026-12-09", "sport": "cycling", "title": "Umbral", "duration_min": 75, "status": "planned"},
+                {"date": "2026-12-08", "sport": "running", "title": "Rodaje", "duration_min": 40, "status": "planned"},
+                {"date": "2026-12-11", "sport": "cycling", "title": "Z2", "duration_min": 90, "status": "planned"},
+            ],
+        }
+
+    def test_packet_has_phase_load_and_adherence(self):
+        packet = build_packet("¿Cómo voy con el plan?", context(training_plan=self.plan()), now=NOW)
+        self.assertEqual(packet["question_scope"]["kind"], "planning")
+        status = packet["goal_plan"]
+        self.assertEqual(status["this_week"]["phase"], "Construcción")
+        self.assertEqual(status["this_week"]["target_load"], 450)
+        # Ride on 9 Dec (120) + run on 8 Dec (80) are in the week.
+        self.assertEqual(status["this_week"]["load_done_so_far"], 200)
+        self.assertEqual([s["title"] for s in status["sessions_done"]], ["Rodaje", "Umbral"])
+        self.assertEqual(status["sessions_missed"], [])
+        self.assertEqual(status["adherence"], "on_track")
+        self.assertEqual(status["next_sessions"][0]["title"], "Z2")
+        self.assertEqual(status["next_goal_race"]["name"], "Castellon Gravel race")
+        self.assertIn("goal_plan", build_messages("¿Cómo voy con el plan?", packet)[-1]["content"])
+
+    def test_missed_session_and_no_goal_plan(self):
+        plan = self.plan()
+        plan["sessions"][1]["date"] = "2026-12-07"  # nothing was done on Monday
+        status = build_packet("¿Qué toca hoy?", context(training_plan=plan), now=NOW)["goal_plan"]
+        self.assertEqual([s["title"] for s in status["sessions_missed"]], ["Rodaje"])
+        self.assertEqual(status["adherence"], "slightly_behind")
+        self.assertNotIn("goal_plan", build_packet("¿Qué toca hoy?", context(), now=NOW))

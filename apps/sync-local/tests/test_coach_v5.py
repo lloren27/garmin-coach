@@ -17,6 +17,7 @@ from garmin_sync.coach_v5 import (
     build_messages,
     build_packet,
     detect_sport,
+    format_problems,
     is_lap_question,
     is_change_request,
     parse_power_samples,
@@ -231,10 +232,12 @@ class RunTests(unittest.TestCase):
         self.assertIn("215", result.answer)
         self.assertIn("812", model.calls[1][-1]["content"])
 
-    def test_fails_after_two_ungrounded_answers(self):
+    def test_fails_after_two_ungrounded_answers_without_activity(self):
         bad = structured("Ayer moviste 812 W normalizados, un récord personal claro.")
+        ctx = context()
+        ctx["sync"]["payload"]["summary"]["activities"] = []
         with self.assertRaises(V5Failure) as caught:
-            run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=fake_model([bad, bad]))
+            run_coach_v5("Analiza mi entrenamiento de ayer", ctx, now=NOW, model_call=fake_model([bad, bad]))
         self.assertEqual(caught.exception.code, "UNGROUNDED_CONTENT")
 
     def test_invented_lap_and_companions_are_rejected(self):
@@ -334,6 +337,28 @@ class RunTests(unittest.TestCase):
         result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", ctx, now=NOW,
                               model_call=fake_model([]), power_provider=Provider())
         self.assertIn("mejor minuto fue de 400 W", result.answer)
+
+    def test_assessment_labels_and_coherence(self):
+        packet = build_packet("Analiza mi entrenamiento de ciclismo del 9 de diciembre.", context(), now=NOW)
+        labels = packet["assessment"]
+        self.assertIn(labels["session_cost"], {"low", "moderate", "high", "very_high"})
+        packet["assessment"] = {**labels, "session_cost": "low", "recommended_focus": "continue_normal_training"}
+        self.assertTrue(unsupported_claims("Fue una sesión muy exigente.", packet))
+        self.assertTrue(unsupported_claims("Haz descanso total mañana.", packet))
+        self.assertEqual(unsupported_claims("Fue una sesión suave; sigue normal.", packet), [])
+
+    def test_week_plan_must_have_seven_days(self):
+        q = "¿Como seria una semana posterior óptima para recuperarme?"
+        self.assertTrue(format_problems(q, "Lunes descanso. Martes suave."))
+        self.assertEqual(format_problems(q, "Lunes a. Martes b. Miércoles c. Jueves d. Viernes e. Sábado f. Domingo g."), [])
+        self.assertEqual(format_problems("analiza hoy", "Mañana suave."), [])
+
+    def test_model_failure_on_analysis_uses_assessment_template(self):
+        bad = structured("Ayer moviste 812 W normalizados.", conclusion="Récord de 999 W.")
+        result = run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=fake_model([bad, bad]))
+        self.assertEqual(result.event["validation"], "factual_fallback")
+        self.assertIn("Valoración de tu salida en bici", result.answer)
+        self.assertEqual(ungrounded_numbers(result.answer, build_packet("Analiza mi entrenamiento de ayer", context(), now=NOW), ""), [])
 
     def test_verdict_labels(self):
         activities = context()["sync"]["payload"]["summary"]["activities"]

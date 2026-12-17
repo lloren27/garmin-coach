@@ -255,7 +255,10 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
 
     asks_max_power = bool(re.search(r"\bpotencia\s+maxima\b", _normalize(question)))
     lacks_max_power = targets and not any(item.get("max_power") for item in targets)
-    if wants_power_curve(question) or (asks_max_power and lacks_max_power and power_provider is not None):
+    cycling_analysis = (not week_mode and power_provider is not None and _ANALYSIS_WORDS.search(_normalize(question))
+                        and any(item.get("sport") == "cycling" for item in targets))
+    if (wants_power_curve(question) or cycling_analysis
+            or (asks_max_power and lacks_max_power and power_provider is not None)):
         packet["best_power"] = _best_power(targets, power_provider, deadline, notes)
 
     packet["recovery"] = recovery_status(series, focus_day)
@@ -263,6 +266,8 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         known = sum(1 for day in series if day < focus_day)
         notes.append(f"Solo hay {known} días previos de bienestar; la línea base necesita al menos 7.")
     packet["load"] = load_summary(activities, focus_day, wellness_now)
+    if not week_mode and packet["activities"]:
+        packet["assessment"] = assessment_labels(packet["activities"][-1], packet["load"])
     packet["plan_sessions"] = _plan_sessions(context, set(days))
     packet["data_notes"] = notes
     return packet
@@ -322,6 +327,10 @@ Reglas:
 - Si el atleta pide una puntuación (por ejemplo de 1 a 5), dala y justifícala con las cifras.
 - No des consejos médicos. Si ves señales de sobrecarga (pulso en reposo alto y VFC baja varios días), recomienda consultar a un profesional.
 - No propongas cambios en el plan guardado: puedes sugerir, pero el cambio lo aprueba el atleta en su flujo.
+- "assessment" ya decide el veredicto: session_cost (coste de la sesión), week_load (carga de la semana),
+  effort_score_1_5 (úsalo si piden una nota de 1 a 5) y recommended_focus. Redáctalos; no los cambies.
+  continue_normal_training = seguir entrenando normal; one_or_two_easy_days_then_normal = uno o dos días suaves;
+  recovery_with_easy_activity = semana de recuperación con actividad suave (bici o carrera muy suave), nunca solo descanso.
 - Distingue la SESIÓN de la SEMANA: el coste de la sesión se juzga con session_intensity, intensity_factor,
   training_load y verdict; el acumulado se juzga con acute_chronic_ratio y load_trend. No mezcles uno con otro.
 - La conclusión debe concordar con "verdict" (load_vs_own, intensity_vs_own, efficiency_vs_own) y con "load_trend". No digas "exigente" si load_vs_own es lower o much_lower.
@@ -456,7 +465,56 @@ def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
             break
     if _PEOPLE_CLAIM.search(normalized):
         problems.append("las sesiones similares son del propio atleta, no de compañeros")
+    assessment = packet.get("assessment") or {}
+    cost = assessment.get("session_cost")
+    if cost in {"low", "moderate"} and re.search(
+            r"\b(?:coste (?:fisiologico )?(?:muy )?alto|muy (?:dura|exigente|intensa)|sesion (?:muy )?exigente)\b",
+            normalized):
+        problems.append(f"session_cost es {cost}: no la describas como alta o muy exigente")
+    if cost in {"high", "very_high"} and re.search(r"\b(?:muy (?:facil|suave|ligera)|coste (?:fisiologico )?bajo)\b",
+                                                   normalized):
+        problems.append(f"session_cost es {cost}: no la describas como suave")
+    if assessment.get("recommended_focus") == "continue_normal_training" and re.search(
+            r"\bdescanso total\b", normalized):
+        problems.append("recommended_focus es seguir entrenando normal: no recomiendes descanso total")
     return problems
+
+
+_WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+
+
+def format_problems(question: str, recommendation: str) -> list[str]:
+    """Check that a requested 7-day plan has seven days."""
+    if not _WEEK_REQUEST.search(_normalize(question)):
+        return []
+    text = _normalize(recommendation)
+    days = {day for day in _WEEKDAYS if day in text} | set(re.findall(r"\bdia (\d)\b", text))
+    return [] if len(days) >= 7 else [f"la semana pedida tiene {len(days)} días; deben ser 7"]
+
+
+_INTENSITY_POINTS = {"easy": 0, "moderate": 1, "hard": 2, "very_hard": 3}
+_LOAD_POINTS = {"much_lower": -1, "lower": 0, "similar": 1, "higher": 2, "much_higher": 3}
+
+
+def assessment_labels(facts: dict[str, Any], load: dict[str, Any]) -> dict[str, Any]:
+    """Session cost, weekly load and focus, decided in code so the writer cannot contradict them."""
+    verdict = (facts.get("comparison_with_similar_sessions") or {}).get("verdict") or {}
+    points = _INTENSITY_POINTS.get(str(facts.get("session_intensity")), 1)
+    points += _LOAD_POINTS.get(str(verdict.get("load_vs_own")), 1)
+    if (facts.get("duration_min") or 0) >= 240:
+        points += 1
+    if (facts.get("aerobic_te") or 0) >= 4:
+        points += 1
+    session_cost = "low" if points <= 1 else "moderate" if points <= 3 else "high" if points <= 5 else "very_high"
+    week = load.get("load_trend") or "unknown"
+    if session_cost == "very_high" or week == "well_above_usual":
+        focus = "recovery_with_easy_activity"
+    elif session_cost == "high" or week == "above_usual":
+        focus = "one_or_two_easy_days_then_normal"
+    else:
+        focus = "continue_normal_training"
+    return {"session_cost": session_cost, "effort_score_1_5": max(1, min(5, 1 + round(points * 4 / 7))),
+            "week_load": week, "recommended_focus": focus}
 
 
 # --------------------------------------------------------------------------- deterministic factual answers
@@ -572,6 +630,44 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
     return None
 
 
+_COST_TEXT = {"low": "suave", "moderate": "moderada", "high": "exigente", "very_high": "muy exigente"}
+_WEEK_TEXT = {"usual": "en tu nivel habitual", "below_usual": "por debajo de lo habitual",
+              "above_usual": "por encima de lo habitual", "well_above_usual": "muy por encima de lo habitual"}
+_FOCUS_TEXT = {
+    "continue_normal_training": "Puedes seguir con tu entrenamiento normal.",
+    "one_or_two_easy_days_then_normal": "Haz uno o dos días suaves antes de volver a cargar.",
+    "recovery_with_easy_activity": "Plantea unos días de recuperación con actividad suave (rodaje o bici muy fácil), sin intensidad.",
+}
+
+
+def assessment_answer(packet: dict[str, Any]) -> str | None:
+    """Deterministic assessment from the computed labels, used when the model fails."""
+    assessment = packet.get("assessment")
+    activities = packet.get("activities") or []
+    if not assessment or not activities:
+        return None
+    facts = activities[-1]
+    lines = [f"Valoración de {_activity_label(facts)}: sesión {_COST_TEXT.get(assessment['session_cost'], 'normal')}."]
+    details = []
+    for key, label, unit in (("training_load", "carga", ""), ("normalized_power_w", "potencia normalizada", " W"),
+                             ("avg_hr", "pulso medio", " ppm"), ("pace", "ritmo medio", ""),
+                             ("avg_speed_kmh", "velocidad media", " km/h")):
+        if key in facts:
+            details.append(f"{label} {_number_es(facts[key])}{unit}")
+    if details:
+        lines.append("Datos: " + ", ".join(details) + ".")
+    for key, label, unit in (("training_load", "La carga", ""), ("normalized_power_w", "La potencia normalizada", " W")):
+        line = _comparison_line(facts, key, unit)
+        if line:
+            lines.append(label + line.replace(" Es un", " es un", 1).lstrip())
+    week = (packet.get("load") or {}).get("acute_chronic_ratio")
+    if week is not None:
+        lines.append(f"La carga de los últimos 7 días está {_WEEK_TEXT.get(assessment['week_load'], 'sin referencia')} "
+                     f"(ratio {_number_es(week)}).")
+    lines.append(_FOCUS_TEXT.get(assessment["recommended_focus"], ""))
+    return " ".join(line for line in lines if line)
+
+
 def _prune_sentences(text: str, problems: list[str]) -> str:
     numbers = [p for p in problems if re.fullmatch(r"[\d:.,]+", p)]
     kept = []
@@ -642,6 +738,7 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         answer_text = parsed.text()
         problems = ungrounded_numbers(answer_text, packet, question)
         problems += unsupported_claims(answer_text, packet)
+        problems += format_problems(question, parsed.recommendation)
         if problems:
             last_parsed, last_problems = parsed, problems
             last_problem = "UNGROUNDED_CONTENT"
@@ -665,7 +762,7 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         return V5Result(answer=salvaged, event=event, structured_output={
             "engine": "v5", "mode": "pruned", "confidence": last_parsed.confidence if last_parsed else "baja",
             "missing_data": last_parsed.missing_data if last_parsed else [], "packet": _prune(packet)})
-    factual = factual_answer(question, packet)
+    factual = factual_answer(question, packet) or assessment_answer(packet)
     if factual:
         event["validation"] = "factual_fallback"
         return V5Result(answer=factual, event=event, structured_output={

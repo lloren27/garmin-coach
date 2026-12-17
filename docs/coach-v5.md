@@ -96,3 +96,11 @@ de la sesión con el acumulado semanal y semanas de recuperación incompletas. C
 - `session_intensity` (por factor de intensidad) y regla explícita: sesión frente a semana.
 - La plantilla de parciales nombra la fuente (Strava no envía parciales) y no usa jerga interna.
 - Si falta la potencia máxima puntual y hay detalle de Garmin, se ofrece el mejor minuto.
+
+## Cuarta evaluación real (17/12/2026) y cambios
+
+8/8 contestadas; 5 bien, 2 aceptables y el prompt largo de analista incoherente («coste muy alto» con una sesión
+suave). Cambios: `assessment` calculado en Python (`session_cost`, `effort_score_1_5`, `week_load`,
+`recommended_focus`) que el modelo solo redacta; el validador rechaza descripciones que lo contradigan y semanas
+pedidas sin 7 días; en análisis de ciclismo se calcula `best_power`; si el modelo falla dos veces, se responde con una
+valoración determinista construida con esas etiquetas.

@@ -19,6 +19,7 @@ const FIELDS = {
   vt2_hr: { label: 'VT2 · pulso', unit: 'ppm', type: 'number', min: 90, max: 220, step: 1, hint: 'Umbral anaeróbico' },
   vt1_power: { label: 'VT1 · potencia', unit: 'W', type: 'number', min: 50, max: 600, step: 1 },
   vt2_power: { label: 'VT2 · potencia', unit: 'W', type: 'number', min: 50, max: 600, step: 1 },
+  max_power: { label: 'Potencia máxima', unit: 'W', type: 'number', min: 100, max: 1000, step: 1, hint: 'Pico de la prueba en rampa' },
   vo2max: { label: 'VO2max', unit: 'ml/kg/min', type: 'number', min: 25, max: 90, step: 0.1 },
   running_threshold_pace: { label: 'Ritmo umbral', unit: '/km', type: 'pace', hint: 'Carrera a pie, M:SS' },
   notes: { label: 'Notas para el coach', type: 'textarea', max: 500 },
@@ -26,7 +27,7 @@ const FIELDS = {
 const SEX = { hombre: 'Hombre', mujer: 'Mujer', otro: 'Otro' }
 const SECTIONS = {
   personal: ['name', 'sex', 'age', 'height_cm', 'weight_kg', 'notes'],
-  performance: ['ftp', 'max_hr', 'resting_hr', 'lactate_hr', 'vt1_hr', 'vt2_hr', 'vt1_power', 'vt2_power', 'vo2max', 'running_threshold_pace'],
+  performance: ['ftp', 'max_hr', 'resting_hr', 'lactate_hr', 'vt1_hr', 'vt2_hr', 'vt1_power', 'vt2_power', 'max_power', 'vo2max', 'running_threshold_pace'],
 }
 // What the coach and the plan need to set zones and loads.
 const ESSENTIAL = ['sex', 'age', 'weight_kg', 'height_cm', 'ftp', 'max_hr', 'resting_hr']
@@ -381,7 +382,7 @@ onMounted(load)
               <span class="profile-test-icon"><AppIcon name="file" :size="20" /></span>
               <div>
                 <strong>{{ test.name }}</strong>
-                <span class="goal-meta">{{ dateLabel(test.created_at) }} · {{ test.origin === 'web' ? 'subida desde la web' : 'enviada por Telegram' }}</span>
+                <span class="goal-meta"><template v-if="test.test_date">Prueba del {{ dateLabel(test.test_date) }} · </template>{{ test.origin === 'web' ? 'subida' : 'enviada por Telegram' }} el {{ dateLabel(test.created_at) }}</span>
               </div>
               <span class="profile-status" :data-tone="test.status === 'applied' ? 'ok' : 'warn'">
                 {{ test.status === 'applied' ? 'Aplicada' : 'Por revisar' }}</span>
@@ -395,6 +396,8 @@ onMounted(load)
                   <small v-if="profile[key] != null" class="was">Ahora: {{ display(key) }}</small>
                 </label>
               </div>
+              <p v-if="test.hr_zones?.length" class="profile-test-zones"><strong>Zonas de pulso del informe:</strong>
+                <span v-for="(zone, index) in test.hr_zones" :key="index">Z{{ index + 1 }} {{ zone }}</span></p>
               <ul v-if="test.notes.length" class="profile-test-notes">
                 <li v-for="note in test.notes" :key="note">{{ note }}</li>
               </ul>

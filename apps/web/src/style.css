@@ -497,3 +497,4 @@ details[open]>summary .summary-chevron{transform:rotate(90deg)}
 .platform-title .profile-status{padding:3px 9px;font-size:.7rem}
 .platform-logo{width:40px;height:40px;border-radius:11px}
 .profile-meter-value b{font-size:1.02rem}
+.profile-test-zones{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0;color:#b8cbd0;font-size:.85rem}.profile-test-zones strong{color:#d7e9eb}.profile-test-zones span{padding:2px 8px;border-radius:6px;background:#1a303a}

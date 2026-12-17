@@ -192,8 +192,11 @@ def recovery_status(series: dict[date, dict[str, float]], day: date) -> dict[str
         overall = "better_than_usual"
     else:
         overall = "usual"
-    return {"date": day.isoformat(), "metrics": metrics, "overall": overall,
-            "baseline_days": BASELINE_DAYS}
+    result = {"date": day.isoformat(), "metrics": metrics, "overall": overall,
+              "baseline_days": BASELINE_DAYS}
+    if today:
+        result["today_values"] = {key: _round(value) for key, value in today.items()}
+    return result
 
 
 # --------------------------------------------------------------------------- activities
@@ -352,7 +355,7 @@ def load_summary(activities: list[dict[str, Any]], day: date,
             continue
         sport = str(activity.get("sport") or "other")
         bucket = per_sport.setdefault(sport, {"load_7d": 0.0, "load_28d": 0.0, "minutes_7d": 0.0,
-                                              "minutes_28d": 0.0, "sessions_7d": 0})
+                                              "minutes_28d": 0.0, "sessions_7d": 0, "missing_load_7d": 0})
         load = _number(activity.get("training_load")) or 0.0
         minutes = (_number(activity.get("duration_s")) or 0.0) / 60
         bucket["load_28d"] += load
@@ -361,8 +364,12 @@ def load_summary(activities: list[dict[str, Any]], day: date,
             bucket["load_7d"] += load
             bucket["minutes_7d"] += minutes
             bucket["sessions_7d"] += 1
+            if _number(activity.get("training_load")) is None:
+                bucket["missing_load_7d"] += 1
     result: dict[str, Any] = {"window_end": day.isoformat(), "by_sport": {}}
     total_7d = total_28d = 0.0
+    sessions_7d = sum(int(bucket["sessions_7d"]) for bucket in per_sport.values())
+    missing_7d = sum(int(bucket["missing_load_7d"]) for bucket in per_sport.values())
     for sport, bucket in sorted(per_sport.items()):
         weekly_avg = bucket["load_28d"] / 4
         total_7d += bucket["load_7d"]
@@ -373,7 +380,11 @@ def load_summary(activities: list[dict[str, Any]], day: date,
             "load_7d": _round(bucket["load_7d"], 0),
             "weekly_avg_load_28d": _round(weekly_avg, 0),
         }
-    if total_28d:
+    if sessions_7d and missing_7d * 2 >= sessions_7d:
+        # Most recent sessions came without a training load (e.g. Strava or MyWhoosh): a ratio would be fake.
+        result["load_note"] = (f"{missing_7d} de {sessions_7d} sesiones de los últimos 7 días no traen carga; "
+                               "no se calcula el ratio agudo/crónico.")
+    elif total_28d:
         ratio = total_7d / (total_28d / 4)
         result["acute_chronic_ratio"] = _round(ratio, 2)
         result["load_trend"] = ("well_above_usual" if ratio > 1.5 else "above_usual" if ratio > 1.2
@@ -437,3 +448,178 @@ def best_power_windows(samples: list[tuple[float, float]],
         label = f"{window // 60}min" if window >= 60 else f"{window}s"
         best[label] = int(round(top))
     return best
+
+
+# --------------------------------------------------------------------------- history
+
+_INDOOR = ("virtual", "indoor", "rodillo", "mywhoosh", "zwift", "trainer", "cinta", "treadmill")
+
+
+def _is_indoor(activity: dict[str, Any]) -> bool:
+    text = f"{activity.get('name') or ''} {activity.get('type') or ''} {activity.get('sub_sport') or ''}".lower()
+    return any(word in text for word in _INDOOR)
+
+
+def _in_window(activity: dict[str, Any], start: date, end: date) -> bool:
+    when = activity_day(activity)
+    return bool(when and start <= when <= end)
+
+
+def _totals(activities: list[dict[str, Any]]) -> dict[str, Any]:
+    by_sport: dict[str, dict[str, float]] = {}
+    for activity in activities:
+        sport = str(activity.get("sport") or "other")
+        bucket = by_sport.setdefault(sport, {"sessions": 0, "hours": 0.0, "km": 0.0, "load": 0.0,
+                                             "sessions_without_load": 0})
+        bucket["sessions"] += 1
+        bucket["hours"] += (_number(activity.get("duration_s")) or 0) / 3600
+        bucket["km"] += _number(activity.get("km")) or 0
+        load = _number(activity.get("training_load"))
+        if load is None:
+            bucket["sessions_without_load"] += 1
+        else:
+            bucket["load"] += load
+    return {sport: {"sessions": int(b["sessions"]), "hours": _round(b["hours"]), "km": _round(b["km"]),
+                    "load": _round(b["load"], 0), "sessions_without_load": int(b["sessions_without_load"])}
+            for sport, b in sorted(by_sport.items())}
+
+
+def _pct(new: float | None, old: float | None) -> float | None:
+    if new is None or not old:
+        return None
+    return _round((new - old) / old * 100)
+
+
+def _median(values: list[float]) -> float | None:
+    clean = sorted(v for v in values if v is not None)
+    if not clean:
+        return None
+    mid = len(clean) // 2
+    return clean[mid] if len(clean) % 2 else (clean[mid - 1] + clean[mid]) / 2
+
+
+def _efficiency(activity: dict[str, Any]) -> tuple[str, float] | None:
+    hr = _number(activity.get("avg_hr"))
+    if not hr:
+        return None
+    if activity.get("sport") == "cycling":
+        power = _number(activity.get("normalized_power")) or _number(activity.get("avg_power"))
+        return ("watts_per_beat", power / hr) if power else None
+    if activity.get("sport") == "running" and not _is_indoor(activity):
+        speed = _speed_kmh(activity)
+        return ("metres_per_beat", speed * 1000 / 60 / hr) if speed else None
+    return None
+
+
+def history_summary(activities: list[dict[str, Any]], today: date, window_days: int = 90,
+                    sport: str | None = None, ftp_w: float | None = None,
+                    compare_last: int = 3) -> dict[str, Any]:
+    """Totals, weekly load, efficiency trends and best sessions over a window, computed in code."""
+    pool = [a for a in activities if sport is None or a.get("sport") == sport]
+    start = today - timedelta(days=window_days - 1)
+    previous_start = start - timedelta(days=window_days)
+    current = [a for a in pool if _in_window(a, start, today)]
+    previous = [a for a in pool if _in_window(a, previous_start, start - timedelta(days=1))]
+    oldest = min((activity_day(a) for a in activities if activity_day(a)), default=None)
+    result: dict[str, Any] = {
+        "window": {"from": start.isoformat(), "to": today.isoformat(), "days": window_days},
+        "previous_window": {"from": previous_start.isoformat(), "to": (start - timedelta(days=1)).isoformat()},
+        "data_from": oldest.isoformat() if oldest else None,
+        "totals": _totals(current),
+        "previous_totals": _totals(previous),
+    }
+    if oldest and oldest > previous_start:
+        result["previous_window_partial"] = True
+    changes = {}
+    for name, now_bucket in result["totals"].items():
+        before = result["previous_totals"].get(name) or {}
+        changes[name] = {key: _pct(now_bucket.get(key), before.get(key)) for key in ("hours", "km", "sessions")}
+    result["change_pct_vs_previous"] = changes
+
+    # Weekly load (Monday to Sunday).
+    weeks: dict[date, list[dict[str, Any]]] = {}
+    for activity in current:
+        when = activity_day(activity)
+        weeks.setdefault(when - timedelta(days=when.weekday()), []).append(activity)
+    weekly = []
+    for monday, items in sorted(weeks.items()):
+        load = sum(_number(a.get("training_load")) or 0 for a in items)
+        top = sorted(items, key=lambda a: _number(a.get("training_load")) or 0, reverse=True)[:3]
+        weekly.append({"week_start": monday.isoformat(), "load": _round(load, 0),
+                       "hours": _round(sum((_number(a.get("duration_s")) or 0) for a in items) / 3600),
+                       "sessions": len(items),
+                       "top_activities": [{"date": activity_day(a).isoformat(), "name": a.get("name"),
+                                           "sport": a.get("sport"),
+                                           "training_load": _round(_number(a.get("training_load")), 0)}
+                                          for a in top]})
+    result["weekly_load"] = weekly
+    if weekly:
+        result["peak_week"] = max(weekly, key=lambda w: w["load"] or 0)
+
+    # Efficiency trend per sport: first half of the window against the second half.
+    middle = start + timedelta(days=window_days // 2)
+    trends = {}
+    for name in sorted({str(a.get("sport")) for a in current}):
+        early, late, metric = [], [], None
+        for activity in current:
+            if activity.get("sport") != name:
+                continue
+            found = _efficiency(activity)
+            if not found:
+                continue
+            metric = found[0]
+            (early if activity_day(activity) < middle else late).append(found[1])
+        if metric and len(early) >= 2 and len(late) >= 2:
+            first, second = _median(early), _median(late)
+            trends[name] = {"metric": metric, "first_half_median": _round(first, 2),
+                            "second_half_median": _round(second, 2), "sessions": [len(early), len(late)],
+                            "change_pct": _pct(second, first),
+                            "direction": "improved" if second > first * 1.02 else
+                                         "worse" if second < first * 0.98 else "stable"}
+        elif metric:
+            trends[name] = {"metric": metric, "note": "pocas sesiones comparables con pulso"}
+    result["efficiency_trend"] = trends
+
+    # Best session per sport, with the criterion used.
+    best = {}
+    rides = [a for a in current if a.get("sport") == "cycling"
+             and (_number(a.get("duration_s")) or 0) >= 1800 and _number(a.get("normalized_power"))]
+    if rides:
+        ride = max(rides, key=lambda a: _number(a.get("normalized_power")))
+        best["cycling"] = {"criterion": "mayor potencia normalizada en salidas de 30 min o más",
+                           **activity_facts(ride, ftp_w)}
+    runs = [a for a in current if a.get("sport") == "running" and (_number(a.get("km")) or 0) >= 5
+            and _pace_s_per_km(a)]
+    if runs:
+        run = min(runs, key=_pace_s_per_km)
+        best["running"] = {"criterion": "ritmo medio más rápido en carreras de 5 km o más",
+                           **activity_facts(run, ftp_w)}
+    result["best_sessions"] = best
+
+    # The last few comparable sessions of the latest kind.
+    recent = sorted(pool, key=lambda a: (activity_day(a) or date.min, str(a.get("started_at") or "")))
+    if recent and sport:
+        last = recent[-1]
+        duration = _number(last.get("duration_s")) or 0
+        similar = [a for a in recent if duration and abs((_number(a.get("duration_s")) or 0) - duration)
+                   <= duration * 0.35 and _is_indoor(a) == _is_indoor(last)]
+        result["last_comparable_sessions"] = [activity_facts(a, ftp_w) for a in similar[-compare_last:]]
+    return result
+
+
+def wellness_trend(series: dict[date, dict[str, float]], today: date) -> dict[str, Any]:
+    """Last 7 days against the previous 28 days, for each wellness metric."""
+    out: dict[str, Any] = {}
+    for metric in _FAVOURABLE:
+        last = [v[metric] for d, v in series.items() if today - timedelta(days=6) <= d <= today and metric in v]
+        before = [v[metric] for d, v in series.items()
+                  if today - timedelta(days=34) <= d < today - timedelta(days=6) and metric in v]
+        if not last:
+            continue
+        entry: dict[str, Any] = {"last_7d_mean": _round(sum(last) / len(last)), "days_7d": len(last)}
+        if len(before) >= 7:
+            mean = sum(before) / len(before)
+            entry.update({"previous_28d_mean": _round(mean), "days_28d": len(before),
+                          "change_pct": _pct(entry["last_7d_mean"], mean)})
+        out[metric] = entry
+    return out

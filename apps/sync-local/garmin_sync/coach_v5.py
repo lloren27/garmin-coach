@@ -23,7 +23,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Protocol
 from zoneinfo import ZoneInfo
@@ -35,9 +35,11 @@ from .coach_analytics import (
     activity_facts,
     best_power_windows,
     compare_with_similar,
+    history_summary,
     load_summary,
     recovery_status,
     wellness_series,
+    wellness_trend,
 )
 from .coach_intent import DateResolutionScope, InvalidDateError, resolve_dates
 
@@ -74,8 +76,14 @@ class V5Answer(BaseModel):
         parts.append("Conclusión: " + _strip_label(self.conclusion, "conclusion"))
         parts.append("Recomendación: " + _strip_label(self.recommendation, "recomendacion"))
         if self.missing_data:
-            parts.append("Faltan datos: " + "; ".join(item.strip() for item in self.missing_data if item.strip()) + ".")
+            parts.append("Faltan datos: " + "; ".join(_FIELD_NAMES_ES.get(item.strip(), item.strip())
+                                                      for item in self.missing_data if item.strip()) + ".")
         return "\n\n".join(part for part in parts if part)[:ANSWER_MAX_CHARS]
+
+
+_FIELD_NAMES_ES = {"sleep_minutes": "horas de sueño", "sleep_score": "puntuación de sueño", "hrv_ms": "VFC",
+                   "resting_hr": "pulso en reposo", "stress_avg": "estrés medio", "training_load": "carga de entrenamiento",
+                   "normalized_power_w": "potencia normalizada", "max_power_w": "potencia máxima", "laps": "vueltas"}
 
 
 def _strip_label(value: str, label: str) -> str:
@@ -184,6 +192,59 @@ def _plan_sessions(context: dict[str, Any], days: set[date]) -> list[dict[str, A
     return sessions
 
 
+_DAY_MONTH = re.compile(r"\b\d{1,2} de (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|"
+                        r"octubre|noviembre|diciembre)\b|\b\d{4}-\d{2}-\d{2}\b")
+_ONE_ACTIVITY = re.compile(r"\b(?:actividad|entreno|entrenamiento|carrera|salida|sesion|rodaje|ruta)\w*"
+                           r"(?: \w+){0,4} (?:de |del )?(?:hoy|ayer|anteayer)\b|\b(?:hoy|ayer)\b.{0,30}\b(?:actividad|entreno|salida)")
+_PLANNING = re.compile(r"\b(?:previst\w*|planific\w*|prepar\w*|prioriz\w*|distribui\w*|reorganiz\w*|traslad\w*|"
+                       r"plantearias|deberia (?:realizar|hacer|entrenar)|si (?:esta semana )?solo pudiera|"
+                       r"proxim\w* (?:carreras?|competicion\w*|semanas?))\b")
+_WELLNESS = re.compile(r"\b(?:dormido|duermo|sueno|recuperacion|estres|pulso en reposo|frecuencia cardiaca en reposo|"
+                       r"bienestar|vfc|hrv)\b")
+_HISTORY = re.compile(r"\b(?:ultim[oa]s? (?:\d+|dos|tres|cuatro|seis|siete|doce) (?:dias|semanas|meses|entrenamientos|"
+                      r"sesiones|carreras|salidas|actividades)|evolucion\w*|tendencia\w*|mejorad\w*|estancad\w*|"
+                      r"mayor carga|mejor actividad|cuantas horas|puntos fuertes|debilidad\w*|ftp|zonas)\b")
+_NUMBER_WORDS = {"dos": 2, "tres": 3, "cuatro": 4, "seis": 6, "siete": 7, "doce": 12}
+
+
+def question_kind(question: str) -> str:
+    """activity, history, wellness or planning: decides what the packet is built around."""
+    normalized = _normalize(question)
+    future_event = bool(_EVENT_IN_QUESTION.search(normalized) or _EVENT_NAME_FIRST.search(normalized))
+    specific = not future_event and bool(_DAY_MONTH.search(normalized) or _ONE_ACTIVITY.search(normalized))
+    if _PLANNING.search(normalized) and (not specific or re.search(r"\bprevist\w*", normalized)):
+        return "planning"
+    if specific:
+        return "activity"
+    if _WELLNESS.search(normalized) and not re.search(r"\b(?:carga|kilometros|km|horas)\b", normalized):
+        return "wellness"
+    if _HISTORY.search(normalized):
+        return "history"
+    if _WELLNESS.search(normalized):
+        return "wellness"
+    return "activity"
+
+
+def history_window(question: str) -> tuple[int, int]:
+    """Days of history the question asks for, and how many recent sessions to compare."""
+    normalized = _normalize(question)
+    days, compare = 90, 3
+    match = re.search(r"\bultim[oa]s? (\d+|dos|tres|cuatro|seis|siete|doce) (dias|semanas|meses|entrenamientos|sesiones|"
+                      r"carreras|salidas|actividades)\b", normalized)
+    if match:
+        count = _NUMBER_WORDS.get(match.group(1)) or int(match.group(1))
+        unit = match.group(2)
+        if unit == "dias":
+            days = count
+        elif unit == "semanas":
+            days = count * 7
+        elif unit == "meses":
+            days = count * 30
+        else:
+            compare = count
+    return max(7, min(days, 180)), max(2, min(compare, 6))
+
+
 def resolve_scope(question: str, context: dict[str, Any], now: datetime) -> tuple[list[date], str]:
     """Dates the question is about, and how they were chosen."""
     try:
@@ -203,11 +264,91 @@ def resolve_scope(question: str, context: dict[str, Any], now: datetime) -> tupl
     return [today], "today"
 
 
+_FATIGUE_REPORT = re.compile(
+    r"\b(?:cansad\w*|agotad\w*|reventad\w*|fatigad\w*|sin fuerzas|duermo mal|durmiendo mal|dormido mal|"
+    r"mal(?:a)? (?:noche|sueno)|no (?:he )?dormido|dolor\w*|molestia\w*|enferm\w*|resfriad\w*)\b")
+_MONTHS = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+           "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
+_EVENT_IN_QUESTION = re.compile(
+    r"(?:el\s+)?(\d{1,2}) de (" + "|".join(_MONTHS) + r")(?: de (\d{4}))?\s+(?:tengo|es|corro|hago)?\s*(?:la|el)?\s*"
+    r"([a-z0-9 ]{3,60}?(?:race|carrera|marat\w*|fondo|gravel|triatl\w*|trail|media|10k|21k|42k))\b")
+_EVENT_NAME_FIRST = re.compile(
+    r"\b(?:tengo|corro|hago)\s+(?:la|el)\s+([a-z0-9 ]{3,60}?)\s+el\s+(\d{1,2}) de (" + "|".join(_MONTHS)
+    + r")(?: de (\d{4}))?")
+
+
+def reports_fatigue(question: str) -> bool:
+    return bool(_FATIGUE_REPORT.search(_normalize(question)))
+
+
+def _event(name: str, when: date, today: date, **extra: Any) -> dict[str, Any]:
+    days = (when - today).days
+    return {"name": name.strip(), "date": when.isoformat(), "status": "past" if days < 0 else "upcoming",
+            "days_until": days if days >= 0 else None, "days_since": -days if days < 0 else None,
+            "weeks_until": round(days / 7, 1) if days >= 0 else None, **extra}
+
+
+def race_calendar(question: str, context: dict[str, Any], today: date) -> list[dict[str, Any]]:
+    """Races from the profile and from the question, each marked past or upcoming from today."""
+    events: list[dict[str, Any]] = []
+    payload = _payload(context)
+    stored = [payload.get("race")] + list(payload.get("races") or [])
+    for race in stored:
+        if not isinstance(race, dict) or not race.get("date"):
+            continue
+        try:
+            when = date.fromisoformat(str(race["date"])[:10])
+        except ValueError:
+            continue
+        extra = {k: race[k] for k in ("target", "target_pace") if race.get(k)}
+        events.append(_event(str(race.get("name") or "carrera"), when, today, source="perfil", **extra))
+    normalized = _normalize(question)
+    found = [(m.group(4), m.group(1), m.group(2), m.group(3)) for m in _EVENT_IN_QUESTION.finditer(normalized)]
+    found += [(m.group(1), m.group(2), m.group(3), m.group(4)) for m in _EVENT_NAME_FIRST.finditer(normalized)]
+    for name, day, month, year in found:
+        try:
+            when = date(int(year) if year else today.year, _MONTHS[month], int(day))
+        except ValueError:
+            continue
+        if not year and when < today:
+            when = when.replace(year=today.year + 1)
+        if not any(item["date"] == when.isoformat() for item in events):
+            events.append(_event(name, when, today, source="pregunta"))
+    return sorted(events, key=lambda item: item["date"])
+
+
+def power_zones(ftp: float | None) -> list[dict[str, Any]] | None:
+    """Classic 7-zone model from FTP (Coggan percentages)."""
+    if not ftp:
+        return None
+    bands = (("Z1 recuperación", 0, 0.55), ("Z2 resistencia", 0.56, 0.75), ("Z3 tempo", 0.76, 0.90),
+             ("Z4 umbral", 0.91, 1.05), ("Z5 VO2max", 1.06, 1.20), ("Z6 anaeróbica", 1.21, 1.50),
+             ("Z7 neuromuscular", 1.51, None))
+    return [{"zone": name, "from_w": round(ftp * low), "to_w": round(ftp * high) if high else None}
+            for name, low, high in bands]
+
+
+def tsb_meaning(tsb: float | None) -> str | None:
+    if tsb is None:
+        return None
+    if tsb < -20:
+        return "fatiga alta (TSB muy negativo)"
+    if tsb < -5:
+        return "fatiga moderada (TSB negativo)"
+    if tsb <= 5:
+        return "equilibrio, ligera fatiga si es negativo (TSB cerca de cero)"
+    return "fresco (TSB positivo)"
+
+
 def build_packet(question: str, context: dict[str, Any], *, now: datetime,
                  power_provider: PowerSamplesProvider | None = None,
                  deadline: float | None = None) -> dict[str, Any]:
     now = now.astimezone(MADRID)
-    days, how = resolve_scope(question, context, now)
+    kind = question_kind(question)
+    if kind == "activity":
+        days, how = resolve_scope(question, context, now)
+    else:
+        days, how = [now.date()], kind
     sport = detect_sport(question)
     activities = _activities(context)
     ftp = _ftp(context)
@@ -217,7 +358,7 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
     focus_day = days[-1]
     notes: list[str] = []
 
-    on_days = [item for item in activities if activity_day(item) in set(days)]
+    on_days = [item for item in activities if activity_day(item) in set(days)] if kind == "activity" else []
     targets = [item for item in on_days if sport is None or item.get("sport") == sport]
     if sport and on_days and not targets:
         notes.append(f"No hay actividades de {sport} en las fechas pedidas; se muestran las de otros deportes.")
@@ -226,11 +367,15 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
 
     packet: dict[str, Any] = {
         "current_time": now.isoformat(timespec="minutes"),
-        "question_scope": {"dates": [day.isoformat() for day in days], "chosen_by": how,
+        "question_scope": {"kind": kind, "dates": [day.isoformat() for day in days], "chosen_by": how,
                            "sport": sport},
         "athlete": {"ftp_w": int(ftp) if ftp else None,
-                    "race": _payload(context).get("race") or None},
+                    "races": race_calendar(question, context, now.date()),
+                    "reports_fatigue_or_poor_sleep": reports_fatigue(question) or None},
     }
+    race_days = {item["date"] for item in packet["athlete"]["races"]}
+    if re.search(r"\b(?:ftp|zonas?)\b", _normalize(question)) and ftp:
+        packet["power_zones"] = power_zones(ftp)
 
     week_mode = len(days) > 1
     if week_mode:
@@ -240,10 +385,20 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         for item in targets[-MAX_TARGET_ACTIVITIES:]:
             facts = activity_facts(item, ftp)
             facts["comparison_with_similar_sessions"] = compare_with_similar(item, activities, ftp)
+            if facts.get("date") in race_days:
+                facts["is_race"] = True
             detailed.append(facts)
         packet["activities"] = detailed
-    if not targets:
+    if not targets and kind == "activity":
         notes.append("No hay actividades registradas en las fechas pedidas.")
+    if kind in {"history", "planning"}:
+        window, compare = history_window(question)
+        packet["history"] = history_summary(activities, now.date(), window, sport, ftp, compare)
+        if kind == "planning":
+            packet["history"].pop("weekly_load", None)
+            packet["history"].pop("last_comparable_sessions", None)
+    if kind in {"wellness", "planning"} or (kind == "history" and _WELLNESS.search(_normalize(question))):
+        packet["wellness_trend"] = wellness_trend(series, now.date())
     normalized_question = _normalize(question)
     if re.search(r"\bpotencia\s+maxima\b", normalized_question) and not wants_power_curve(question):
         if targets and not any(item.get("max_power") for item in targets):
@@ -266,9 +421,20 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         known = sum(1 for day in series if day < focus_day)
         notes.append(f"Solo hay {known} días previos de bienestar; la línea base necesita al menos 7.")
     packet["load"] = load_summary(activities, focus_day, wellness_now)
+    meaning = tsb_meaning(packet["load"].get("zepp_tsb"))
+    if meaning:
+        packet["load"]["zepp_tsb_meaning"] = meaning
     if not week_mode and packet["activities"]:
-        packet["assessment"] = assessment_labels(packet["activities"][-1], packet["load"])
-    packet["plan_sessions"] = _plan_sessions(context, set(days))
+        packet["assessment"] = assessment_labels(packet["activities"][-1], packet["load"],
+                                                 fatigue_reported=reports_fatigue(question))
+    else:
+        packet["assessment"] = week_assessment(packet["load"], fatigue_reported=reports_fatigue(question))
+    plan_days = set(days)
+    if kind == "planning":
+        plan_days = {now.date() + timedelta(days=offset) for offset in range(8)}
+    packet["plan_sessions"] = _plan_sessions(context, plan_days)
+    if kind == "planning" and not packet["plan_sessions"]:
+        notes.append("No hay sesiones planificadas guardadas para los próximos días.")
     packet["data_notes"] = notes
     return packet
 
@@ -337,6 +503,22 @@ Reglas:
 - effort_score_1_5 mide el ESFUERZO de la sesión, no el rendimiento. Si piden notas de rendimiento (por ejemplo de 0 a 10),
   no uses effort_score: da cada nota a partir de verdict, delta_pct y best_power, y explica en qué se basa.
 - Si hay best_power, cita al menos un mejor esfuerzo (por ejemplo 5 o 20 min) al analizar la sesión.
+- question_scope.kind dice de qué va la pregunta:
+  activity = una sesión concreta (activities); history = historial (history: totals, previous_totals,
+  change_pct_vs_previous, weekly_load, peak_week, efficiency_trend, best_sessions, last_comparable_sessions);
+  wellness = bienestar (wellness_trend: media de 7 días frente a 28 días; recovery.today_values: valores de hoy);
+  planning = planificación (history, wellness_trend, plan_sessions, athlete.races con semanas hasta cada carrera).
+  En history, wellness y planning NO bases la respuesta en una sola sesión: usa los agregados.
+  Si previous_window_partial es true, avisa de que el periodo anterior tiene datos incompletos.
+- En planning, responde con un plan concreto por días o por semanas, según lo que pida, con el número de días pedido.
+- Si athlete.reports_fatigue_or_poor_sleep es true, el atleta dice estar cansado o dormir mal: eso manda sobre la carga.
+  Recomienda recuperar o una sesión muy suave hoy, nunca "haz el entrenamiento previsto".
+- athlete.races: usa status, days_until y weeks_until tal cual. Una carrera "past" ya se corrió; no la presentes como próxima.
+  Si una actividad tiene is_race, es esa carrera: trátala como competición.
+- Eficiencia: menos pulso para la misma o mayor velocidad o potencia es MÁS eficiente. No uses velocidad de rodillo para eficiencia.
+- Si hay power_zones, da las zonas tal cual. Si load.load_note existe, di que falta la carga reciente y no hables del ratio.
+- Usa load.zepp_tsb_meaning para explicar el TSB; no lo interpretes tú.
+- En missing_data escribe nombres en español para el atleta (sueño, pulso en reposo, VFC), nunca nombres de campos.
 - Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
 - ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
 - Tono directo, sin halagos. Máximo 220 palabras. Sin tablas ni Markdown complejo.
@@ -387,9 +569,17 @@ def build_messages(question: str, packet: dict[str, Any]) -> list[dict[str, str]
     reminders = []
     if not asks_score(question):
         reminders.append('No pidió puntuación: deja "score" vacío.')
-    if _WEEK_REQUEST.search(_normalize(question)):
+    if wants_week_plan(question):
         reminders.append('Pide una semana: en "recommendation" propone los 7 días, uno a uno (lunes a domingo o día 1 a 7).')
     normalized = _normalize(question)
+    kind = (packet.get("question_scope") or {}).get("kind")
+    if kind in {"history", "planning", "wellness"}:
+        reminders.append(f"Es una pregunta de tipo {kind}: responde con los agregados del paquete, no con una sola sesión.")
+    days_asked = re.search(r"\b(?:solo )?(?:pudiera|puedo|podria) entrenar (\w+) dias\b", normalized)
+    if days_asked:
+        reminders.append(f"Propón exactamente {days_asked.group(1)} días de entrenamiento, ni uno más.")
+    if (packet.get("athlete") or {}).get("reports_fatigue_or_poor_sleep"):
+        reminders.append("Dice que está cansado o duerme mal: prioriza recuperar hoy.")
     if packet.get("best_power"):
         reminders.append("Cita best_power (mejores esfuerzos por duración) en el análisis.")
     if re.search(r"\b(?:0 ?(?:-|a) ?10|del 0 al 10|de 0 a 10)\b", normalized):
@@ -492,6 +682,17 @@ def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
     if cost in {"high", "very_high"} and re.search(r"\b(?:muy (?:facil|suave|ligera)|coste (?:fisiologico )?bajo)\b",
                                                    described):
         problems.append(f"session_cost es {cost}: no la describas como suave")
+    if (packet.get("athlete") or {}).get("reports_fatigue_or_poor_sleep") and re.search(
+            r"\b(?:si,? puedes (?:realizar|hacer|entrenar)|realiza (?:la sesion|el entreno|el entrenamiento)|"
+            r"(?:continua|sigue|manten)\w* (?:con )?(?:el |tu )?entrenamiento normal)\b", normalized):
+        problems.append("el atleta dice estar cansado o dormir mal: recomienda recuperar, no entrenar normal")
+    for race in (packet.get("athlete") or {}).get("races") or []:
+        name = _normalize(race.get("name") or "").split()
+        key = next((word for word in name if len(word) > 4 and word not in {"carrera", "maraton", "gravel", "race"}), None)
+        if race.get("status") == "past" and key and re.search(
+                key + r"[^.]{0,60}\b(?:en menos de|faltan|quedan|proxim\w*|dentro de)\b|"
+                r"\b(?:en menos de|faltan|quedan|proxim\w*|dentro de)\b[^.]{0,60}" + key, normalized):
+            problems.append(f"{race['name']} ya se corrió el {race['date']}: no es una carrera próxima")
     if assessment.get("recommended_focus") == "continue_normal_training" and re.search(
             r"\bdescanso total\b", normalized):
         problems.append("recommended_focus es seguir entrenando normal: no recomiendes descanso total")
@@ -501,13 +702,25 @@ def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
 _WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
 
 
+def wants_week_plan(question: str) -> bool:
+    return bool(_WEEK_REQUEST.search(_normalize(question))) and question_kind(question) not in {"wellness", "history"}
+
+
 def format_problems(question: str, recommendation: str) -> list[str]:
     """Check that a requested 7-day plan has seven days."""
-    if not _WEEK_REQUEST.search(_normalize(question)):
+    if not wants_week_plan(question):
         return []
     text = _normalize(recommendation)
     days = {day for day in _WEEKDAYS if day in text} | set(re.findall(r"\bdia (\d)\b", text))
     return [] if len(days) >= 7 else [f"la semana pedida tiene {len(days)} días; deben ser 7"]
+
+
+def week_assessment(load: dict[str, Any], *, fatigue_reported: bool = False) -> dict[str, Any]:
+    """Focus for questions not about one session: weekly load and what the athlete reports."""
+    week = load.get("load_trend") or "unknown"
+    focus = ("recovery_with_easy_activity" if fatigue_reported or week == "well_above_usual"
+             else "one_or_two_easy_days_then_normal" if week == "above_usual" else "continue_normal_training")
+    return {"fatigue_reported": fatigue_reported or None, "week_load": week, "recommended_focus": focus}
 
 
 _EFFORT_SCORE = {"moderate": 3, "high": 4, "very_high": 5}
@@ -515,7 +728,7 @@ _INTENSITY_POINTS = {"easy": 0, "moderate": 1, "hard": 2, "very_hard": 3}
 _LOAD_POINTS = {"much_lower": -1, "lower": 0, "similar": 1, "higher": 2, "much_higher": 3}
 
 
-def assessment_labels(facts: dict[str, Any], load: dict[str, Any]) -> dict[str, Any]:
+def assessment_labels(facts: dict[str, Any], load: dict[str, Any], *, fatigue_reported: bool = False) -> dict[str, Any]:
     """Session cost, weekly load and focus, decided in code so the writer cannot contradict them."""
     verdict = (facts.get("comparison_with_similar_sessions") or {}).get("verdict") or {}
     points = _INTENSITY_POINTS.get(str(facts.get("session_intensity")), 1)
@@ -524,6 +737,10 @@ def assessment_labels(facts: dict[str, Any], load: dict[str, Any]) -> dict[str, 
         points += 1
     if (facts.get("aerobic_te") or 0) >= 4:
         points += 1
+    long_run = facts.get("sport") == "running" and ((facts.get("distance_km") or 0) >= 30
+                                                     or (facts.get("duration_min") or 0) >= 150)
+    if facts.get("is_race") or long_run:
+        points = max(points, 6)  # a race or a marathon-length run is always very costly
     session_cost = "low" if points <= 1 else "moderate" if points <= 3 else "high" if points <= 5 else "very_high"
     week = load.get("load_trend") or "unknown"
     if session_cost == "very_high" or week == "well_above_usual":
@@ -532,7 +749,9 @@ def assessment_labels(facts: dict[str, Any], load: dict[str, Any]) -> dict[str, 
         focus = "one_or_two_easy_days_then_normal"
     else:
         focus = "continue_normal_training"
-    return {"session_cost": session_cost, "effort_score_1_5": _EFFORT_SCORE[session_cost] if session_cost != "low" else (1 if points <= 0 else 2),
+    if fatigue_reported:
+        focus = "recovery_with_easy_activity"
+    return {"fatigue_reported": fatigue_reported or None, "session_cost": session_cost, "effort_score_1_5": _EFFORT_SCORE[session_cost] if session_cost != "low" else (1 if points <= 0 else 2),
             "week_load": week, "recommended_focus": focus}
 
 
@@ -686,7 +905,7 @@ def assessment_answer(packet: dict[str, Any], question: str = "") -> str | None:
     lines.append(_FOCUS_TEXT.get(assessment["recommended_focus"], ""))
     if asks_score(question):
         lines.append(f"Esfuerzo de la sesión: {assessment['effort_score_1_5']} de 5.")
-    if _WEEK_REQUEST.search(_normalize(question)):
+    if wants_week_plan(question):
         lines.append(week_skeleton(assessment["recommended_focus"], _sport_of(facts)))
     return " ".join(line for line in lines if line)
 
@@ -715,6 +934,41 @@ def week_skeleton(focus: str, easy: str = "bici") -> str:
     days = _WEEK_TEMPLATES.get(focus, _WEEK_TEMPLATES["continue_normal_training"])
     return "Semana propuesta: " + "; ".join(
         f"{name}: {day.format(easy=easy)}" for name, day in zip(_WEEKDAY_NAMES, days)) + "."
+
+
+_SPORT_ES = {"cycling": "bici", "running": "carrera", "strength": "fuerza", "walking": "caminar", "other": "otros"}
+
+
+def history_answer(packet: dict[str, Any]) -> str | None:
+    """Deterministic summary of the history aggregates, used when the model fails."""
+    history = packet.get("history")
+    if not history:
+        return None
+    window = history["window"]
+    lines = [f"Del {window['from']} al {window['to']} ({window['days']} días):"]
+    for sport, totals in (history.get("totals") or {}).items():
+        change = (history.get("change_pct_vs_previous") or {}).get(sport) or {}
+        text = (f"{_SPORT_ES.get(sport, sport)}: {totals['sessions']} sesiones, {_number_es(totals['hours'])} h, "
+                f"{_number_es(totals['km'])} km")
+        if change.get("hours") is not None:
+            text += f" ({'+' if change['hours'] > 0 else ''}{_number_es(change['hours'])} % de horas frente al periodo anterior)"
+        lines.append(text + ".")
+    peak = history.get("peak_week")
+    if peak:
+        names = ", ".join(f"{a['name']} ({a['date']})" for a in peak.get("top_activities") or [])
+        lines.append(f"Semana de más carga: la del {peak['week_start']}, con carga {_number_es(peak['load'])}"
+                     + (f"; sobre todo {names}." if names else "."))
+    for sport, trend in (history.get("efficiency_trend") or {}).items():
+        if trend.get("direction"):
+            word = {"improved": "ha mejorado", "worse": "ha empeorado", "stable": "se mantiene"}[trend["direction"]]
+            lines.append(f"Eficiencia en {_SPORT_ES.get(sport, sport)} ({trend['metric'].replace('_', ' ')}): {word} "
+                         f"({_number_es(trend['first_half_median'])} a {_number_es(trend['second_half_median'])}).")
+    if history.get("previous_window_partial"):
+        lines.append("El periodo anterior tiene datos incompletos.")
+    focus = (packet.get("assessment") or {}).get("recommended_focus")
+    if focus:
+        lines.append(_FOCUS_TEXT.get(focus, ""))
+    return " ".join(line for line in lines if line)
 
 
 def _prune_sentences(text: str, problems: list[str]) -> str:
@@ -811,7 +1065,7 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         return V5Result(answer=salvaged, event=event, structured_output={
             "engine": "v5", "mode": "pruned", "confidence": last_parsed.confidence if last_parsed else "baja",
             "missing_data": last_parsed.missing_data if last_parsed else [], "packet": _prune(packet)})
-    factual = factual_answer(question, packet) or assessment_answer(packet, question)
+    factual = factual_answer(question, packet) or assessment_answer(packet, question) or history_answer(packet)
     if factual:
         event["validation"] = "factual_fallback"
         return V5Result(answer=factual, event=event, structured_output={

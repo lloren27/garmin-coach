@@ -389,7 +389,17 @@ def load_summary(activities: list[dict[str, Any]], day: date,
     if sessions_7d and missing_7d * 2 >= sessions_7d:
         # Most recent sessions came without a training load (e.g. Strava or MyWhoosh): a ratio would be fake.
         result["load_note"] = (f"{missing_7d} de {sessions_7d} sesiones con carga habitual de los últimos 7 días "
-                               "llegaron sin carga; no se calcula el ratio agudo/crónico.")
+                               "llegaron sin carga.")
+        if total_28d and loaded:
+            known = sum(bucket["load_7d"] for bucket in loaded.values())
+            floor = known / (sum(bucket["load_28d"] for bucket in loaded.values()) / 4)
+            if floor > 1.2:
+                # The known load alone is already above usual: the real ratio can only be higher.
+                result["acute_chronic_ratio_min"] = _round(floor, 2)
+                result["load_trend"] = "well_above_usual" if floor > 1.5 else "above_usual"
+                result["load_note"] += " Aun así, la carga conocida ya supera lo habitual (cota inferior)."
+            else:
+                result["load_note"] += " No se calcula el ratio agudo/crónico."
     elif total_28d:
         ratio = total_7d / (total_28d / 4)
         result["acute_chronic_ratio"] = _round(ratio, 2)

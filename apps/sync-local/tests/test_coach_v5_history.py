@@ -183,5 +183,35 @@ class EvalSevenFixesTest(unittest.TestCase):
         self.assertEqual(len(names), 2)
 
 
+class EvalEightFixesTest(unittest.TestCase):
+    def test_ftp_reference_in_analysis_is_not_ftp_question(self):
+        from garmin_sync.coach_v5 import is_ftp_question
+        self.assertFalse(is_ftp_question("Evalúa la actividad de hoy. Datos: potencia, FC, FTP actual 329 W."))
+        self.assertTrue(is_ftp_question("¿Puedes calcular mi FTP actual y mis zonas de entrenamiento?"))
+
+    def test_known_load_is_a_lower_bound(self):
+        acts = [{"local_date": (TODAY - timedelta(days=d)).isoformat(), "sport": "cycling", "duration_s": 3600,
+                 "training_load": 60} for d in range(8, 28, 4)]
+        acts += [{"local_date": TODAY.isoformat(), "sport": "cycling", "duration_s": 20000, "training_load": 326},
+                 {"local_date": (TODAY - timedelta(days=1)).isoformat(), "sport": "cycling", "duration_s": 3600},
+                 {"local_date": (TODAY - timedelta(days=2)).isoformat(), "sport": "cycling", "duration_s": 3600}]
+        load = load_summary(acts, TODAY)
+        self.assertEqual(load["load_trend"], "well_above_usual")
+        self.assertIn("acute_chronic_ratio_min", load)
+
+    def test_more_unbacked_claims(self):
+        packet = {"question_scope": {"kind": "activity"}, "wellness_trend": {"days_with_data": 4},
+                  "load": {"zepp_ctl": 5, "load_note": "x"}}
+        for text in ("El rendimiento cayó en la segunda mitad.", "Mantuviste un esfuerzo bastante constante.",
+                     "Tu bienestar muestra una tendencia negativa.", "Tienes una base aeróbica sólida.",
+                     "Tu carga actual es baja.", "Debes proponer una semana tipo."):
+            self.assertTrue(unsupported_claims(text, packet), text)
+
+    def test_weeks_between_races(self):
+        races = race_calendar("", {"saved_races": [{"name": "Castellón", "date": "2027-02-21"},
+                                                   {"name": "Millars", "date": "2027-03-14"}]}, TODAY)
+        self.assertEqual(races[-1]["weeks_after_previous"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

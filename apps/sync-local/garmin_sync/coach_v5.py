@@ -317,7 +317,13 @@ def race_calendar(question: str, context: dict[str, Any], today: date) -> list[d
             when = when.replace(year=today.year + 1)
         if not any(item["date"] == when.isoformat() for item in events):
             events.append(_event(name, when, today, source="pregunta"))
-    return sorted(events, key=lambda item: item["date"])
+    events.sort(key=lambda item: item["date"])
+    upcoming = [item for item in events if item["status"] == "upcoming"]
+    for before, after in zip(upcoming, upcoming[1:]):
+        gap = (date.fromisoformat(after["date"]) - date.fromisoformat(before["date"])).days
+        after["weeks_after_previous"] = round(gap / 7, 1)
+        after["previous_race"] = before["name"]
+    return events
 
 
 def races_to_remember(packet: dict[str, Any]) -> list[dict[str, str]]:
@@ -362,7 +368,11 @@ def power_zones(ftp: float | None) -> list[dict[str, Any]] | None:
 
 
 def is_ftp_question(question: str) -> bool:
-    return bool(re.search(r"\b(?:ftp|zonas? de (?:entrenamiento|potencia))\b", _normalize(question)))
+    normalized = _normalize(question)
+    if _ANALYSIS_WORDS.search(normalized) and not re.search(r"\bcalcul\w*\b[^.?]{0,40}\b(?:ftp|zonas)\b", normalized):
+        return False  # an analysis that only mentions the FTP as a reference
+    return bool(re.search(r"\b(?:calcul\w*|estim\w*|cual (?:es|seria)|dime|actualiz\w*|mis zonas)\b[^.?]{0,40}"
+                          r"\b(?:ftp|zonas)\b|\bzonas? de (?:entrenamiento|potencia)\b", normalized))
 
 
 def ftp_answer(packet: dict[str, Any]) -> str | None:
@@ -462,7 +472,9 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         rides = sorted((a for a in activities if a.get("sport") == "cycling" and a.get("source") == "garmin"
                         and (activity_day(a) or date.min) >= window_start
                         and (a.get("duration_s") or 0) >= 1500 and a.get("normalized_power")),
-                       key=lambda a: a.get("normalized_power") or 0, reverse=True)[:3]
+                       key=lambda a: a.get("normalized_power") or 0, reverse=True)
+        longest = sorted(rides, key=lambda a: a.get("duration_s") or 0, reverse=True)[:2]
+        rides = rides[:3] + [a for a in longest if a not in rides[:3]]
         curves = _best_power(rides, power_provider, deadline, notes)
         best = max((c for c in curves if (c.get("best_mean_power_w") or {}).get("20min")),
                    key=lambda c: c["best_mean_power_w"]["20min"], default=None)
@@ -586,7 +598,8 @@ Reglas:
   En history, wellness y planning NO bases la respuesta en una sola sesión: usa los agregados.
   Si previous_window_partial es true, avisa de que el periodo anterior tiene datos incompletos.
 - En planning, responde con un plan concreto por días o por semanas, según lo que pida, con el número de días pedido.
-- Habla siempre de tú al atleta.
+- Habla siempre de tú al atleta. Si hay que proponer una semana, propónla tú.
+- athlete.races trae weeks_after_previous: úsalo para la distancia entre carreras, no las semanas desde hoy.
 - Si una actividad tiene race, nómbrala y compara su ritmo con target_pace.
 - No afirmes tendencias, estabilidad ni relaciones causales que no estén calculadas en el paquete.
 - Si plan_sessions está vacío y piden mover o reorganizar sesiones, dilo en la primera frase y propone una semana tipo.
@@ -803,6 +816,28 @@ def _claims_against_labels(normalized: str, packet: dict[str, Any]) -> list[str]
             r"\b(?:ritmo|esfuerzo|potencia) (?:fue |se mantuvo |muy )?(?:estable|constante|regular)\b|"
             r"\bsin caida (?:de|del) (?:rendimiento|ritmo)\b", normalized):
         problems.append("sin parciales ni muestras no se puede decir si el ritmo fue estable")
+    kind = (packet.get("question_scope") or {}).get("kind")
+    if kind == "activity" and "laps" not in json.dumps(packet) and re.search(
+            r"\b(?:segunda mitad|primera mitad|al final)\b[^.]{0,60}\b(?:cayo|bajo|empeoro|subio|mejoro|se mantuvo)\b|"
+            r"\b(?:cayo|bajo|empeoro|subio|mejoro|se mantuvo)\b[^.]{0,60}\b(?:segunda mitad|primera mitad)\b|"
+            r"\besfuerzo (?:bastante |muy )?(?:constante|estable|regular)\b", normalized):
+        problems.append("sin parciales no se puede decir cómo evolucionó el esfuerzo dentro de la sesión")
+    wellness_days = (packet.get("wellness_trend") or {}).get("days_with_data")
+    if wellness_days is not None and wellness_days < 14 and re.search(
+            r"\b(?:bienestar|sueno|descanso)\b[^.]{0,40}\btendencia (?:negativa|positiva|a la baja|al alza|clara)\b",
+            normalized):
+        problems.append(f"con {wellness_days} días de bienestar no hay tendencia")
+    ctl = (packet.get("load") or {}).get("zepp_ctl")
+    if ctl is not None and ctl < 30 and re.search(r"\bbase aerobica (?:solida|buena|alta|amplia)\b|forma (?:alta|buena|solida)", normalized):
+        problems.append(f"un CTL de {_number_es(ctl)} es bajo: no es una base sólida")
+    if re.search(r"\bpotencia maxima[^.]{0,40}\bnormalizad", normalized):
+        problems.append("la potencia normalizada no es potencia máxima")
+    if (packet.get("load") or {}).get("load_note") and re.search(
+            r"\bcarga (?:actual|semanal|reciente|de (?:la|esta) semana) (?:es |esta )?(?:baja|alta|insuficiente)\b|"
+            r"\bconfirma que no (?:estas )?acumul", normalized):
+        problems.append("la carga reciente es desconocida (faltan datos): no la califiques de baja o alta")
+    if re.search(r"\b(?:debes|tienes que|deberias) proponer\b|\bpropon (?:una|tu)\b", normalized):
+        problems.append("propón tú la semana: no le pidas al atleta que la proponga")
     for match in re.finditer(r"(\d+(?:[.,]\d+)?) (?:vatios|w) por latido", normalized):
         if float(match.group(1).replace(",", ".")) > 6:
             problems.append(f"{match.group(1)} vatios por latido no es posible: mezcla pulso y eficiencia")
@@ -1143,9 +1178,21 @@ def wellness_answer(packet: dict[str, Any], question: str = "") -> str | None:
         lines.append(f"Solo tengo {days} días de datos de bienestar{since}, así que todavía no puedo compararlos con "
                      "tus cuatro semanas anteriores ni relacionarlos con tus semanas de más carga. "
                      f"Necesito al menos {WELLNESS_MIN_DAYS} días para decirte si hay una tendencia.")
+    if re.search(r"\b(?:entren\w*|carga|actividad\w*)\b", _normalize(question)):
+        by_sport = (packet.get("load") or {}).get("by_sport") or {}
+        recent = [f"{_SPORT_ES.get(sport, sport)} {item['sessions_7d']} sesiones ({_number_es(item['minutes_7d'])} min)"
+                  for sport, item in by_sport.items() if item.get("sessions_7d")]
+        if recent:
+            lines.append("Entrenamiento de los últimos 7 días: " + ", ".join(recent) + ".")
+        trend = (packet.get("load") or {}).get("load_trend")
+        if trend:
+            lines.append(f"La carga de la semana está {_WEEK_TEXT.get(trend, 'sin referencia')}.")
+    focus = (packet.get("assessment") or {}).get("recommended_focus")
     if (packet.get("athlete") or {}).get("reports_fatigue_or_poor_sleep"):
         lines.append(_FOCUS_TEXT["recovery_with_easy_activity"])
-    return " ".join(lines) if lines else None
+    elif focus and len(lines) > 1:
+        lines.append(_FOCUS_TEXT.get(focus, ""))
+    return " ".join(line for line in lines if line) if lines else None
 
 
 def needs_wellness_template(packet: dict[str, Any], question: str) -> bool:

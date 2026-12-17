@@ -121,7 +121,7 @@ test('previews a goal plan and saves it only after confirmation', async () => {
   await wrapper.find('#plan-hours').setValue('8')
   await wrapper.findAll('button').find((b) => b.text() === 'Ver propuesta').trigger('click')
   await flushPromises()
-  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, weekly_hours: 8 }, fatigue_reported: false })
+  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, secondary_sessions: 1, weekly_hours: 8 }, fatigue_reported: false })
   expect(wrapper.text()).toContain('Umbral')
   expect(wrapper.text()).toContain('🏁 Castellón Gravel Race')
   await wrapper.findAll('button').find((b) => b.text() === 'Usar este plan').trigger('click')

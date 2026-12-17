@@ -32,7 +32,7 @@ class MacroTests(unittest.TestCase):
         phases = [w["phase"] for w in self.macro]
         self.assertEqual(self.macro[0]["week_start"], "2026-12-14")
         self.assertEqual(self.macro[-1]["week_start"], "2027-03-08")
-        self.assertEqual(phases[-6:], ["specific", "taper", "race", "recovery", "specific", "race"])
+        self.assertEqual(phases[-6:], ["specific", "specific", "race", "recovery", "specific", "race"])
         between = [w["target_load"] for w in self.macro[-3:-1]]
         self.assertTrue(all(load > self.macro[-4]["target_load"] for load in between))
         self.assertIn("specific", phases)
@@ -97,7 +97,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(quality), 2)
         self.assertIn("253–281 W", " ".join(s["description"] for s in quality))
         planned, target = plan["goal_plan"]["week_load_planned"], plan["goal_plan"]["week_load_target"]
-        self.assertLess(abs(planned - target) / target, 0.25)
+        self.assertLess(abs(planned - target) / target, 0.3)
+        self.assertLessEqual(planned, target * 1.1)
         weekdays = {date.fromisoformat(s["date"]).weekday() for s in sessions}
         self.assertTrue(weekdays <= set(gp.DEFAULT_DAYS))
         self.assertEqual(plan["phases"][0]["name"], "Construcción")
@@ -180,6 +181,27 @@ class ReviewFixesTests(unittest.TestCase):
         self.assertNotIn("sweet spot alto", text)
         self.assertNotIn("tempo (zona 3) dentro de zona 2", text)
         self.assertEqual(plan["goal_plan"]["tsb"], 5.4)
+
+
+class SecondReviewTests(unittest.TestCase):
+    def test_long_ride_progresses_in_steps(self):
+        macro = gp.macro_plan(GOALS, TODAY, 443, sport="bike")
+        self.assertEqual([w["long_cap_min"] for w in macro[:3]], [180, 195, 210])
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        long = [s for s in plan["sessions"] if s["session_type"] == "long"][0]
+        self.assertLessEqual(long["duration_min"], 180)
+
+    def test_race_week_target_covers_the_race(self):
+        macro = gp.macro_plan(GOALS, TODAY, 443, sport="bike")
+        race_weeks = [w for w in macro if w["phase"] == "race"]
+        self.assertTrue(all(w["target_load"] >= gp.RACE_LOAD["bike"] + 80 for w in race_weeks))
+
+    def test_secondary_sessions_configurable(self):
+        availability = gp.Availability.from_payload({"days": [0, 1, 2, 3, 5, 6], "secondary_sessions": 3})
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), availability=availability, ftp=281)
+        self.assertGreaterEqual([s["sport"] for s in plan["sessions"]].count("running"), 2)
+        with self.assertRaises(gp.PlanInputError):
+            gp.Availability.from_payload({"secondary_sessions": 9})
 
 
 class AdjustmentTests(unittest.TestCase):

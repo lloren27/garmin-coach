@@ -56,8 +56,8 @@ class Availability:
         if not isinstance(strength, int) or not 0 <= strength <= 3:
             raise PlanInputError("strength_sessions must be 0 to 3")
         secondary = payload.get("secondary_sessions", 1)
-        if not isinstance(secondary, int) or not 0 <= secondary <= 2:
-            raise PlanInputError("secondary_sessions must be 0 to 2")
+        if not isinstance(secondary, int) or not 0 <= secondary <= 4:
+            raise PlanInputError("secondary_sessions must be 0 to 4")
         return cls(tuple(sorted(set(days))), hours, long_day, strength, secondary)
 
 
@@ -154,7 +154,8 @@ def main_sport(goals: list[dict[str, Any]]) -> str:
 def phase_for(weeks_out: int, horizon_weeks: int, *, short_taper: bool = False) -> str:
     if weeks_out <= 0:
         return "race"
-    taper = 2 if horizon_weeks >= 12 and not short_taper else 1
+    # Before the first of two close A races only the race week is lighter (keep fitness for the second).
+    taper = 0 if short_taper else 2 if horizon_weeks >= 12 else 1
     if weeks_out <= taper:
         return "taper"
     if weeks_out <= taper + 4:
@@ -167,8 +168,14 @@ def phase_for(weeks_out: int, horizon_weeks: int, *, short_taper: bool = False) 
 CLOSE_RACES_WEEKS = 5
 
 
+RACE_MINUTES = {"bike": 240, "run": 210, "mixed": 210}
+RACE_LOAD = {"bike": 256, "run": 230, "mixed": 230}  # A race at IF ~0.8 for RACE_MINUTES
+LONG_START_MIN = {"bike": 180, "run": 90, "mixed": 150}
+LONG_STEP_MIN = {"bike": 15, "run": 10, "mixed": 15}
+
+
 def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_weeks: int = 26,
-               max_load: float | None = None) -> list[dict[str, Any]]:
+               max_load: float | None = None, sport: str = "bike") -> list[dict[str, Any]]:
     """One row per week from this week to the last goal: phase, weekly load target and the goal it serves.
 
     Two A goals at most CLOSE_RACES_WEEKS apart are one double block: a single taper week before the
@@ -226,10 +233,12 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
         if minor and phase not in {"race", "taper"}:
             weekly *= 0.85 if any(g["priority"] == "B" for g in minor) else 0.95
         if phase == "race":
-            weekly = peak * 0.45
+            weekly = max(peak * 0.45, RACE_LOAD.get(sport, 220) + 80)
             previous_race_week = week
+        long_cap = LONG_START_MIN.get(sport, 150) + LONG_STEP_MIN.get(sport, 15) * len(weeks)
         weeks.append({
             "week_start": week.isoformat(), "phase": phase, "label": PHASE_LABELS[phase],
+            "long_cap_min": long_cap,
             "target_load": round(weekly), "goal": target["name"], "goal_date": target["date"].isoformat(),
             "weeks_to_goal": max(weeks_out, 0),
             "events": [{"name": g["name"], "date": g["date"].isoformat(), "priority": g["priority"]} for g in in_week],
@@ -307,17 +316,17 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
         free = [d for d in train_days if d not in quality_days and d != long_day and d not in events]
         strength_days = free[:availability.strength_sessions]
     budget_min = hours * 60 - strength_minutes * len(strength_days)
-    long_cap = LONG_CAP_MIN[kind].get(phase, 120 if kind == "bike" else 90)
+    long_cap = min(LONG_CAP_MIN[kind].get(phase, 120 if kind == "bike" else 90), week.get("long_cap_min") or 10_000)
     long_minutes = round(min(budget_min * 0.4, long_cap))
     quality_minutes = 75 if phase != "taper" else 60
-    secondary_left = 1 if sport != "mixed" and availability.secondary_sessions else 0
+    secondary_left = availability.secondary_sessions if sport != "mixed" else 0
     sessions: list[dict[str, Any]] = []
     for day in days:
         if day in events:
             event = events[day]
             sessions.append(_session(day, primary, "race", event["name"],
                                      f"Carrera objetivo {event['priority']}. Calienta 15–20 min y sal a tu ritmo planificado.",
-                                     180 if event["priority"] == "A" else 120, "race", 0.85))
+                                     RACE_MINUTES.get(sport, 210) if event["priority"] == "A" else 150, "race", 0.8))
             continue
         if day not in train_days:
             continue
@@ -354,8 +363,8 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
                                      power=_power(ftp, spec[2], spec[3]) if primary == "cycling" else None))
             continue
         easy_sport = primary
-        if secondary_left and day not in strength_days and phase not in {"taper"}:
-            easy_sport, secondary_left = secondary, 0
+        if secondary_left and phase not in {"taper"}:
+            easy_sport, secondary_left = secondary, secondary_left - 1
         minutes = 45 if easy_sport != primary else (60 if phase != "recovery" else 45)
         sessions.append(_session(day, easy_sport, "easy",
                                  "Rodaje suave" if easy_sport == "cycling" else "Carrera suave",
@@ -403,9 +412,9 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     levels = [v for v in (signals.ctl, signals.atl) if v is not None]
     start_load = (min(levels) if levels else 30.0) * 7
     max_load = ((signals.ctl or 30.0) + 20) * 7
-    macro = macro_plan(goals, today, start_load, max_load=max_load)
-    level, reasons = readiness(signals, fatigue_reported)
     sport = main_sport(active)
+    macro = macro_plan(goals, today, start_load, max_load=max_load, sport=sport)
+    level, reasons = readiness(signals, fatigue_reported)
     week_start = _week_start(today)
     done = [a for a in done_activities or [] if isinstance(a, dict)]
     trained_today = any(str(a.get("date")) == today.isoformat() for a in done)

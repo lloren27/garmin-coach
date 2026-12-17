@@ -30,7 +30,7 @@ const eventForm = reactive({
 })
 const confirmExport = ref(null)
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, fatigue_reported: false })
+const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 1, fatigue_reported: false })
 const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
@@ -40,6 +40,7 @@ function planRequest() {
   const availability = {
     days: [...planForm.days].sort(), long_day: planForm.days.includes(planForm.long_day) ? planForm.long_day : Math.max(...planForm.days),
     strength_sessions: Number(planForm.strength_sessions),
+    secondary_sessions: Number(planForm.secondary_sessions),
   }
   if (planForm.weekly_hours) availability.weekly_hours = Number(planForm.weekly_hours)
   return { availability, fatigue_reported: planForm.fatigue_reported }
@@ -352,6 +353,10 @@ onMounted(loadGoals)
       <select id="plan-strength" v-model.number="planForm.strength_sessions">
         <option v-for="n in [0, 1, 2, 3]" :key="n" :value="n">{{ n }}</option>
       </select>
+      <label for="plan-secondary">Sesiones de otro deporte</label>
+      <select id="plan-secondary" v-model.number="planForm.secondary_sessions">
+        <option v-for="n in [0, 1, 2, 3, 4]" :key="n" :value="n">{{ n }}</option>
+      </select>
       <label class="goal-check"><input v-model="planForm.fatigue_reported" type="checkbox" /> Hoy estoy cansado</label>
       <button class="secondary-button" type="button" :disabled="busy || planForm.days.length < 2" @click="previewPlan">Ver propuesta</button>
 
@@ -367,6 +372,8 @@ onMounted(loadGoals)
             <span v-for="event in week.events" :key="event.date"> · 🏁 {{ event.name }}</span>
           </li>
         </ol>
+        <p v-if="planPreview.goal_plan.load_done_this_week">Ya llevas {{ planPreview.goal_plan.load_done_this_week }} TSS esta semana<span
+          v-if="planPreview.goal_plan.trained_today">; hoy ya has entrenado</span>, y se descuenta.</p>
         <h3>Próximos 7 días ({{ planPreview.goal_plan.week_load_planned }} de {{ planPreview.goal_plan.week_load_target }} TSS)</h3>
         <ul class="goal-week">
           <li v-for="session in planPreview.sessions" :key="session.sequence">
@@ -391,7 +398,7 @@ onMounted(loadGoals)
       </select>
       <button class="secondary-button" type="button" :disabled="busy" @click="proposeAdjustment(false)">Proponer ajuste</button>
       <div v-if="adjustment" class="goal-plan-preview">
-        <p>{{ adjustment.summary }} Carga de los próximos días: {{ adjustment.load_before }} → {{ adjustment.load_after }} TSS.</p>
+        <p>{{ adjustment.summary }} Las fases hasta tus objetivos no cambian. Carga de los próximos días: {{ adjustment.load_before }} → {{ adjustment.load_after }} TSS.</p>
         <p v-if="!adjustment.removed.length && !adjustment.added.length">No hace falta cambiar nada.</p>
         <ul v-else class="goal-week">
           <li v-for="item in adjustment.removed" :key="'r' + item.date + item.title">

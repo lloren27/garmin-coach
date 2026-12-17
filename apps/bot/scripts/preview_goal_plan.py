@@ -24,23 +24,37 @@ import urllib.request
 from app import goal_planner
 
 
-def fetch_wellness(today: date, days: int = 35) -> dict[str, dict]:
+def _get(path: str, params: dict) -> list:
     key = os.getenv("INTERVALS_ICU_API_KEY", "").strip()
     if not key:
-        return {}
-    query = urllib.parse.urlencode({"oldest": (today - timedelta(days=days)).isoformat(), "newest": today.isoformat()})
+        return []
     token = base64.b64encode(f"API_KEY:{key}".encode()).decode()
-    request = urllib.request.Request(f"https://intervals.icu/api/v1/athlete/0/wellness?{query}",
-                                     headers={"Authorization": f"Basic {token}", "Accept": "application/json"})
+    request = urllib.request.Request(
+        f"https://intervals.icu/api/v1/athlete/0/{path}?{urllib.parse.urlencode(params)}",
+        headers={"Authorization": f"Basic {token}", "Accept": "application/json",
+                 "User-Agent": "garmin-coach/1.0"},  # intervals.icu rejects urllib's default agent
+    )
     with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed https host
-        records = json.load(response)
+        data = json.load(response)
+    return data if isinstance(data, list) else []
+
+
+def fetch_wellness(today: date, days: int = 35) -> dict[str, dict]:
     out = {}
-    for record in records:
+    for record in _get("wellness", {"oldest": (today - timedelta(days=days)).isoformat(), "newest": today.isoformat()}):
         out[str(record.get("id"))[:10]] = {
             "ctl": record.get("ctl"), "atl": record.get("atl"), "hrv": record.get("hrv"),
             "resting_hr": record.get("restingHR"),
         }
     return out
+
+
+def fetch_done_this_week(today: date) -> list[dict]:
+    monday = today - timedelta(days=today.weekday())
+    return [{"date": str(a.get("start_date_local"))[:10], "sport": a.get("type"),
+             "training_load": a.get("icu_training_load")}
+            for a in _get("activities", {"oldest": monday.isoformat(), "newest": today.isoformat()})
+            if str(a.get("source") or "").upper() != "STRAVA"]
 
 
 def parse_goal(text: str, index: int) -> dict:
@@ -58,13 +72,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--today")
     parser.add_argument("--fatigue", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--secondary", type=int, default=1, help="sessions of the other sport per week")
+    parser.add_argument("--ignore-done", action="store_true", help="do not discount this week's activities")
     args = parser.parse_args(argv)
     today = date.fromisoformat(args.today) if args.today else date.today()
     availability = goal_planner.Availability.from_payload(
-        {"days": [int(d) for d in args.days.split(",")], **({"weekly_hours": args.hours} if args.hours else {})})
+        {"days": [int(d) for d in args.days.split(",")], "secondary_sessions": args.secondary,
+         **({"weekly_hours": args.hours} if args.hours else {})})
     plan = goal_planner.build_goal_plan([parse_goal(g, i) for i, g in enumerate(args.goal)], today=today,
                                         wellness_days=fetch_wellness(today), availability=availability,
-                                        ftp=args.ftp, fatigue_reported=args.fatigue)
+                                        ftp=args.ftp, fatigue_reported=args.fatigue,
+                                        done_activities=[] if args.ignore_done else fetch_done_this_week(today))
     if args.json:
         json.dump(plan, sys.stdout, ensure_ascii=False, indent=1)
         return 0
@@ -74,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     for week in info["macro"]:
         events = " ".join(f"[{e['priority']}] {e['name']}" for e in week["events"])
         print(f"  {week['week_start']}  {week['label']:<18} {week['target_load']:>4} TSS  {events}")
+    print(f"Hecho esta semana: {info['load_done_this_week']} TSS · entrenado hoy: {info['trained_today']}")
     print(f"Próximos 7 días: {info['week_load_planned']} de {info['week_load_target']} TSS")
     for session in plan["sessions"]:
         print(f"  {session['date']} {session['sport']:<9} {session['title']:<26} {session['duration_min']:>4} min  "

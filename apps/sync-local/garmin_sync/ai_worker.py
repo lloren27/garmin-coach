@@ -41,8 +41,11 @@ from .coach_v5 import (
     GarminActivityDetailsProvider,
     V5Failure,
     is_lap_question,
+    load_saved_races,
     model_call_from_ollama,
+    races_to_remember,
     run_coach_v5,
+    save_races,
     v5_enabled,
 )
 
@@ -92,6 +95,7 @@ PIPER_NOISE_W_SCALE = os.getenv("PIPER_NOISE_W_SCALE", "0.55")
 PIPER_SENTENCE_SILENCE = os.getenv("PIPER_SENTENCE_SILENCE", "0.25")
 PIPER_VOLUME = os.getenv("PIPER_VOLUME", "1.0")
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
+COACH_RACES_FILE = Path(os.getenv("COACH_RACES_FILE", "~/Library/Application Support/Garmin Coach/races.json")).expanduser()
 VOICE_DIR = Path(os.getenv("GARMIN_COACH_VOICE_DIR", "~/Library/Application Support/Garmin Coach/voice")).expanduser()
 COACH_V5_ENABLED = v5_enabled()
 COACH_V5_BUDGET_SECONDS = max(30.0, min(140.0, float(os.getenv("COACH_V5_BUDGET_SECONDS", "100"))))
@@ -1641,7 +1645,8 @@ def _maybe_run_coach_v5(
     )
     try:
         result = run_coach_v5(
-            question, context, now=created_at, model_call=model_call,
+            question, {**context, "saved_races": load_saved_races(COACH_RACES_FILE)},
+            now=created_at, model_call=model_call,
             power_provider=COACH_V5_DETAILS_PROVIDER if COACH_V5_DETAILS_PROVIDER.enabled else None,
             budget_seconds=budget,
         )
@@ -1653,6 +1658,10 @@ def _maybe_run_coach_v5(
                               "reason": f"UNEXPECTED_{type(exc).__name__}"})
         return None
     _emit_coach_v5_event({"job_id": job_id, "route": "v5", **result.event})
+    try:
+        save_races(COACH_RACES_FILE, races_to_remember(result.structured_output.get("packet") or {}))
+    except OSError:
+        pass  # remembering races is a convenience; never fail the answer for it
     return CoachRunResult(result.answer, result.structured_output, "v5")
 
 

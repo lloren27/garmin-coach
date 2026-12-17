@@ -91,7 +91,7 @@ class LoadAndZonesTest(unittest.TestCase):
 
     def test_zones_and_tsb(self):
         zones = power_zones(300)
-        self.assertEqual(zones[1], {"zone": "Z2 resistencia", "from_w": 168, "to_w": 225})
+        self.assertEqual(zones[1], {"zone": "Z2 resistencia", "from_w": 166, "to_w": 225})
         self.assertIn("fatiga", tsb_meaning(-4) or "")
 
 
@@ -122,6 +122,65 @@ class HistoryTest(unittest.TestCase):
 
     def test_wellness_question_does_not_need_a_week(self):
         self.assertEqual(format_problems("¿Cómo he dormido durante los últimos siete días?", "Duerme más."), [])
+
+
+class EvalSevenFixesTest(unittest.TestCase):
+    def test_ratio_ignores_sports_without_load(self):
+        acts = []
+        for offset in range(28):
+            day = (TODAY - timedelta(days=offset)).isoformat()
+            acts.append({"local_date": day, "sport": "running", "duration_s": 2400})
+            if offset % 3 == 0:
+                acts.append({"local_date": day, "sport": "cycling", "duration_s": 3600,
+                             "training_load": 200 if offset < 7 else 80})
+        load = load_summary(acts, TODAY)
+        self.assertEqual(load["sports_without_load"], ["running"])
+        self.assertGreater(load["acute_chronic_ratio"], 1.5)
+
+    def test_zones_are_contiguous(self):
+        zones = power_zones(329)
+        for before, after in zip(zones, zones[1:]):
+            self.assertEqual(after["from_w"], before["to_w"] + 1)
+
+    def test_fallback_by_kind(self):
+        from garmin_sync.coach_v5 import fallback_answer
+        now = datetime(2026, 12, 17, 11, 0, tzinfo=MADRID)
+        question = "Si esta semana solo pudiera entrenar cuatro días, ¿cómo los distribuirías? No modifiques mi plan."
+        text = fallback_answer(question, build_packet(question, _context(), now=now))
+        self.assertIn("Con 4 días", text)
+        self.assertIn("No cambio tu plan guardado", text)
+        question = "¿Puedes calcular mi FTP actual y mis zonas de entrenamiento?"
+        text = fallback_answer(question, build_packet(question, _context(), now=now))
+        self.assertIn("300 W", text)
+        self.assertIn("Z2 resistencia: 166-225 W", text)
+
+    def test_wellness_template_when_little_data(self):
+        from garmin_sync.coach_v5 import needs_wellness_template, wellness_answer
+        now = datetime(2026, 12, 17, 11, 0, tzinfo=MADRID)
+        question = "¿Cómo he dormido durante los últimos siete días comparado con las últimas cuatro semanas?"
+        packet = build_packet(question, _context(), now=now)
+        self.assertTrue(needs_wellness_template(packet, question))
+        self.assertIn("días de datos de bienestar", wellness_answer(packet, question))
+
+    def test_claims_without_numbers(self):
+        packet = {"assessment": {"week_load": "below_usual"}, "recovery": {"overall": "not_assessable"},
+                  "question_scope": {"kind": "activity"}}
+        self.assertTrue(unsupported_claims("La carga semanal es mucho más alta que tu promedio.", packet))
+        self.assertTrue(unsupported_claims("Tu pulso en reposo está dentro de tu rango habitual.", packet))
+        self.assertTrue(unsupported_claims("El ritmo fue estable sin caída de rendimiento.", packet))
+        self.assertTrue(unsupported_claims("Mantuviste 120 vatios por latido.", packet))
+        self.assertTrue(unsupported_claims("El atleta reporta cansancio.", packet))
+
+    def test_races_are_remembered(self):
+        from garmin_sync.coach_v5 import races_to_remember
+        now = datetime(2026, 12, 17, 11, 0, tzinfo=MADRID)
+        first = build_packet("Tengo la Castellón Gravel Race el 21 de febrero de 2027. ¿Qué priorizo?", _context(), now=now)
+        saved = races_to_remember(first)
+        context = {**_context(), "saved_races": saved}
+        second = build_packet("El 14 de marzo de 2027 tengo la Millars UCI Gran Fondo. ¿Cómo preparo ambas carreras?",
+                              context, now=now)
+        names = [r["name"] for r in second["athlete"]["races"] if r["status"] == "upcoming"]
+        self.assertEqual(len(names), 2)
 
 
 if __name__ == "__main__":

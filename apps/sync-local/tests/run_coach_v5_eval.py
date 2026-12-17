@@ -29,6 +29,7 @@ from garmin_sync.coach_v5 import (  # noqa: E402
     build_messages,
     build_packet,
     model_call_from_ollama,
+    races_to_remember,
     run_coach_v5,
 )
 
@@ -69,6 +70,7 @@ def main() -> int:
 
     model_call = model_call_from_ollama(ollama_generate, num_ctx=COACH_V5_NUM_CTX, num_predict=COACH_V5_NUM_PREDICT)
     results = []
+    remembered: list[dict] = []  # races named in earlier questions, as the worker keeps them between jobs
     for item in questions:
         asked_at = datetime.fromisoformat(item["asked_at"])
         started = time.monotonic()
@@ -79,8 +81,11 @@ def main() -> int:
                 record["packet"] = packet
                 record["prompt_chars"] = sum(len(m["content"]) for m in build_messages(item["question"], packet))
             else:
-                result = run_coach_v5(item["question"], context, now=asked_at, model_call=model_call,
-                                      power_provider=provider, budget_seconds=args.budget)
+                result = run_coach_v5(item["question"], {**context, "saved_races": remembered}, now=asked_at,
+                                      model_call=model_call, power_provider=provider, budget_seconds=args.budget)
+                for race in races_to_remember(result.structured_output.get("packet") or {}):
+                    if all(r["date"] != race["date"] for r in remembered):
+                        remembered.append(race)
                 record.update(status="answered", answer=result.answer,
                               confidence=result.structured_output.get("confidence"),
                               missing_data=result.structured_output.get("missing_data"), event=result.event,

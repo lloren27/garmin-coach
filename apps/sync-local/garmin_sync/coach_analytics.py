@@ -368,12 +368,18 @@ def load_summary(activities: list[dict[str, Any]], day: date,
                 bucket["missing_load_7d"] += 1
     result: dict[str, Any] = {"window_end": day.isoformat(), "by_sport": {}}
     total_7d = total_28d = 0.0
-    sessions_7d = sum(int(bucket["sessions_7d"]) for bucket in per_sport.values())
-    missing_7d = sum(int(bucket["missing_load_7d"]) for bucket in per_sport.values())
+    # Sports that never carry a training load (often running or strength from some sources) are left out of the ratio.
+    loaded = {sport: bucket for sport, bucket in per_sport.items() if bucket["load_28d"] > 0}
+    sessions_7d = sum(int(bucket["sessions_7d"]) for bucket in loaded.values())
+    missing_7d = sum(int(bucket["missing_load_7d"]) for bucket in loaded.values())
+    without_load = sorted(sport for sport in per_sport if sport not in loaded)
+    if without_load:
+        result["sports_without_load"] = without_load
     for sport, bucket in sorted(per_sport.items()):
         weekly_avg = bucket["load_28d"] / 4
-        total_7d += bucket["load_7d"]
-        total_28d += bucket["load_28d"]
+        if sport in loaded:
+            total_7d += bucket["load_7d"]
+            total_28d += bucket["load_28d"]
         result["by_sport"][sport] = {
             "sessions_7d": int(bucket["sessions_7d"]),
             "minutes_7d": _round(bucket["minutes_7d"], 0),
@@ -382,8 +388,8 @@ def load_summary(activities: list[dict[str, Any]], day: date,
         }
     if sessions_7d and missing_7d * 2 >= sessions_7d:
         # Most recent sessions came without a training load (e.g. Strava or MyWhoosh): a ratio would be fake.
-        result["load_note"] = (f"{missing_7d} de {sessions_7d} sesiones de los últimos 7 días no traen carga; "
-                               "no se calcula el ratio agudo/crónico.")
+        result["load_note"] = (f"{missing_7d} de {sessions_7d} sesiones con carga habitual de los últimos 7 días "
+                               "llegaron sin carga; no se calcula el ratio agudo/crónico.")
     elif total_28d:
         ratio = total_7d / (total_28d / 4)
         result["acute_chronic_ratio"] = _round(ratio, 2)
@@ -533,7 +539,7 @@ def history_summary(activities: list[dict[str, Any]], today: date, window_days: 
     changes = {}
     for name, now_bucket in result["totals"].items():
         before = result["previous_totals"].get(name) or {}
-        changes[name] = {key: _pct(now_bucket.get(key), before.get(key)) for key in ("hours", "km", "sessions")}
+        changes[name] = {key: _pct(now_bucket.get(key), before.get(key)) for key in ("hours", "km", "sessions", "load")}
     result["change_pct_vs_previous"] = changes
 
     # Weekly load (Monday to Sunday).
@@ -553,15 +559,20 @@ def history_summary(activities: list[dict[str, Any]], today: date, window_days: 
                                            "training_load": _round(_number(a.get("training_load")), 0)}
                                           for a in top]})
     result["weekly_load"] = weekly
-    if weekly:
+    if any(w["load"] for w in weekly):
         result["peak_week"] = max(weekly, key=lambda w: w["load"] or 0)
+        no_load = sorted(name for name, bucket in result["totals"].items()
+                         if bucket["sessions"] and bucket["sessions_without_load"] == bucket["sessions"])
+        if no_load:
+            result["load_counts_only"] = sorted(set(result["totals"]) - set(no_load))
 
     # Efficiency trend per sport: first half of the window against the second half.
     middle = start + timedelta(days=window_days // 2)
     trends = {}
-    for name in sorted({str(a.get("sport")) for a in current}):
+    everyone = [a for a in activities if _in_window(a, start, today)]
+    for name in sorted({str(a.get("sport")) for a in everyone}):
         early, late, metric = [], [], None
-        for activity in current:
+        for activity in everyone:
             if activity.get("sport") != name:
                 continue
             found = _efficiency(activity)
@@ -571,7 +582,8 @@ def history_summary(activities: list[dict[str, Any]], today: date, window_days: 
             (early if activity_day(activity) < middle else late).append(found[1])
         if metric and len(early) >= 2 and len(late) >= 2:
             first, second = _median(early), _median(late)
-            trends[name] = {"metric": metric, "first_half_median": _round(first, 2),
+            trends[name] = {"metric": metric, "compares": f"primera mitad frente a segunda mitad de los {window_days} días",
+                            "first_half_median": _round(first, 2),
                             "second_half_median": _round(second, 2), "sessions": [len(early), len(late)],
                             "change_pct": _pct(second, first),
                             "direction": "improved" if second > first * 1.02 else
@@ -609,7 +621,8 @@ def history_summary(activities: list[dict[str, Any]], today: date, window_days: 
 
 def wellness_trend(series: dict[date, dict[str, float]], today: date) -> dict[str, Any]:
     """Last 7 days against the previous 28 days, for each wellness metric."""
-    out: dict[str, Any] = {}
+    days = sorted(d for d in series if d <= today)
+    out: dict[str, Any] = {"days_with_data": len(days), "first_day": days[0].isoformat() if days else None}
     for metric in _FAVOURABLE:
         last = [v[metric] for d, v in series.items() if today - timedelta(days=6) <= d <= today and metric in v]
         before = [v[metric] for d, v in series.items()

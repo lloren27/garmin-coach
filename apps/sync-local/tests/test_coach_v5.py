@@ -405,6 +405,13 @@ class EvalFiveFixesTest(unittest.TestCase):
                                             self._packet(), ""), [])
         self.assertEqual(ungrounded_numbers("Hiciste 87 vatios.", self._packet(), ""), ["87"])
 
+    def test_easy_days_in_recommendation_do_not_contradict_hard_session(self):
+        packet = self._packet()
+        packet["assessment"]["session_cost"] = "high"
+        text = "Fue una sesión exigente. Recomendación: Martes: bici muy suave 45 min."
+        self.assertEqual(unsupported_claims(text, packet), [])
+        self.assertTrue(unsupported_claims("Fue una sesión muy suave. Recomendación: descansa.", packet))
+
     def test_effort_score_follows_session_cost(self):
         from garmin_sync.coach_v5 import assessment_labels
         labels = assessment_labels({"session_intensity": "moderate",

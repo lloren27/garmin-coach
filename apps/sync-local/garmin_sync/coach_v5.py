@@ -395,7 +395,10 @@ def build_messages(question: str, packet: dict[str, Any]) -> list[dict[str, str]
     if re.search(r"\b(?:0 ?(?:-|a) ?10|del 0 al 10|de 0 a 10)\b", normalized):
         reminders.append("Las notas de 0 a 10 son de rendimiento: no uses effort_score_1_5 para ellas.")
     if re.search(r"\bpuntos? fuertes?|a mejorar|debilidad", normalized):
-        reminders.append("Incluye puntos fuertes y puntos a mejorar, cada uno con su cifra.")
+        count = re.search(r"\b(tres|3|dos|2|cuatro|4)\b[^.?]{0,40}puntos? fuertes?", normalized)
+        how_many = f" Da exactamente {count.group(1)} de cada." if count else ""
+        reminders.append("Incluye puntos fuertes y puntos a mejorar, cada uno con su cifra." + how_many)
+    reminders.append("No compares con niveles «esperados» ni con otros deportistas: solo con sus propias sesiones del paquete.")
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "PREGUNTA:\n" + question.strip() + "\n\nPAQUETE:\n"
@@ -480,12 +483,14 @@ def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
         problems.append("las sesiones similares son del propio atleta, no de compañeros")
     assessment = packet.get("assessment") or {}
     cost = assessment.get("session_cost")
+    # Easy sessions suggested for the coming days describe the plan, not the session just done.
+    described = re.split(r"\b(?:recomendacion|semana propuesta)\s*:", normalized)[0]
     if cost in {"low", "moderate"} and re.search(
             r"\b(?:coste (?:fisiologico )?(?:muy )?alto|muy (?:dura|exigente|intensa)|sesion (?:muy )?exigente)\b",
             normalized):
         problems.append(f"session_cost es {cost}: no la describas como alta o muy exigente")
     if cost in {"high", "very_high"} and re.search(r"\b(?:muy (?:facil|suave|ligera)|coste (?:fisiologico )?bajo)\b",
-                                                   normalized):
+                                                   described):
         problems.append(f"session_cost es {cost}: no la describas como suave")
     if assessment.get("recommended_focus") == "continue_normal_training" and re.search(
             r"\bdescanso total\b", normalized):

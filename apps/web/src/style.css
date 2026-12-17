@@ -284,3 +284,7 @@ a{color:inherit}
 .goal-macro li[data-phase="recovery"],.goal-macro li[data-phase="taper"]{color:#9fb7bc}
 .goal-course-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .goal-course-row input[type=number]{width:90px}
+.goal-form>p.goal-meta,.goal-form>p[role=status],.goal-settings{grid-column:1/-1;margin:0}
+.goal-settings summary{cursor:pointer;color:#9fd8d0;padding:4px 0}
+.goal-settings-grid{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:8px 14px;align-items:center;margin-top:10px}
+.goal-add{justify-self:start}

@@ -30,6 +30,9 @@ test('lists goals and searches events', async () => {
   await flushPromises()
   expect(wrapper.text()).toContain('Castellón Gravel Race')
   expect(wrapper.text()).toContain('Largo')
+  expect(wrapper.find('#goal-q').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('¿Cambia algo esta semana?')
+  await wrapper.findAll('button').find((b) => b.text() === 'Añadir objetivo').trigger('click')
   await wrapper.find('#goal-q').setValue('castellon')
   await wrapper.find('form.goal-search').trigger('submit')
   await flushPromises()
@@ -139,9 +142,9 @@ test('previews a goal plan and saves it only after confirmation', async () => {
   const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
   await flushPromises()
   await wrapper.find('#plan-hours').setValue('8')
-  await wrapper.findAll('button').find((b) => b.text() === 'Ver propuesta').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text() === 'Crear mi plan').trigger('click')
   await flushPromises()
-  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, secondary_sessions: 1, weekly_hours: 8 }, fatigue_reported: false })
+  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, secondary_sessions: 3, weekly_hours: 8 }, fatigue_reported: false })
   expect(wrapper.text()).toContain('Umbral')
   expect(wrapper.text()).toContain('🏁 Castellón Gravel Race')
   await wrapper.findAll('button').find((b) => b.text() === 'Usar este plan').trigger('click')
@@ -150,6 +153,8 @@ test('previews a goal plan and saves it only after confirmation', async () => {
   await flushPromises()
   expect(calls.at(-1)[1].confirm).toBe(true)
   expect(wrapper.text()).toContain('Plan guardado como tu plan activo')
+  expect(wrapper.find('a[href="/plan"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('¿Cambia algo esta semana?')
   wrapper.unmount()
 })
 
@@ -157,6 +162,7 @@ test('adjustment is proposed first and applied only after confirmation', async (
   const bodies = []
   router({
     'GET /api/web/goals': response(200, { goals: [goal] }),
+    'GET /api/web/training-plan': response(200, { plan: { id: 'p1', end_date: '2999-01-01' } }),
     'POST /api/web/goals/plan/adjust': (_u, init) => {
       const body = JSON.parse(init.body)
       bodies.push(body)

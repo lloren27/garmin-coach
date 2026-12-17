@@ -259,3 +259,20 @@ a{color:inherit}
 .training-edit-links{list-style:none;padding:0;display:grid;gap:8px}
 .training-edit-links li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 @media(max-width:600px){.training-component-controls{align-items:stretch;flex-direction:column}.training-component-controls select{width:100%}.training-session-heading{align-items:flex-start;flex-wrap:wrap}}
+.goals-view{display:grid;gap:18px}
+.goal-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.goal-card{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;border:1px solid #2c434d;border-radius:12px;padding:14px 16px;background:#13252e}
+.goal-main{display:flex;gap:12px;align-items:flex-start}
+.goal-priority{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:8px;font-weight:800;background:#75ded0;color:#102129}
+.goal-priority[data-priority="B"]{background:#e8c36a}
+.goal-priority[data-priority="C"]{background:#9fb3bb}
+.goal-meta{color:#9fb7bc;font-size:.85rem;margin-top:3px}
+.goal-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.goal-search,.goal-form{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:8px 14px;align-items:center;border:1px solid #2c434d;border-radius:12px;padding:16px;background:#10212a}
+.goal-search button,.goal-form h2,.goal-form .primary-button,.goal-form .text-button,.goal-duplicates,.goal-check{grid-column:1/-1}
+.goal-form h2{margin:0 0 4px;font-size:1.05rem}
+.goal-search input,.goal-search select,.goal-form input,.goal-form select{background:#0c1a21;border:1px solid #33505a;color:#e5f1f2;border-radius:8px;padding:9px 10px}
+.goal-check{display:flex;gap:8px;align-items:center;color:#c4d8db}
+.goal-duplicates{border:1px solid #e8c36a;border-radius:10px;padding:10px 14px}
+.goal-results a{color:#6de0d1;font-size:.85rem}
+@media (max-width:640px){.goal-search,.goal-form{grid-template-columns:1fr}}

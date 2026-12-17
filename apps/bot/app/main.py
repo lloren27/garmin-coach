@@ -252,12 +252,14 @@ async def create_web_session(request: Request, response: Response, payload: dict
         secure=True, httponly=True, samesite="lax", path="/",
     )
     return {**{key: account[key] for key in ("account_id", "owner_id", "email", "csrf_token")},
-            "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
+            "wellness_enabled": getattr(settings, "web_wellness_enabled", False),
+            "goals_enabled": getattr(settings, "goals_enabled", False)}
 
 
 @app.get("/api/web/me")
 async def web_me(account: dict = Depends(require_web_account)) -> dict:
-    return {**account, "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
+    return {**account, "wellness_enabled": getattr(settings, "web_wellness_enabled", False),
+            "goals_enabled": getattr(settings, "goals_enabled", False)}
 
 
 @app.delete("/api/web/session", status_code=204)

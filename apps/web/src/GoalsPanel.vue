@@ -1,0 +1,362 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+
+const props = defineProps({ account: { type: Object, default: () => ({}) } })
+const emit = defineEmits(['unauthorized'])
+
+const SPORTS = {
+  running: 'Carrera', trail: 'Trail', cycling: 'Ciclismo', gravel: 'Gravel', mtb: 'BTT',
+  triathlon: 'Triatlón', duathlon: 'Duatlón', swimming: 'Natación', hyrox: 'Hyrox', other: 'Otro',
+}
+const EXPORT_LABELS = {
+  none: '', pending: 'Pendiente de añadir a intervals.icu', exported: 'En tu calendario de intervals.icu',
+  failed: 'No se pudo añadir a intervals.icu',
+}
+
+const goals = ref([])
+const loading = ref(true)
+const error = ref('')
+const notice = ref('')
+const busy = ref(false)
+const search = reactive({ q: '', sport: '', from: '' })
+const results = ref(null)
+const choosing = ref(null)
+const goalForm = reactive({ priority: 'A', course_name: '', target_kind: 'finish', target_value: '' })
+const creating = ref(false)
+const duplicates = ref([])
+const eventForm = reactive({
+  name: '', sport: 'running', start_date: '', city: '', country: 'ES', website: '',
+  course_name: '', distance_km: '', elevation_m: '', visibility: 'public',
+})
+const confirmExport = ref(null)
+
+async function api(url, options = {}) {
+  const init = { credentials: 'same-origin', ...options }
+  if (options.body) {
+    init.headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': props.account.csrf_token || '' }
+  }
+  const response = await fetch(url, init)
+  if (response.status === 401) {
+    emit('unauthorized')
+    throw Object.assign(new Error('Sesión caducada'), { status: 401 })
+  }
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = typeof body.detail === 'string' ? body.detail : ''
+    throw Object.assign(new Error(friendlyError(detail)), { status: response.status, detail })
+  }
+  return body
+}
+
+function friendlyError(detail) {
+  const known = {
+    'this event is already an active goal': 'Ese evento ya es uno de tus objetivos.',
+    'name is too short': 'El nombre es demasiado corto.',
+    'start_date is required': 'Indica la fecha del evento.',
+    'start_date must be within the last year or the next three': 'La fecha debe estar entre el año pasado y los próximos tres.',
+    'website must start with http:// or https://': 'La web debe empezar por http:// o https://.',
+    'time target must be H:MM or H:MM:SS': 'Escribe el tiempo como H:MM o H:MM:SS.',
+  }
+  return known[detail] || (detail ? `No se pudo guardar: ${detail}` : 'No se pudo completar la acción.')
+}
+
+function dateLabel(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return 'Sin fecha'
+  return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${value}T12:00:00Z`))
+}
+
+function weeksUntil(value) {
+  const days = Math.round((new Date(`${value}T12:00:00Z`) - Date.now()) / 86400000)
+  if (days < 0) return 'ya pasó'
+  if (days < 7) return `en ${days} día${days === 1 ? '' : 's'}`
+  const weeks = Math.floor(days / 7)
+  return `en ${weeks} semana${weeks === 1 ? '' : 's'}`
+}
+
+function sportsLabel(sports) {
+  return (sports || []).map((sport) => SPORTS[sport] || sport).join(' · ')
+}
+
+function placeLabel(event) {
+  return [event.city, event.region, event.country].filter(Boolean).join(', ')
+}
+
+function targetLabel(target) {
+  if (!target || target.kind === 'finish') return 'Terminar'
+  if (target.kind === 'time') return `Tiempo ${target.value}`
+  if (target.kind === 'position') return `Puesto ${target.value}`
+  if (target.kind === 'power') return `${target.value} W`
+  return target.value
+}
+
+async function loadGoals() {
+  loading.value = true
+  error.value = ''
+  try {
+    goals.value = (await api('/api/web/goals')).goals
+  } catch (cause) {
+    if (cause.status !== 401) error.value = 'No se pudieron cargar tus objetivos.'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function runSearch() {
+  busy.value = true
+  notice.value = ''
+  error.value = ''
+  choosing.value = null
+  const params = new URLSearchParams()
+  if (search.q.trim()) params.set('q', search.q.trim())
+  if (search.sport) params.set('sport', search.sport)
+  if (search.from) params.set('from', search.from)
+  try {
+    results.value = (await api(`/api/web/events?${params}`)).events
+    if (!results.value.length) {
+      creating.value = true
+      eventForm.name = search.q.trim()
+      if (search.sport) eventForm.sport = search.sport
+    }
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function startGoal(event) {
+  choosing.value = event
+  Object.assign(goalForm, { priority: 'A', course_name: event.courses?.[0]?.name || '', target_kind: 'finish', target_value: '' })
+}
+
+async function saveGoal() {
+  busy.value = true
+  error.value = ''
+  const target = goalForm.target_kind === 'finish'
+    ? { kind: 'finish' }
+    : { kind: goalForm.target_kind, value: goalForm.target_value.trim() }
+  try {
+    const goal = await api('/api/web/goals', {
+      method: 'POST',
+      body: JSON.stringify({
+        event_id: choosing.value.id, priority: goalForm.priority,
+        course_name: goalForm.course_name || null, target,
+      }),
+    })
+    choosing.value = null
+    results.value = null
+    creating.value = false
+    await loadGoals()
+    notice.value = `«${goal.event.name}» añadido a tus objetivos.`
+    confirmExport.value = goal.id
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function eventPayload() {
+  const course = eventForm.course_name.trim()
+    ? [{
+        name: eventForm.course_name.trim(),
+        ...(eventForm.distance_km ? { distance_km: Number(eventForm.distance_km) } : {}),
+        ...(eventForm.elevation_m ? { elevation_m: Number(eventForm.elevation_m) } : {}),
+      }]
+    : []
+  return {
+    name: eventForm.name.trim(), sports: [eventForm.sport], start_date: eventForm.start_date,
+    city: eventForm.city.trim() || null, country: eventForm.country.trim() || null,
+    website: eventForm.website.trim() || null, courses: course, visibility: eventForm.visibility,
+  }
+}
+
+async function createEvent(force = false) {
+  busy.value = true
+  error.value = ''
+  try {
+    const body = await api(`/api/web/events${force ? '?force=true' : ''}`, {
+      method: 'POST', body: JSON.stringify(eventPayload()),
+    })
+    if (!body.created) {
+      duplicates.value = body.duplicates
+      return
+    }
+    duplicates.value = []
+    creating.value = false
+    startGoal(body.event)
+    results.value = [body.event]
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function updateGoal(goal, changes, message) {
+  busy.value = true
+  error.value = ''
+  try {
+    await api(`/api/web/goals/${goal.id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+    await loadGoals()
+    notice.value = message
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+    confirmExport.value = null
+  }
+}
+
+onMounted(loadGoals)
+</script>
+
+<template>
+  <section class="goals-view" :aria-busy="busy || loading">
+    <div class="page-heading">
+      <div>
+        <div class="eyebrow">HACIA DÓNDE VAS</div>
+        <h1 tabindex="-1">Objetivos</h1>
+        <p class="intro-copy">Busca tus carreras y eventos, o créalos si no aparecen. El coach planifica a partir de ellos.</p>
+      </div>
+    </div>
+
+    <p v-if="error" class="training-plan-message" role="alert">{{ error }}</p>
+    <p v-if="notice" class="training-plan-message" role="status">{{ notice }}</p>
+
+    <div v-if="loading" class="loading-panel" role="status">Cargando tus objetivos…</div>
+    <ul v-else-if="goals.length" class="goal-list">
+      <li v-for="goal in goals" :key="goal.id" class="goal-card">
+        <div class="goal-main">
+          <span class="goal-priority" :data-priority="goal.priority">{{ goal.priority }}</span>
+          <div>
+            <strong>{{ goal.event.name }}</strong>
+            <div class="goal-meta">
+              {{ dateLabel(goal.event.start_date) }} · {{ weeksUntil(goal.event.start_date) }}
+              · {{ sportsLabel(goal.event.sports) }}<span v-if="goal.course_name"> · {{ goal.course_name }}</span>
+              · {{ targetLabel(goal.target) }}
+            </div>
+            <div v-if="EXPORT_LABELS[goal.intervals_export]" class="goal-meta">{{ EXPORT_LABELS[goal.intervals_export] }}</div>
+          </div>
+        </div>
+        <div class="goal-actions">
+          <template v-if="confirmExport === goal.id">
+            <span>¿Añadir a tu calendario de intervals.icu como RACE_{{ goal.priority }}?</span>
+            <button class="secondary-button" type="button" :disabled="busy"
+              @click="updateGoal(goal, { export_to_intervals: true }, 'Se añadirá a intervals.icu en la próxima sincronización.')">Sí, añadir</button>
+            <button class="text-button" type="button" @click="confirmExport = null">No</button>
+          </template>
+          <template v-else>
+            <button v-if="goal.intervals_export === 'none' || goal.intervals_export === 'failed'" class="text-button"
+              type="button" @click="confirmExport = goal.id">Añadir a intervals.icu</button>
+            <button class="text-button" type="button" :disabled="busy"
+              @click="updateGoal(goal, { status: 'done' }, 'Objetivo marcado como hecho.')">Hecho</button>
+            <button class="text-button" type="button" :disabled="busy"
+              @click="updateGoal(goal, { status: 'cancelled' }, 'Objetivo quitado.')">Quitar</button>
+          </template>
+        </div>
+      </li>
+    </ul>
+    <p v-else class="training-plan-empty">Aún no tienes objetivos. Busca tu próxima carrera.</p>
+
+    <form class="goal-search" role="search" @submit.prevent="runSearch">
+      <label for="goal-q">Buscar carrera o evento</label>
+      <input id="goal-q" v-model="search.q" type="search" maxlength="120" placeholder="Ej.: Castellón gravel" />
+      <label for="goal-sport">Deporte</label>
+      <select id="goal-sport" v-model="search.sport">
+        <option value="">Todos</option>
+        <option v-for="(label, key) in SPORTS" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <label for="goal-from">Desde</label>
+      <input id="goal-from" v-model="search.from" type="date" />
+      <button class="secondary-button" type="submit" :disabled="busy">Buscar</button>
+    </form>
+
+    <div v-if="results" class="goal-results">
+      <p v-if="!results.length">No hemos encontrado ningún evento. Puedes crearlo.</p>
+      <ul v-else class="goal-list">
+        <li v-for="event in results" :key="event.id" class="goal-card">
+          <div>
+            <strong>{{ event.name }}</strong>
+            <div class="goal-meta">{{ dateLabel(event.start_date) }} · {{ sportsLabel(event.sports) }}
+              <span v-if="placeLabel(event)"> · {{ placeLabel(event) }}</span></div>
+            <a v-if="event.website" :href="event.website" target="_blank" rel="noopener noreferrer">Web del evento</a>
+          </div>
+          <button class="secondary-button" type="button" @click="startGoal(event)">Elegir como objetivo</button>
+        </li>
+      </ul>
+      <button v-if="!creating" class="text-button" type="button" @click="creating = true; eventForm.name = search.q">
+        ¿No aparece? Crear evento</button>
+    </div>
+
+    <form v-if="choosing" class="goal-form" @submit.prevent="saveGoal">
+      <h2>Objetivo: {{ choosing.name }}</h2>
+      <label for="goal-priority">Prioridad</label>
+      <select id="goal-priority" v-model="goalForm.priority">
+        <option value="A">A · Carrera principal</option>
+        <option value="B">B · Importante</option>
+        <option value="C">C · Preparación</option>
+      </select>
+      <template v-if="choosing.courses?.length">
+        <label for="goal-course">Recorrido</label>
+        <select id="goal-course" v-model="goalForm.course_name">
+          <option v-for="course in choosing.courses" :key="course.name" :value="course.name">
+            {{ course.name }}<template v-if="course.distance_km"> · {{ course.distance_km }} km</template>
+          </option>
+        </select>
+      </template>
+      <label for="goal-target">Meta</label>
+      <select id="goal-target" v-model="goalForm.target_kind">
+        <option value="finish">Terminar</option>
+        <option value="time">Tiempo</option>
+        <option value="position">Puesto</option>
+        <option value="power">Potencia media (W)</option>
+        <option value="other">Otra</option>
+      </select>
+      <input v-if="goalForm.target_kind !== 'finish'" v-model="goalForm.target_value" aria-label="Valor de la meta"
+        :placeholder="goalForm.target_kind === 'time' ? 'H:MM' : ''" required />
+      <button class="primary-button" type="submit" :disabled="busy">Guardar objetivo</button>
+      <button class="text-button" type="button" @click="choosing = null">Cancelar</button>
+    </form>
+
+    <form v-if="creating && !choosing" class="goal-form" @submit.prevent="createEvent(false)">
+      <h2>Crear evento</h2>
+      <label for="event-name">Nombre</label>
+      <input id="event-name" v-model="eventForm.name" required minlength="3" maxlength="200" />
+      <label for="event-sport">Deporte</label>
+      <select id="event-sport" v-model="eventForm.sport">
+        <option v-for="(label, key) in SPORTS" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <label for="event-date">Fecha</label>
+      <input id="event-date" v-model="eventForm.start_date" type="date" required />
+      <label for="event-city">Ciudad</label>
+      <input id="event-city" v-model="eventForm.city" maxlength="100" />
+      <label for="event-country">País (código)</label>
+      <input id="event-country" v-model="eventForm.country" maxlength="2" />
+      <label for="event-course">Recorrido (opcional)</label>
+      <input id="event-course" v-model="eventForm.course_name" maxlength="80" placeholder="Ej.: Largo" />
+      <label for="event-distance">Distancia (km)</label>
+      <input id="event-distance" v-model="eventForm.distance_km" type="number" min="0.1" step="0.1" />
+      <label for="event-elevation">Desnivel (m)</label>
+      <input id="event-elevation" v-model="eventForm.elevation_m" type="number" min="0" step="1" />
+      <label for="event-web">Web</label>
+      <input id="event-web" v-model="eventForm.website" type="url" maxlength="500" placeholder="https://" />
+      <label class="goal-check"><input v-model="eventForm.visibility" type="checkbox" true-value="private" false-value="public" />
+        Solo para mí (no lo verán otros usuarios)</label>
+
+      <div v-if="duplicates.length" class="goal-duplicates" role="alert">
+        <p>¿Es alguno de estos? Así evitamos duplicados.</p>
+        <ul>
+          <li v-for="event in duplicates" :key="event.id">
+            {{ event.name }} · {{ dateLabel(event.start_date) }}
+            <button class="text-button" type="button" @click="startGoal(event)">Usar este</button>
+          </li>
+        </ul>
+        <button class="text-button" type="button" :disabled="busy" @click="createEvent(true)">No, es otro: crearlo</button>
+      </div>
+      <button v-else class="primary-button" type="submit" :disabled="busy">Crear evento</button>
+      <button class="text-button" type="button" @click="creating = false; duplicates = []">Cancelar</button>
+    </form>
+  </section>
+</template>

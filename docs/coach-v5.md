@@ -104,3 +104,21 @@ suave). Cambios: `assessment` calculado en Python (`session_cost`, `effort_score
 `recommended_focus`) que el modelo solo redacta; el validador rechaza descripciones que lo contradigan y semanas
 pedidas sin 7 días; en análisis de ciclismo se calcula `best_power`; si el modelo falla dos veces, se responde con una
 valoración determinista construida con esas etiquetas.
+
+## Rondas 6-9 (17-12-2026): tipos de pregunta e historial
+
+- 28 preguntas: las 8 reales (`coach_v5_real_questions.json`) y 20 de Carlos (`coach_v5_extended_questions.json`).
+  Ejecutar con `--history-limit 120`.
+- `question_kind` decide el paquete: `activity` (una sesión), `history` (agregados de `history_summary`),
+  `wellness` (`wellness_trend`, 7 frente a 28 días) y `planning` (historial, bienestar, carreras y plan).
+- Se deciden en código: coste de la sesión, carga semanal (solo con los deportes que traen carga, y como cota
+  inferior si faltan cargas), carreras (pasadas o próximas, semanas entre ellas, tiempo frente al objetivo),
+  zonas de FTP, cansancio indicado en la pregunta y respuestas con plantilla para vueltas/mitades sin parciales,
+  FTP y bienestar con menos de 14 días.
+- El validador rechaza también afirmaciones sin cifra que contradicen las etiquetas (carga alta o baja,
+  «rango habitual», «estable», tendencias de bienestar, CTL bajo descrito como sólido, semanas entre carreras).
+- Las carreras citadas en una pregunta se guardan en `COACH_RACES_FILE` para las siguientes.
+- Resultado en 02fba83: 17 correctas, 8 limitadas y 3 incorrectas de 28. Las 3 incorrectas (mitades del maratón,
+  tiempo frente al objetivo y semanas entre carreras) se corrigieron en 16a07d1.
+- Pendiente: `/wellness/history` en el backend (sin él solo hay unos 4 días de bienestar); carreras y objetivos
+  en el perfil (paso 4); lectura de vueltas de Garmin dentro de V5.

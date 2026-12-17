@@ -717,6 +717,31 @@ async def lab_tests_endpoint(payload: dict | None = None, x_sync_secret: str | N
     return {"ok": True, "lab_test": document, "message": format_lab_test(document)}
 
 
+COACH_WELLNESS_DAYS = 60
+
+
+def _effective_wellness_days(owner_id: str | None, limit: int = COACH_WELLNESS_DAYS) -> dict[str, dict]:
+    """Persisted daily wellness (effective view only) for personal baselines."""
+    if not owner_id:
+        return {}
+    try:
+        days = store.load_wellness_history(limit, owner_id)
+    except Exception:
+        logger.exception("Could not load persisted wellness history")
+        return {}
+    return {
+        day: entry["effective"] for day, entry in (days or {}).items()
+        if isinstance(entry, dict) and isinstance(entry.get("effective"), dict)
+    }
+
+
+@app.get("/wellness/history")
+def wellness_history(x_sync_secret: str | None = Header(default=None), limit: int = COACH_WELLNESS_DAYS) -> dict:
+    require_sync_secret(x_sync_secret)
+    owner_id = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    return {"wellness_days": _effective_wellness_days(owner_id, min(max(limit, 1), 120))}
+
+
 @app.get("/ai/jobs/next")
 def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     require_sync_secret(x_sync_secret)
@@ -743,6 +768,7 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     profile = load_profile()
     checkins = load_checkins(5)
     history = load_sync_history(28)
+    wellness_days = _effective_wellness_days(owner_id)
     wattwise = load_wattwise()
     strength_state = load_strength_state()
     sources = {'backend'}
@@ -792,6 +818,7 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
             "profile": profile,
             "checkins": checkins,
             "history": history,
+            "wellness_days": wellness_days,
             "lab_tests": lab_tests,
             "wattwise": wattwise,
             "strength_state": strength_state,

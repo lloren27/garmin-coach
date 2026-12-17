@@ -39,8 +39,13 @@ RESULTS = ROOT / "tests" / "results"
 def live_context() -> dict:
     from garmin_sync.ai_worker import get_json
 
-    return {"sync": get_json("/status").get("sync") or {},
-            "history": get_json("/history?limit=28").get("history") or []}
+    context = {"sync": get_json("/status").get("sync") or {},
+               "history": get_json("/history?limit=28").get("history") or []}
+    try:
+        context["wellness_days"] = get_json("/wellness/history?limit=60").get("wellness_days") or {}
+    except Exception as exc:  # older backend without the endpoint
+        print(f"Sin /wellness/history ({type(exc).__name__}); línea base solo con instantáneas.")
+    return context
 
 
 def main() -> int:

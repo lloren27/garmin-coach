@@ -6,8 +6,10 @@ V3 y V4.1 entienden la pregunta con reglas fijas y responden con plantillas, as�
 (ver el diagnóstico del 17/12/2026). V5 separa los dos trabajos:
 
 1. **Python calcula** todas las cifras (`garmin_sync/coach_analytics.py`).
-2. **El modelo local redacta** la valoración y la recomendación a partir de esas cifras (`garmin_sync/coach_v5.py`).
-3. **Se comprueba** que cada cifra de la respuesta está en el paquete. Si no, se reintenta una vez con la lista
+2. **El modelo local redacta** la valoración en campos separados (respuesta directa, interpretación, puntuación si se
+   pide, conclusión y recomendación) a partir de esas cifras (`garmin_sync/coach_v5.py`).
+3. **Se comprueba** que cada cifra de la respuesta está en el paquete, que no describe parciales que no existen y que
+   no presenta sus propias sesiones como «compañeros». Si no, se reintenta una vez con la lista
    de cifras inventadas; si vuelve a fallar, el worker usa la ruta existente (V3, y V4.1 si está activo).
 
 Solo usa Ollama local (`OLLAMA_MODEL`); no hay coste por consulta. La interfaz del modelo es una función
@@ -57,7 +59,16 @@ Solo lee `/status` y `/history`; no completa trabajos ni modifica nada. Los resu
 
 ## Límites conocidos
 
-- La línea base necesita al menos 7 días de bienestar. El worker recibe 28 instantáneas de sincronización, que
-  pueden cubrir menos días si se sincroniza varias veces al día. Siguiente mejora: leer el bienestar diario persistido.
+- La línea base necesita al menos 7 días de bienestar. El backend añade al contexto del trabajo `wellness_days`
+  (60 días de la tabla `wellness_daily`, solo la vista efectiva); el script de evaluación los lee de
+  `GET /wellness/history`. Esa tabla solo tiene datos desde que se activó su guardado.
 - V5 no lee vueltas; las preguntas de parciales siguen en V4.1.
 - La VFC solo entra si el proveedor la incluye en la vista de bienestar resuelta.
+
+## Primera evaluación real (17/12/2026, `garmin-coach:9b`)
+
+8/8 respondidas en 10–21 s, pero en una sola frase, con dos errores (pulso máximo leído como potencia y un parcial
+inventado a partir del ritmo medio), «compañeros» por sesiones propias y 0 días de línea base (el historial leía mal
+las instantáneas y solo cubría 24 h). Corregido después: salida por campos, notas y validación de parciales y potencia
+máxima, nombres `own_*`, lectura de `payload.wellness` y `wellness_days` persistidos. La mejor potencia de 20 min
+(199 W el 9/12) salió bien con la lectura de detalle de Garmin.

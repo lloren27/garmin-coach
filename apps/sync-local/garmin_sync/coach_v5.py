@@ -59,9 +59,30 @@ class V5Failure(RuntimeError):
 
 
 class V5Answer(BaseModel):
-    answer: str = Field(min_length=20, max_length=ANSWER_MAX_CHARS)
+    direct_answer: str = Field(min_length=10, max_length=500)
+    interpretation: str = Field(min_length=20, max_length=1200)
+    conclusion: str = Field(min_length=10, max_length=500)
+    recommendation: str = Field(min_length=10, max_length=800)
+    score: str = Field(default="", max_length=300)
     confidence: str = Field(pattern="^(alta|media|baja)$")
     missing_data: list[str] = Field(default_factory=list, max_length=6)
+
+    def text(self) -> str:
+        parts = [self.direct_answer.strip(), self.interpretation.strip()]
+        if self.score.strip():
+            parts.append(self.score.strip())
+        parts.append("Conclusión: " + _strip_label(self.conclusion, "conclusion"))
+        parts.append("Recomendación: " + _strip_label(self.recommendation, "recomendacion"))
+        if self.missing_data:
+            parts.append("Faltan datos: " + "; ".join(item.strip() for item in self.missing_data if item.strip()) + ".")
+        return "\n\n".join(part for part in parts if part)[:ANSWER_MAX_CHARS]
+
+
+def _strip_label(value: str, label: str) -> str:
+    text = value.strip()
+    if _normalize(text).startswith(label):
+        text = text[len(label):].lstrip(" :.-")
+    return text[:1].upper() + text[1:] if text else text
 
 
 @dataclass
@@ -191,7 +212,8 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
     activities = _activities(context)
     ftp = _ftp(context)
     wellness_now = _payload(context).get("wellness")
-    series = wellness_series(context.get("history") or [], wellness_now, now.date())
+    series = wellness_series(context.get("history") or [], wellness_now, now.date(),
+                             daily=context.get("wellness_days") or {})
     focus_day = days[-1]
     notes: list[str] = []
 
@@ -222,6 +244,14 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         packet["activities"] = detailed
     if not targets:
         notes.append("No hay actividades registradas en las fechas pedidas.")
+    normalized_question = _normalize(question)
+    if re.search(r"\bpotencia\s+maxima\b", normalized_question) and not wants_power_curve(question):
+        if targets and not any(item.get("max_power") for item in targets):
+            notes.append("La potencia máxima puntual no está en el resumen de esta actividad. "
+                         "max_hr es pulso, no potencia.")
+    if is_lap_question(question):
+        notes.append("El paquete NO contiene parciales ni vueltas: no se puede decir cuál fue el más rápido. "
+                     "El ritmo de la actividad es el ritmo medio, no un parcial.")
 
     if wants_power_curve(question):
         packet["best_power"] = _best_power(targets, power_provider, deadline, notes)
@@ -295,21 +325,33 @@ Reglas:
 Glosario del paquete: avg_hr pulso medio; max_hr pulso máximo; avg_power_w potencia media; max_power_w potencia máxima;
 normalized_power_w potencia normalizada; intensity_factor potencia normalizada / FTP; watts_per_beat vatios por latido
 (eficiencia, más es mejor); metres_per_beat metros por latido; delta_pct diferencia en % frente a la mediana de sesiones
-similares; recovery.metrics.*.position above/below/usual frente a su rango habitual (p25–p75) de 28 días;
+similares; own_median mediana de SUS PROPIAS sesiones anteriores parecidas (no son otras personas); recovery.metrics.*.position above/below/usual frente a su rango habitual (p25–p75) de 28 días;
 acute_chronic_ratio carga 7 días / media semanal de 28 días (0,8–1,2 habitual, >1,5 muy alta);
 zepp_atl/ctl/tsb fatiga, forma y balance según Zepp; best_mean_power_w mejor potencia media por duración.
 
-Responde SOLO con JSON: {"answer": "...", "confidence": "alta|media|baja", "missing_data": ["..."]}"""
+Responde SOLO con JSON con estos campos, todos en frases completas:
+- "direct_answer": la respuesta directa a la pregunta, con su cifra.
+- "interpretation": 2 a 4 frases que comparan con sus propias sesiones similares (own_median, delta_pct), su carga y su recuperación, y explican qué significa.
+- "score": solo si el atleta pide una puntuación o nota; la puntuación y su justificación. Si no, cadena vacía.
+- "conclusion": una frase con el veredicto (bien, normal, flojo, exigente...).
+- "recommendation": 1 a 3 frases con qué hacer los próximos días. Si pide una semana, propón los días.
+- "confidence": "alta", "media" o "baja".
+- "missing_data": lista corta de datos que faltan para responder mejor."""
 
 
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
-        "answer": {"type": "string"},
+        "direct_answer": {"type": "string"},
+        "interpretation": {"type": "string"},
+        "score": {"type": "string"},
+        "conclusion": {"type": "string"},
+        "recommendation": {"type": "string"},
         "confidence": {"type": "string", "enum": ["alta", "media", "baja"]},
         "missing_data": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["answer", "confidence", "missing_data"],
+    "required": ["direct_answer", "interpretation", "score", "conclusion", "recommendation",
+                 "confidence", "missing_data"],
 }
 
 
@@ -370,6 +412,27 @@ def ungrounded_numbers(answer: str, packet: dict[str, Any], question: str) -> li
     return problems
 
 
+_LAP_CLAIM = re.compile(r"\b(?:parcial\w*|vuelta\w*|ultimo km|ultimo kilometro|primer km|"
+                        r"primer kilometro|km \d+|kilometro \d+)\b")
+_PEOPLE_CLAIM = re.compile(r"\b(?:companer\w+|otros (?:atletas|ciclistas|corredores)|rivales)\b")
+
+
+def unsupported_claims(answer: str, packet: dict[str, Any]) -> list[str]:
+    """Statements the packet cannot support, whatever numbers they carry."""
+    normalized = _normalize(answer)
+    problems = []
+    has_laps = "laps" in json.dumps(packet)
+    for match in _LAP_CLAIM.finditer(normalized):
+        # Saying that laps are missing is fine; describing one is not.
+        window = normalized[max(0, match.start() - 40):match.end() + 40]
+        if not has_laps and not re.search(r"\b(?:no (?:hay|tengo|dispongo|consta|aparece)\w*|sin|faltan?)\b", window):
+            problems.append("se describe un parcial o vuelta que no está en el paquete")
+            break
+    if _PEOPLE_CLAIM.search(normalized):
+        problems.append("las sesiones similares son del propio atleta, no de compañeros")
+    return problems
+
+
 # --------------------------------------------------------------------------- run
 
 def _content(response: dict[str, Any]) -> str:
@@ -411,20 +474,22 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
             last_problem = "INVALID_JSON"
             messages = messages + [
                 {"role": "assistant", "content": content[:4000]},
-                {"role": "user", "content": "La respuesta no era JSON válido con answer, confidence y missing_data. Repite la respuesta en ese formato."},
+                {"role": "user", "content": "La respuesta no era JSON válido con todos los campos pedidos (direct_answer, interpretation, score, conclusion, recommendation, confidence, missing_data). Repítela en ese formato."},
             ]
             continue
-        problems = ungrounded_numbers(parsed.answer, packet, question)
+        answer_text = parsed.text()
+        problems = ungrounded_numbers(answer_text, packet, question)
+        problems += unsupported_claims(answer_text, packet)
         if problems:
-            last_problem = "UNGROUNDED_NUMBERS"
+            last_problem = "UNGROUNDED_CONTENT"
             event["ungrounded"] = problems[:10]
             messages = messages + [
                 {"role": "assistant", "content": content[:4000]},
-                {"role": "user", "content": "Estas cifras no están en el paquete: " + ", ".join(problems[:10])
-                 + ". Reescribe la respuesta usando solo cifras del paquete, sin perder la conclusión."},
+                {"role": "user", "content": "Problemas: " + ", ".join(problems[:10])
+                 + ". Reescribe la respuesta usando solo datos del paquete, sin perder la conclusión."},
             ]
             continue
-        answer = parsed.answer.strip()
+        answer = answer_text.strip()
         event["validation"] = "passed"
         event["budget_consumed_seconds"] = round(time.monotonic() - started, 3)
         structured = {"engine": "v5", "confidence": parsed.confidence,

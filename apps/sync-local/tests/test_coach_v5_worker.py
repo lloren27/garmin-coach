@@ -31,8 +31,10 @@ class CoachV5WorkerTests(unittest.TestCase):
 
     def _answer(self, text: str):
         def generate(messages, **kwargs):
-            return {"message": {"content": json.dumps({"answer": text, "confidence": "media",
-                                                       "missing_data": []}, ensure_ascii=False)}}
+            return {"message": {"content": json.dumps({
+                "direct_answer": text, "interpretation": "Es una sesión normal frente a tus sesiones similares.",
+                "score": "", "conclusion": "Sesión correcta.", "recommendation": "Mañana rodaje suave.",
+                "confidence": "media", "missing_data": []}, ensure_ascii=False)}}
         return generate
 
     def test_disabled_by_default_keeps_existing_route(self):
@@ -56,7 +58,7 @@ class CoachV5WorkerTests(unittest.TestCase):
         v4.assert_not_called()
         payload = self.post.call_args.args[1]
         self.assertEqual(payload["output_source"], "v5")
-        self.assertEqual(payload["answer"], answer)
+        self.assertTrue(payload["answer"].startswith(answer))
         self.assertEqual(payload["structured_output"]["engine"], "v5")
 
     def test_v5_failure_falls_back_to_existing_route(self):

@@ -99,9 +99,20 @@ def _wellness_date(wellness: Any, fallback: Any = None) -> date | None:
 
 
 def wellness_series(history: Iterable[dict[str, Any]], current: Any = None,
-                    current_date: date | None = None) -> dict[date, dict[str, float]]:
-    """One validated wellness record per day, the current view overriding history."""
+                    current_date: date | None = None,
+                    daily: dict[str, Any] | None = None) -> dict[date, dict[str, float]]:
+    """One validated wellness record per day.
+
+    Sources, from weakest to strongest: the persisted daily table (`daily`, date ->
+    effective view), sync snapshots (`history` rows, `{payload: {wellness}}`), and
+    the current sync view.
+    """
     series: dict[date, dict[str, float]] = {}
+    for day_text, view in sorted((daily or {}).items()):
+        day = _parse_date(day_text)
+        metrics = wellness_metrics(view)
+        if day and metrics:
+            series[day] = metrics
 
     def absorb(wellness: Any, fallback: Any = None) -> None:
         if not isinstance(wellness, dict):
@@ -120,7 +131,9 @@ def wellness_series(history: Iterable[dict[str, Any]], current: Any = None,
     rows = [row for row in history or [] if isinstance(row, dict)]
     rows.sort(key=lambda row: str(row.get("generated_at") or row.get("received_at") or ""))
     for row in rows:
-        absorb(row.get("wellness"), row.get("generated_at") or row.get("received_at"))
+        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+        absorb(row.get("wellness") or payload.get("wellness"),
+               row.get("generated_at") or payload.get("generated_at") or row.get("received_at"))
     if isinstance(current, dict):
         absorb(current, current_date.isoformat() if current_date else None)
     return series
@@ -278,17 +291,17 @@ def compare_with_similar(target: dict[str, Any], activities: list[dict[str, Any]
     peers = similar_activities(target, activities)
     target_facts = activity_facts(target, ftp_w)
     if not peers:
-        return {"peers": 0, "note": "no_comparable_activities"}
+        return {"own_sessions_compared": 0, "note": "no_comparable_own_sessions"}
     peer_facts = [activity_facts(item, ftp_w) for item in peers]
-    comparison: dict[str, Any] = {"peers": len(peers),
-                                  "peer_dates": [item["date"] for item in peer_facts]}
+    comparison: dict[str, Any] = {"own_sessions_compared": len(peers),
+                                  "own_session_dates": [item["date"] for item in peer_facts]}
     for key in _COMPARABLE:
         values = [item[key] for item in peer_facts if key in item]
         if len(values) < 2 or key not in target_facts:
             continue
         reference = median(values)
         comparison[key] = {
-            "this": target_facts[key], "peers_median": _round(reference, 2),
+            "this": target_facts[key], "own_median": _round(reference, 2),
             "delta_pct": _round((target_facts[key] - reference) / reference * 100) if reference else None,
         }
     if target.get("sport") == "running":
@@ -296,7 +309,7 @@ def compare_with_similar(target: dict[str, Any], activities: list[dict[str, Any]
         this = _pace_s_per_km(target)
         if len(paces) >= 2 and this:
             reference = median(paces)
-            comparison["pace"] = {"this": format_pace(this), "peers_median": format_pace(reference),
+            comparison["pace"] = {"this": format_pace(this), "own_median": format_pace(reference),
                                   "seconds_per_km_faster": _round(reference - this, 0)}
     return comparison
 

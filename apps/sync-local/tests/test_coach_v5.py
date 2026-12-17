@@ -21,6 +21,7 @@ from garmin_sync.coach_v5 import (
     parse_power_samples,
     run_coach_v5,
     ungrounded_numbers,
+    unsupported_claims,
     wants_power_curve,
 )
 
@@ -108,7 +109,7 @@ class AnalyticsTests(unittest.TestCase):
     def test_similar_session_comparison(self):
         activities = context()["sync"]["payload"]["summary"]["activities"]
         result = compare_with_similar(activities[0], activities, 250)
-        self.assertEqual(result["peers"], 5)
+        self.assertEqual(result["own_sessions_compared"], 5)
         self.assertEqual(result["normalized_power_w"]["delta_pct"], 7.5)
         self.assertGreater(result["watts_per_beat"]["delta_pct"], 0)
 
@@ -185,6 +186,13 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(packet["activities"][0]["sport"], "running")
 
 
+def structured(direct, *, interpretation="Comparado con tus sesiones similares fue una sesión normal para ti.",
+               conclusion="Sesión correcta.", recommendation="Mañana rodaje suave y descanso activo.", score=""):
+    return {"direct_answer": direct, "interpretation": interpretation, "score": score,
+            "conclusion": conclusion, "recommendation": recommendation, "confidence": "media",
+            "missing_data": []}
+
+
 def fake_model(answers):
     calls = []
 
@@ -204,22 +212,20 @@ class RunTests(unittest.TestCase):
         self.assertEqual(ungrounded_numbers("Rodaste 1 h 30 min a 4:35 min/km.", packet, ""), ["4:35"])
 
     def test_successful_answer(self):
-        model = fake_model([{"answer": "Tu potencia máxima ayer fue de 720 W, por encima de lo habitual. "
-                                       "Conclusión: buena sesión; mañana rodaje suave.",
-                             "confidence": "alta", "missing_data": []}])
+        model = fake_model([structured("Tu potencia máxima ayer fue de 720 W.")])
         result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", context(), now=NOW,
                               model_call=model)
         self.assertIn("720 W", result.answer)
+        self.assertIn("Conclusión: Sesión correcta.", result.answer)
+        self.assertIn("Recomendación: Mañana rodaje suave", result.answer)
         self.assertEqual(result.structured_output["engine"], "v5")
         self.assertEqual(len(model.calls), 1)
         self.assertIn("PAQUETE", model.calls[0][1]["content"])
 
     def test_retry_after_ungrounded_numbers(self):
         model = fake_model([
-            {"answer": "Tu potencia máxima ayer fue de 812 W, un récord personal claro.", "confidence": "alta",
-             "missing_data": []},
-            {"answer": "Tu potencia máxima ayer fue de 720 W; buena sesión, mañana suave.", "confidence": "alta",
-             "missing_data": []},
+            structured("Tu potencia máxima ayer fue de 812 W, un récord personal claro."),
+            structured("Tu potencia máxima ayer fue de 720 W."),
         ])
         result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", context(), now=NOW,
                               model_call=model)
@@ -227,11 +233,42 @@ class RunTests(unittest.TestCase):
         self.assertIn("812", model.calls[1][-1]["content"])
 
     def test_fails_after_two_ungrounded_answers(self):
-        bad = {"answer": "Tu potencia máxima ayer fue de 812 W, un récord personal claro.", "confidence": "alta",
-               "missing_data": []}
+        bad = structured("Tu potencia máxima ayer fue de 812 W, un récord personal claro.")
         with self.assertRaises(V5Failure) as caught:
             run_coach_v5("potencia maxima ayer", context(), now=NOW, model_call=fake_model([bad, bad]))
-        self.assertEqual(caught.exception.code, "UNGROUNDED_NUMBERS")
+        self.assertEqual(caught.exception.code, "UNGROUNDED_CONTENT")
+
+    def test_invented_lap_and_companions_are_rejected(self):
+        packet = build_packet("Cual ha sido el parcial más rapido en mi carrera", context(), now=NOW)
+        self.assertTrue(any("NO contiene parciales" in note for note in packet["data_notes"]))
+        self.assertTrue(unsupported_claims("El parcial más rápido fue el último kilómetro.", packet))
+        self.assertEqual(unsupported_claims("No tengo los parciales de esta carrera.", packet), [])
+        self.assertTrue(unsupported_claims("Fuiste más rápido que tus compañeros.", packet))
+
+    def test_missing_max_power_is_noted(self):
+        ctx = context()
+        for activity in ctx["sync"]["payload"]["summary"]["activities"]:
+            activity.pop("max_power", None)
+        packet = build_packet("Cual ha sido mi potencia maxima en el entreno de ayer", ctx, now=NOW)
+        self.assertTrue(any("max_hr es pulso" in note for note in packet["data_notes"]))
+
+    def test_persisted_daily_wellness_builds_baseline(self):
+        ctx = context(days_of_history=0)
+        ctx["wellness_days"] = {
+            (date(2026, 12, 9) - timedelta(days=offset)).isoformat():
+                wellness_view(date(2026, 12, 9) - timedelta(days=offset))["effective"]
+            for offset in range(1, 15)}
+        packet = build_packet("que tal fue mi entreno del 9 de diciembre", ctx, now=NOW)
+        self.assertEqual(packet["recovery"]["overall"], "worse_than_usual")
+
+    def test_snapshot_rows_with_payload_are_read(self):
+        ctx = context(days_of_history=0)
+        ctx["history"] = [{"received_at": f"{(date(2026, 12, 9) - timedelta(days=o)).isoformat()}T09:00:00+00:00",
+                           "payload": {"wellness": {"schema_version": 2,
+                                                    **wellness_view(date(2026, 12, 9) - timedelta(days=o))}}}
+                          for o in range(1, 10)]
+        packet = build_packet("que tal fue mi entreno del 9 de diciembre", ctx, now=NOW)
+        self.assertNotEqual(packet["recovery"]["overall"], "not_assessable")
 
     def test_plan_change_is_not_handled(self):
         with self.assertRaises(V5Failure) as caught:

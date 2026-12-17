@@ -207,13 +207,104 @@ def _plan_sessions(context: dict[str, Any], days: set[date]) -> list[dict[str, A
     return sessions
 
 
+_DONE_STATUSES = {"completed_as_planned", "partially_completed", "manually_completed", "completed"}
+
+
+def _sport_family(value: Any) -> str:
+    text = str(value or "").lower()
+    if "strength" in text or "fuerza" in text:
+        return "strength"
+    if "run" in text or "trail" in text:
+        return "running"
+    if any(word in text for word in ("cycl", "bike", "ride", "gravel", "mtb")):
+        return "cycling"
+    return text or "other"
+
+
+def _load(value: Any) -> float | None:
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def goal_plan_status(context: dict[str, Any], activities: list[dict[str, Any]], today: date) -> dict[str, Any] | None:
+    """Where the athlete is in the goal plan and how well this week follows it. Deterministic; None without a goal plan."""
+    plan = context.get("training_plan")
+    goal_plan = plan.get("goal_plan") if isinstance(plan, dict) else None
+    if not isinstance(goal_plan, dict) or not goal_plan.get("macro"):
+        return None
+    macro = [w for w in goal_plan["macro"] if isinstance(w, dict) and w.get("week_start")]
+    monday = today - timedelta(days=today.weekday())
+    current = next((w for w in macro if w["week_start"] == monday.isoformat()), None)
+    following = next((w for w in macro if w["week_start"] == (monday + timedelta(days=7)).isoformat()), None)
+    by_day: dict[date, set[str]] = {}
+    load_done = 0.0
+    for item in activities:
+        when = activity_day(item)
+        if when is None:
+            continue
+        by_day.setdefault(when, set()).add(_sport_family(item.get("sport")))
+        if monday <= when <= today:
+            load_done += _load(item.get("training_load")) or 0.0
+    done, missed, upcoming = [], [], []
+    sessions = sorted((x for x in plan.get("sessions") or [] if isinstance(x, dict) and activity_day(x)),
+                      key=lambda x: activity_day(x))
+    for session in sessions:
+        when = activity_day(session)
+        label = {"date": when.isoformat(), "title": session.get("title"), "sport": session.get("sport"),
+                 "duration_min": session.get("duration_min")}
+        status = str(session.get("status") or "planned")
+        family = _sport_family(session.get("sport"))
+        matched = status in _DONE_STATUSES or bool(session.get("activity_ids") or session.get("completed_activity_id")) \
+            or (family in by_day.get(when, set()) and family != "strength")
+        if when > today or (when == today and not matched):
+            upcoming.append(label)
+        elif matched:
+            done.append(label)
+        elif not session.get("optional") and status != "skipped":
+            missed.append(label)
+        elif status == "skipped":
+            missed.append({**label, "skipped_by_athlete": True})
+    status: dict[str, Any] = {
+        "objective": plan.get("objective"),
+        "plan_dates": {"start": plan.get("start_date"), "end": plan.get("end_date")},
+        "plan_outdated": bool(plan.get("end_date") and str(plan["end_date"]) < today.isoformat()),
+        "sessions_done": done,
+        "sessions_missed": missed,
+        "next_sessions": upcoming[:4],
+        "readiness_when_planned": goal_plan.get("readiness"),
+    }
+    if current:
+        target = current.get("target_load") or 0
+        status["this_week"] = {
+            "phase": current.get("label"), "goal": current.get("goal"), "weeks_to_goal": current.get("weeks_to_goal"),
+            "target_load": target, "load_done_so_far": round(load_done),
+            "load_done_pct": round(load_done / target * 100) if target else None,
+            "days_left_in_week": 6 - today.weekday(),
+        }
+    if following:
+        status["next_week"] = {"phase": following.get("label"), "target_load": following.get("target_load")}
+    races = [e for w in macro for e in (w.get("events") or []) if str(e.get("date") or "") >= today.isoformat()]
+    if races:
+        status["next_goal_race"] = races[0]
+    planned_past = len(done) + len(missed)
+    status["adherence"] = (None if not planned_past else
+                           "on_track" if not missed else
+                           "behind" if len(missed) >= max(2, planned_past / 2) else "slightly_behind")
+    return status
+
+
 _DAY_MONTH = re.compile(r"\b\d{1,2} de (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|"
                         r"octubre|noviembre|diciembre)\b|\b\d{4}-\d{2}-\d{2}\b")
 _ONE_ACTIVITY = re.compile(r"\b(?:actividad|entreno|entrenamiento|carrera|salida|sesion|rodaje|ruta)\w*"
                            r"(?: \w+){0,4} (?:de |del )?(?:hoy|ayer|anteayer)\b|\b(?:hoy|ayer)\b.{0,30}\b(?:actividad|entreno|salida)")
 _PLANNING = re.compile(r"\b(?:previst\w*|planific\w*|prepar\w*|prioriz\w*|distribui\w*|reorganiz\w*|traslad\w*|"
                        r"plantearias|deberia (?:realizar|hacer|entrenar)|si (?:esta semana )?solo pudiera|"
-                       r"proxim\w* (?:carreras?|competicion\w*|semanas?))\b")
+                       r"proxim\w* (?:carreras?|competicion\w*|semanas?)|"
+                       r"(?:voy|vamos|llevo|cumpl\w*|sigo|siguiendo)(?: \w+){0,3} (?:el |mi )?plan|"
+                       r"(?:que|cual) (?:\w+ )?(?:toca|hago|entreno)(?: \w+){0,2} (?:hoy|manana|esta semana))\b")
 _WELLNESS = re.compile(r"\b(?:dormido|duermo|sueno|recuperacion|estres|pulso en reposo|frecuencia cardiaca en reposo|"
                        r"bienestar|vfc|hrv)\b")
 _HISTORY = re.compile(r"\b(?:ultim[oa]s? (?:\d+|dos|tres|cuatro|seis|siete|doce) (?:dias|semanas|meses|entrenamientos|"
@@ -600,6 +691,11 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
     if kind == "planning":
         plan_days = {now.date() + timedelta(days=offset) for offset in range(8)}
     packet["plan_sessions"] = _plan_sessions(context, plan_days)
+    goal_status = goal_plan_status(context, activities, now.date())
+    if goal_status:
+        packet["goal_plan"] = goal_status
+        if goal_status["plan_outdated"]:
+            notes.append("El plan guardado ya terminó: recomienda crear el de esta semana en Objetivos (Crear mi plan).")
     if kind == "planning" and not packet["plan_sessions"]:
         notes.append("No hay sesiones planificadas guardadas para los próximos días.")
     packet["data_notes"] = notes
@@ -696,6 +792,14 @@ Reglas:
 - En missing_data escribe nombres en español para el atleta (sueño, pulso en reposo, VFC), nunca nombres de campos.
 - Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
 - ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
+- Si hay goal_plan, el atleta entrena con un plan hacia sus objetivos. Úsalo siempre:
+  nombra la fase (this_week.phase) y lo que queda para el objetivo (weeks_to_goal o next_goal_race),
+  compara load_done_so_far con target_load de la semana y comenta sessions_done y sessions_missed.
+  adherence: on_track = va según el plan; slightly_behind = le falta alguna sesión; behind = va claramente por detrás.
+  Tu recomendación debe servir para cumplir el plan y llegar al objetivo: di qué sesión de next_sessions hacer, o cuál suavizar o saltar si hay cansancio.
+  Si recomiendas cambiar sesiones (cansancio, sesiones perdidas, recuperación mala), dile que lo aplique en Objetivos,
+  en «¿Cambia algo esta semana?»: allí se propone el ajuste y él lo confirma. Tú no cambias el plan.
+  No recomiendes recuperar en un solo día la carga perdida.
 - Tono directo, sin halagos. Máximo 220 palabras. Sin tablas ni Markdown complejo.
 
 Glosario del paquete: avg_hr pulso medio; max_hr pulso máximo; avg_power_w potencia media; max_power_w potencia máxima;

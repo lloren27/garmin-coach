@@ -535,6 +535,10 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
                                                                "date": best["date"]}
     if kind in {"wellness", "planning"} or (kind == "history" and _WELLNESS.search(_normalize(question))):
         packet["wellness_trend"] = wellness_trend(series, now.date())
+    if kind == "history" and _WELLNESS.search(_normalize(question)) and re.search(
+            r"\b(?:relacion|relaciona\w*|influ\w*|afect\w*|coincid\w*)\b", _normalize(question)):
+        weekly = history_summary(activities, now.date(), 90, None, ftp).get("weekly_load") or []
+        packet.setdefault("history", {})["load_wellness_relation"] = load_wellness_relation(weekly, series)
     normalized_question = _normalize(question)
     if re.search(r"\bpotencia\s+maxima\b", normalized_question) and not wants_power_curve(question):
         if targets and not any(item.get("max_power") for item in targets):
@@ -660,6 +664,8 @@ Reglas:
   Recomienda recuperar o una sesión muy suave hoy, nunca "haz el entrenamiento previsto".
 - athlete.races: usa status, days_until y weeks_until tal cual. Una carrera "past" ya se corrió; no la presentes como próxima.
   Si una actividad tiene is_race, es esa carrera: trátala como competición.
+- efficiency_trend.direction manda: improved = mejora, worse = empeora. No la inviertas.
+- VFC (hrv) más alta es mejor; pulso en reposo más alto es peor.
 - Eficiencia: menos pulso para la misma o mayor velocidad o potencia es MÁS eficiente. No uses velocidad de rodillo para eficiencia.
 - Si hay power_zones, da las zonas tal cual. Si load.load_note existe, di que falta la carga reciente y no hables del ratio.
 - Usa load.tsb_meaning para explicar el TSB; no lo interpretes tú.
@@ -906,6 +912,22 @@ def _claims_against_labels(normalized: str, packet: dict[str, Any]) -> list[str]
         problems.append("la carga reciente es desconocida (faltan datos): no la califiques de baja o alta")
     if re.search(r"\b(?:debes|tienes que|deberias) proponer\b|\bpropon (?:una|tu)\b", normalized):
         problems.append("propón tú la semana: no le pidas al atleta que la proponga")
+    for sport, trend in ((packet.get("history") or {}).get("efficiency_trend") or {}).items():
+        direction = trend.get("direction")
+        word = {"cycling": r"(?:bici\w*|ciclismo)", "running": r"(?:carrera|running|correr)"}.get(sport)
+        if not word or not direction:
+            continue
+        better = r"(?:ha mejorado|mejora\w*|mas eficiente|mayor eficiencia|ha subido)"
+        worse = r"(?:ha empeorado|empeora\w*|menos eficiente|menor eficiencia|ha bajado|ha caido)"
+        said_better = re.search(r"eficiencia[^.]{0,60}" + better + "|" + better + r"[^.]{0,40}eficiencia", normalized)
+        said_worse = re.search(r"eficiencia[^.]{0,60}" + worse + "|" + worse + r"[^.]{0,40}eficiencia", normalized)
+        only_sport = len((packet.get("history") or {}).get("efficiency_trend") or {}) == 1 or re.search(word, normalized)
+        if only_sport and direction == "worse" and said_better and not said_worse:
+            problems.append(f"la eficiencia en {sport} ha empeorado (direction worse): no digas que mejora")
+        if only_sport and direction == "improved" and said_worse and not said_better:
+            problems.append(f"la eficiencia en {sport} ha mejorado (direction improved): no digas que empeora")
+    if re.search(r"\b(?:vfc|hrv)\b[^.]{0,40}\b(?:mas alta|subio|aumento)\b[^.]{0,60}\b(?:fatiga|peor|mal)", normalized):
+        problems.append("una VFC más alta es buena señal, no fatiga")
     for match in re.finditer(r"(\d+(?:[.,]\d+)?) (?:vatios|w) por latido", normalized):
         if float(match.group(1).replace(",", ".")) > 6:
             problems.append(f"{match.group(1)} vatios por latido no es posible: mezcla pulso y eficiencia")
@@ -1268,6 +1290,60 @@ def wellness_answer(packet: dict[str, Any], question: str = "") -> str | None:
     return " ".join(line for line in lines if line) if lines else None
 
 
+def load_wellness_relation(weekly: list[dict[str, Any]], series: dict[date, dict[str, float]]) -> dict[str, Any]:
+    """Wellness in the heaviest third of the weeks against the rest: a comparison, not a cause."""
+    rows = []
+    for week in weekly:
+        start = date.fromisoformat(week["week_start"])
+        days = [series[start + timedelta(days=i)] for i in range(7) if start + timedelta(days=i) in series]
+        if len(days) >= 4:
+            means = {}
+            for metric in ("resting_hr", "hrv_ms", "sleep_minutes", "sleep_score", "stress_avg"):
+                values = [d[metric] for d in days if metric in d]
+                if len(values) >= 3:
+                    means[metric] = sum(values) / len(values)
+            rows.append((week, means))
+    if len(rows) < 4:
+        return {"weeks_with_wellness": len(rows)}
+    rows.sort(key=lambda row: row[0].get("load") or 0, reverse=True)
+    top = rows[:max(2, len(rows) // 3)]
+    rest = rows[len(top):]
+    out: dict[str, Any] = {"weeks_with_wellness": len(rows), "heavy_weeks": [w["week_start"] for w, _ in top],
+                           "metrics": {}}
+    for metric in ("resting_hr", "hrv_ms", "sleep_minutes", "sleep_score", "stress_avg"):
+        heavy = [m[metric] for _, m in top if metric in m]
+        light = [m[metric] for _, m in rest if metric in m]
+        if len(heavy) >= 2 and len(light) >= 2:
+            a, b = sum(heavy) / len(heavy), sum(light) / len(light)
+            out["metrics"][metric] = {"heavy_weeks_mean": round(a, 1), "other_weeks_mean": round(b, 1),
+                                      "difference": round(a - b, 1)}
+    return out
+
+
+def relation_answer(packet: dict[str, Any]) -> str | None:
+    relation = (packet.get("history") or {}).get("load_wellness_relation")
+    if relation is None:
+        return None
+    if not relation.get("metrics"):
+        return (f"Solo tengo bienestar suficiente en {relation.get('weeks_with_wellness', 0)} semanas, así que todavía "
+                "no puedo comparar tus semanas de más carga con el resto.")
+    weeks = ", ".join(relation["heavy_weeks"])
+    labels = {"resting_hr": ("pulso en reposo", " ppm"), "hrv_ms": ("VFC", " ms"), "sleep_minutes": ("sueño", " min"),
+              "sleep_score": ("puntuación de sueño", ""), "stress_avg": ("estrés medio", "")}
+    parts = [f"{labels[m][0]} {_number_es(v['heavy_weeks_mean'])}{labels[m][1]} frente a "
+             f"{_number_es(v['other_weeks_mean'])}{labels[m][1]}" for m, v in relation["metrics"].items()]
+    lines = [f"En tus semanas de más carga ({weeks}) tuviste de media: " + "; ".join(parts) + ", comparado con el resto de semanas."]
+    good = {"resting_hr": -1, "hrv_ms": 1, "sleep_minutes": 1, "sleep_score": 1, "stress_avg": -1}
+    worse = [labels[m][0] for m, v in relation["metrics"].items() if v["difference"] * good[m] < 0
+             and abs(v["difference"]) >= max(1.0, abs(v["other_weeks_mean"]) * 0.03)]
+    if worse:
+        lines.append("En esas semanas empeoró: " + ", ".join(worse) + ".")
+    else:
+        lines.append("No se ve un empeoramiento claro del bienestar en esas semanas.")
+    lines.append(f"Es una comparación de {relation['weeks_with_wellness']} semanas, no demuestra causa y efecto.")
+    return " ".join(lines)
+
+
 def needs_wellness_template(packet: dict[str, Any], question: str) -> bool:
     trend = packet.get("wellness_trend")
     if trend is None or (trend.get("days_with_data") or 0) >= WELLNESS_MIN_DAYS:
@@ -1352,7 +1428,9 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
     event["phase_seconds"]["packet"] = round(time.monotonic() - started, 3)
     event["scope"] = packet["question_scope"]
     early = None
-    if is_ftp_question(question) and packet.get("power_zones"):
+    if (packet.get("history") or {}).get("load_wellness_relation") is not None:
+        early = relation_answer(packet)
+    elif is_ftp_question(question) and packet.get("power_zones"):
         early = ftp_answer(packet)
     elif needs_wellness_template(packet, question):
         early = wellness_answer(packet, question)

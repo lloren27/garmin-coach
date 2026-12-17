@@ -9,7 +9,7 @@ from unittest.mock import patch
 import psycopg
 from fastapi.testclient import TestClient
 
-from app import events_catalog, main, web_auth
+from app import events_catalog, main, store, web_auth
 
 ORIGIN = "https://coach.example.test"
 MIGRATION = Path(__file__).resolve().parents[1] / "migrations" / "20261217_create_events_and_goals.sql"
@@ -92,6 +92,29 @@ class WebGoalsRoutesTests(unittest.TestCase):
         self.assertEqual(result["errors"][0]["id"], "2")
         goals = self.client.get("/api/web/goals").json()["goals"]
         self.assertEqual(goals[0]["event"]["name"], "Millars UCI Gran Fondo")
+
+    def test_goal_plan_preview_and_save(self):
+        self.enterContext(patch.object(store, "DATABASE_URL", self.url))
+        self.enterContext(patch.object(main, "load_profile", return_value={"ftp": 281}))
+        headers = self.headers
+        self.assertEqual(self.client.post("/api/web/goals/plan/preview", json={}, headers=headers).status_code, 422)
+        event = self.client.post("/api/web/events", json={"name": "Castellón Gravel Race", "sports": ["gravel"],
+                                                          "start_date": "2027-02-21"}, headers=headers).json()["event"]
+        self.client.post("/api/web/goals", json={"event_id": event["id"]}, headers=headers)
+        preview = self.client.post("/api/web/goals/plan/preview", json={"availability": {"days": [1, 3, 5, 6]}},
+                                   headers=headers)
+        self.assertEqual(preview.status_code, 200)
+        plan = preview.json()["plan"]
+        self.assertEqual(plan["goal_plan"]["ftp"], 281)
+        self.assertTrue(plan["sessions"])
+        self.assertEqual(self.client.post("/api/web/goals/plan/preview", json={"availability": {"days": [9]}},
+                                          headers=headers).status_code, 422)
+        self.assertEqual(self.client.post("/api/web/goals/plan", json={}, headers=headers).status_code, 422)
+        saved = self.client.post("/api/web/goals/plan", json={"confirm": True}, headers=headers)
+        self.assertEqual(saved.status_code, 200)
+        active = store.load_active_training_plan("owner-a")
+        self.assertEqual(active["id"], saved.json()["plan_id"])
+        self.assertTrue(active.get("goal_plan", {}).get("macro") or active.get("document", {}).get("goal_plan"))
 
 
 if __name__ == "__main__":

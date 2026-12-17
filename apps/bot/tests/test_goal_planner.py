@@ -1,0 +1,136 @@
+import unittest
+from datetime import date, timedelta
+
+from app import goal_planner as gp
+
+TODAY = date(2026, 12, 17)
+GOALS = [
+    {"id": "g1", "priority": "A", "status": "active",
+     "event": {"name": "Castellón Gravel Race", "start_date": "2027-02-21", "sports": ["gravel"]}},
+    {"id": "g2", "priority": "A", "status": "active",
+     "event": {"name": "Millars UCI Gran Fondo", "start_date": "2027-03-14", "sports": ["cycling"]}},
+]
+
+
+def wellness(ctl=63.3, atl=57.9, hrv_recent=None, rhr_recent=None, days=30):
+    out = {}
+    for i in range(days):
+        day = (TODAY - timedelta(days=i)).isoformat()
+        out[day] = {"ctl": ctl, "atl": atl, "hrv": 55.0, "resting_hr": 44.0}
+        if i < 3 and hrv_recent is not None:
+            out[day]["hrv"] = hrv_recent
+        if i < 3 and rhr_recent is not None:
+            out[day]["resting_hr"] = rhr_recent
+    return out
+
+
+class MacroTests(unittest.TestCase):
+    def setUp(self):
+        self.macro = gp.macro_plan(GOALS, TODAY, 63.3 * 7)
+
+    def test_weeks_cover_both_goals_with_race_recovery_taper_race(self):
+        phases = [w["phase"] for w in self.macro]
+        self.assertEqual(self.macro[0]["week_start"], "2026-12-14")
+        self.assertEqual(self.macro[-1]["week_start"], "2027-03-08")
+        self.assertEqual(phases[-5:], ["taper", "race", "recovery", "taper", "race"])
+        self.assertIn("specific", phases)
+        race_weeks = [w for w in self.macro if w["phase"] == "race"]
+        self.assertEqual([w["events"][0]["name"] for w in race_weeks], ["Castellón Gravel Race", "Millars UCI Gran Fondo"])
+
+    def test_load_ramp_is_bounded(self):
+        loads = [w["target_load"] for w in self.macro if w["phase"] in {"base", "build"}]
+        for before, after in zip(loads, loads[1:]):
+            self.assertLessEqual(after - before, gp.MAX_CTL_RAMP_TSS + 1)
+            self.assertLessEqual(after / before, 1 + gp.MAX_WEEKLY_RAMP + 0.01)
+        peak = max(w["target_load"] for w in self.macro)
+        taper = [w["target_load"] for w in self.macro if w["phase"] == "taper"]
+        self.assertTrue(all(load < peak for load in taper))
+
+    def test_every_fourth_build_week_is_recovery(self):
+        long_goal = [{"id": "x", "priority": "A", "event": {"name": "Maratón", "start_date": "2027-06-20",
+                                                            "sports": ["running"]}}]
+        macro = gp.macro_plan(long_goal, TODAY, 300)
+        early = [w["phase"] for w in macro[:8]]
+        self.assertEqual(early.count("recovery"), 2)
+
+    def test_b_goal_reduces_its_week(self):
+        goals = GOALS + [{"id": "g3", "priority": "B", "status": "active",
+                          "event": {"name": "Marcha local", "start_date": "2027-01-24", "sports": ["cycling"]}}]
+        with_b = {w["week_start"]: w for w in gp.macro_plan(goals, TODAY, 443)}
+        without = {w["week_start"]: w for w in self.macro}
+        self.assertLess(with_b["2027-01-18"]["target_load"], without["2027-01-18"]["target_load"])
+        self.assertEqual(with_b["2027-01-18"]["events"][0]["priority"], "B")
+
+    def test_no_future_goals(self):
+        with self.assertRaises(gp.PlanInputError):
+            gp.macro_plan([{"priority": "A", "event": {"name": "x", "start_date": "2026-01-01"}}], TODAY, 300)
+
+
+class ReadinessTests(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual(gp.readiness(gp.signals_from_wellness(wellness(), TODAY))[0], "normal")
+        self.assertEqual(gp.readiness(gp.signals_from_wellness(wellness(atl=88), TODAY))[0], "controlled")
+        self.assertEqual(gp.readiness(gp.signals_from_wellness(wellness(atl=100), TODAY))[0], "recovery")
+        level, reasons = gp.readiness(gp.signals_from_wellness(wellness(hrv_recent=44), TODAY))
+        self.assertEqual(level, "recovery")
+        self.assertIn("VFC", reasons[0])
+        self.assertEqual(gp.readiness(gp.signals_from_wellness(wellness(rhr_recent=50), TODAY))[0], "controlled")
+        self.assertEqual(gp.readiness(gp.Signals(), fatigue_reported=True)[0], "recovery")
+
+    def test_higher_hrv_is_not_a_warning(self):
+        self.assertEqual(gp.readiness(gp.signals_from_wellness(wellness(hrv_recent=65), TODAY)), ("normal", []))
+
+
+class PlanTests(unittest.TestCase):
+    def test_week_sessions_match_load_and_ftp(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), ftp=281)
+        sessions = plan["sessions"]
+        self.assertEqual(plan["start_date"], "2026-12-17")
+        self.assertEqual(plan["end_date"], "2026-12-23")
+        self.assertEqual(plan["mode"], "normal")
+        self.assertEqual(plan["goal_plan"]["main_sport"], "bike")
+        self.assertTrue(all(TODAY.isoformat() <= s["date"] <= "2026-12-23" for s in sessions))
+        self.assertEqual({s["sequence"] for s in sessions}, set(range(len(sessions))))
+        quality = [s for s in sessions if s["session_type"] == "quality"]
+        self.assertEqual(len(quality), 2)
+        self.assertIn("253–281 W", " ".join(s["description"] for s in quality))
+        planned, target = plan["goal_plan"]["week_load_planned"], plan["goal_plan"]["week_load_target"]
+        self.assertLess(abs(planned - target) / target, 0.25)
+        weekdays = {date.fromisoformat(s["date"]).weekday() for s in sessions}
+        self.assertTrue(weekdays <= set(gp.DEFAULT_DAYS))
+        self.assertEqual(plan["phases"][0]["name"], "Construcción")
+
+    def test_recovery_readiness_removes_quality_and_strength(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(hrv_recent=44), ftp=281)
+        self.assertEqual(plan["mode"], "descarga")
+        self.assertFalse([s for s in plan["sessions"] if s["session_type"] in {"quality", "strength"}])
+
+    def test_race_week_has_openers_and_race(self):
+        plan = gp.build_goal_plan(GOALS, today=date(2027, 2, 15), wellness_days={}, ftp=281)
+        kinds = [(s["date"], s["session_type"]) for s in plan["sessions"]]
+        self.assertIn(("2027-02-20", "openers"), kinds)
+        self.assertIn(("2027-02-21", "race"), kinds)
+        self.assertFalse([k for k in kinds if k[1] == "quality"])
+
+    def test_availability_validation_and_use(self):
+        with self.assertRaises(gp.PlanInputError):
+            gp.Availability.from_payload({"days": [1]})
+        with self.assertRaises(gp.PlanInputError):
+            gp.Availability.from_payload({"days": [1, 3], "long_day": 6})
+        availability = gp.Availability.from_payload({"days": [0, 2, 5], "weekly_hours": 6, "long_day": 5,
+                                                     "strength_sessions": 0})
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(), availability=availability, ftp=None)
+        weekdays = {date.fromisoformat(s["date"]).weekday() for s in plan["sessions"]}
+        self.assertTrue(weekdays <= {0, 2, 5})
+        self.assertLessEqual(sum(s["duration_min"] for s in plan["sessions"]), 6 * 60 + 1)
+        self.assertNotIn(" W.", " ".join(s["description"] for s in plan["sessions"]))
+
+    def test_running_goal_uses_running(self):
+        goals = [{"id": "r", "priority": "A", "event": {"name": "Maratón", "start_date": "2027-04-25",
+                                                        "sports": ["running"]}}]
+        plan = gp.build_goal_plan(goals, today=TODAY, wellness_days=wellness(), ftp=None)
+        self.assertEqual({s["sport"] for s in plan["sessions"]} - {"strength"}, {"running"})
+
+
+if __name__ == "__main__":
+    unittest.main()

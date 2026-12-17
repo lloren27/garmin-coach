@@ -722,6 +722,7 @@ def save_training_plan(
         "source_sync_at": plan.get("source_sync_at"),
         "created_at": now,
         "updated_at": now,
+        **{key: plan[key] for key in ("phases", "goal_plan") if key in plan},
     }
 
     if DATABASE_URL:

@@ -120,6 +120,7 @@ from . import store
 from . import web_auth
 from . import activity_repository
 from . import events_catalog
+from . import goal_planner
 from .web_dashboard import MADRID, build_dashboard, week_bounds
 from .web_activities import get_activity_detail, get_activity_month
 from .strength import handle_strength_command
@@ -805,6 +806,49 @@ async def web_create_goal(payload: dict, account: dict = Depends(require_web_acc
 async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(require_web_account)) -> dict:
     _goals_available()
     return await asyncio.to_thread(_goal_call, events_catalog.update_goal, account["owner_id"], goal_id, payload)
+
+
+def _goal_plan_for(owner_id: str, payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Invalid plan request")
+    today = datetime.now(MADRID).date()
+    try:
+        availability = goal_planner.Availability.from_payload(payload.get("availability"))
+        ftp = payload.get("ftp")
+        if ftp is None:
+            ftp = (load_profile() or {}).get("ftp")
+        ftp = float(ftp) if ftp not in (None, "") else None
+        if ftp is not None and not 50 <= ftp <= 600:
+            raise goal_planner.PlanInputError("ftp must be between 50 and 600 W")
+        return goal_planner.build_goal_plan(
+            events_catalog.list_goals(owner_id), today=today,
+            wellness_days=_effective_wellness_days(owner_id, 35), availability=availability, ftp=ftp,
+            fatigue_reported=payload.get("fatigue_reported") is True, owner_id=owner_id,
+        )
+    except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/api/web/goals/plan/preview")
+async def web_goal_plan_preview(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Compute the goal-based plan without saving anything."""
+    _goals_available()
+    return {"plan": await asyncio.to_thread(_goal_plan_for, account["owner_id"], payload)}
+
+
+@app.post("/api/web/goals/plan")
+async def web_goal_plan_save(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Save the goal-based plan as the active training plan (the previous one stays as history)."""
+    _goals_available()
+    if payload.get("confirm") is not True:
+        raise HTTPException(status_code=422, detail="confirm must be true to replace the active plan")
+
+    def build_and_save() -> dict:
+        plan = _goal_plan_for(account["owner_id"], payload)
+        saved = save_training_plan(plan, account["owner_id"])
+        return {"plan_id": saved["id"], "start_date": saved["start_date"], "end_date": saved["end_date"]}
+
+    return await asyncio.to_thread(build_and_save)
 
 
 def _sync_goal_owner() -> str:

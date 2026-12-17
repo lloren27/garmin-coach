@@ -334,6 +334,9 @@ Reglas:
 - Distingue la SESIÓN de la SEMANA: el coste de la sesión se juzga con session_intensity, intensity_factor,
   training_load y verdict; el acumulado se juzga con acute_chronic_ratio y load_trend. No mezcles uno con otro.
 - La conclusión debe concordar con "verdict" (load_vs_own, intensity_vs_own, efficiency_vs_own) y con "load_trend". No digas "exigente" si load_vs_own es lower o much_lower.
+- effort_score_1_5 mide el ESFUERZO de la sesión, no el rendimiento. Si piden notas de rendimiento (por ejemplo de 0 a 10),
+  no uses effort_score: da cada nota a partir de verdict, delta_pct y best_power, y explica en qué se basa.
+- Si hay best_power, cita al menos un mejor esfuerzo (por ejemplo 5 o 20 min) al analizar la sesión.
 - Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
 - ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
 - Tono directo, sin halagos. Máximo 220 palabras. Sin tablas ni Markdown complejo.
@@ -386,8 +389,13 @@ def build_messages(question: str, packet: dict[str, Any]) -> list[dict[str, str]
         reminders.append('No pidió puntuación: deja "score" vacío.')
     if _WEEK_REQUEST.search(_normalize(question)):
         reminders.append('Pide una semana: en "recommendation" propone los 7 días, uno a uno (lunes a domingo o día 1 a 7).')
+    normalized = _normalize(question)
     if packet.get("best_power"):
-        reminders.append("Usa best_power si la pregunta habla de esfuerzos, potencia o FTP.")
+        reminders.append("Cita best_power (mejores esfuerzos por duración) en el análisis.")
+    if re.search(r"\b(?:0 ?(?:-|a) ?10|del 0 al 10|de 0 a 10)\b", normalized):
+        reminders.append("Las notas de 0 a 10 son de rendimiento: no uses effort_score_1_5 para ellas.")
+    if re.search(r"\bpuntos? fuertes?|a mejorar|debilidad", normalized):
+        reminders.append("Incluye puntos fuertes y puntos a mejorar, cada uno con su cifra.")
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "PREGUNTA:\n" + question.strip() + "\n\nPAQUETE:\n"
@@ -401,6 +409,9 @@ def build_messages(question: str, packet: dict[str, Any]) -> list[dict[str, str]
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
 _CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b")
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])")
+_SUGGESTED_DURATION = re.compile(
+    r"\b(?:1[5-9]|[2-9]\d|1[01]\d|120)(?:\s*(?:-|a|–)\s*(?:1[5-9]|[2-9]\d|1[01]\d|120))?\s*(?:min|minutos)\b",
+    re.IGNORECASE)
 _MONTH_DAY = re.compile(r"\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|"
                         r"septiembre|setiembre|octubre|noviembre|diciembre)\b", re.IGNORECASE)
 
@@ -435,6 +446,8 @@ def ungrounded_numbers(answer: str, packet: dict[str, Any], question: str) -> li
             problems.append(clock)
     text = _CLOCK.sub(" ", text)
     text = _MONTH_DAY.sub(" ", text)
+    # Suggested session durations ("45 min", "30-60 minutos") are advice, not data.
+    text = _SUGGESTED_DURATION.sub(" ", text)
     for value in _numbers(text):
         if value <= 10 and value == int(value):
             continue  # scales (1-5), counts of days or sessions
@@ -492,6 +505,7 @@ def format_problems(question: str, recommendation: str) -> list[str]:
     return [] if len(days) >= 7 else [f"la semana pedida tiene {len(days)} días; deben ser 7"]
 
 
+_EFFORT_SCORE = {"moderate": 3, "high": 4, "very_high": 5}
 _INTENSITY_POINTS = {"easy": 0, "moderate": 1, "hard": 2, "very_hard": 3}
 _LOAD_POINTS = {"much_lower": -1, "lower": 0, "similar": 1, "higher": 2, "much_higher": 3}
 
@@ -513,7 +527,7 @@ def assessment_labels(facts: dict[str, Any], load: dict[str, Any]) -> dict[str, 
         focus = "one_or_two_easy_days_then_normal"
     else:
         focus = "continue_normal_training"
-    return {"session_cost": session_cost, "effort_score_1_5": max(1, min(5, 1 + round(points * 4 / 7))),
+    return {"session_cost": session_cost, "effort_score_1_5": _EFFORT_SCORE[session_cost] if session_cost != "low" else (1 if points <= 0 else 2),
             "week_load": week, "recommended_focus": focus}
 
 
@@ -640,7 +654,7 @@ _FOCUS_TEXT = {
 }
 
 
-def assessment_answer(packet: dict[str, Any]) -> str | None:
+def assessment_answer(packet: dict[str, Any], question: str = "") -> str | None:
     """Deterministic assessment from the computed labels, used when the model fails."""
     assessment = packet.get("assessment")
     activities = packet.get("activities") or []
@@ -659,13 +673,43 @@ def assessment_answer(packet: dict[str, Any]) -> str | None:
     for key, label, unit in (("training_load", "La carga", ""), ("normalized_power_w", "La potencia normalizada", " W")):
         line = _comparison_line(facts, key, unit)
         if line:
-            lines.append(label + line.replace(" Es un", " es un", 1).lstrip())
+            lines.append(label + " " + line.replace(" Es un", "es un", 1).lstrip())
     week = (packet.get("load") or {}).get("acute_chronic_ratio")
     if week is not None:
         lines.append(f"La carga de los últimos 7 días está {_WEEK_TEXT.get(assessment['week_load'], 'sin referencia')} "
                      f"(ratio {_number_es(week)}).")
     lines.append(_FOCUS_TEXT.get(assessment["recommended_focus"], ""))
+    if asks_score(question):
+        lines.append(f"Esfuerzo de la sesión: {assessment['effort_score_1_5']} de 5.")
+    if _WEEK_REQUEST.search(_normalize(question)):
+        lines.append(week_skeleton(assessment["recommended_focus"], _sport_of(facts)))
     return " ".join(line for line in lines if line)
+
+
+_WEEK_TEMPLATES = {
+    "recovery_with_easy_activity": ("descanso o paseo", "{easy} muy suave 30-45 min", "descanso",
+                                    "{easy} suave 45 min", "descanso o movilidad", "{easy} suave 60 min",
+                                    "{easy} suave 45-60 min"),
+    "one_or_two_easy_days_then_normal": ("descanso", "{easy} suave 45 min", "{easy} normal 60 min",
+                                         "{easy} con algún cambio de ritmo 60 min", "descanso",
+                                         "{easy} larga a ritmo cómodo", "{easy} suave 45 min"),
+    "continue_normal_training": ("{easy} suave 45 min", "{easy} con series o tempo 60 min", "descanso",
+                                 "{easy} normal 60 min", "descanso o movilidad", "{easy} larga a ritmo cómodo",
+                                 "{easy} suave 45 min"),
+}
+_WEEKDAY_NAMES = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+
+
+def _sport_of(facts: dict[str, Any]) -> str:
+    sport = _normalize(str(facts.get("sport") or facts.get("type") or ""))
+    return "rodaje" if any(word in sport for word in ("run", "carrera", "correr")) else "bici"
+
+
+def week_skeleton(focus: str, easy: str = "bici") -> str:
+    """A 7-day outline that follows the focus decided in code."""
+    days = _WEEK_TEMPLATES.get(focus, _WEEK_TEMPLATES["continue_normal_training"])
+    return "Semana propuesta: " + "; ".join(
+        f"{name}: {day.format(easy=easy)}" for name, day in zip(_WEEKDAY_NAMES, days)) + "."
 
 
 def _prune_sentences(text: str, problems: list[str]) -> str:
@@ -762,7 +806,7 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
         return V5Result(answer=salvaged, event=event, structured_output={
             "engine": "v5", "mode": "pruned", "confidence": last_parsed.confidence if last_parsed else "baja",
             "missing_data": last_parsed.missing_data if last_parsed else [], "packet": _prune(packet)})
-    factual = factual_answer(question, packet) or assessment_answer(packet)
+    factual = factual_answer(question, packet) or assessment_answer(packet, question)
     if factual:
         event["validation"] = "factual_fallback"
         return V5Result(answer=factual, event=event, structured_output={

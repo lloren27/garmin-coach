@@ -379,5 +379,47 @@ class RunTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "MODEL_ERROR_TimeoutError")
 
 
+class EvalFiveFixesTest(unittest.TestCase):
+    def _packet(self):
+        return {
+            "question_scope": {"dates": ["2026-12-14"]},
+            "activities": [{"name": "Rodaje", "sport": "running", "date": "2026-12-14", "training_load": 80,
+                            "comparison_with_similar_sessions": {
+                                "training_load": {"delta_pct": 12.5, "own_median": 71}}}],
+            "load": {"acute_chronic_ratio": 1.1},
+            "assessment": {"session_cost": "moderate", "effort_score_1_5": 3, "week_load": "usual",
+                           "recommended_focus": "continue_normal_training"},
+        }
+
+    def test_fallback_spacing_score_and_week(self):
+        from garmin_sync.coach_v5 import assessment_answer
+        text = assessment_answer(self._packet(), "Puntúa el esfuerzo de 1 a 5 y dame la semana siguiente")
+        self.assertIn("La carga es un 12,5 %", text)
+        self.assertNotIn("cargaes", text)
+        self.assertIn("3 de 5", text)
+        self.assertEqual(format_problems("la semana siguiente", text), [])
+        self.assertIn("rodaje", text)
+
+    def test_suggested_durations_are_grounded(self):
+        self.assertEqual(ungrounded_numbers("Martes: bici suave 45 min. Jueves 30-60 minutos.",
+                                            self._packet(), ""), [])
+        self.assertEqual(ungrounded_numbers("Hiciste 87 vatios.", self._packet(), ""), ["87"])
+
+    def test_effort_score_follows_session_cost(self):
+        from garmin_sync.coach_v5 import assessment_labels
+        labels = assessment_labels({"session_intensity": "moderate",
+                                    "comparison_with_similar_sessions": {"verdict": {"load_vs_own": "similar"}}}, {})
+        self.assertEqual(labels["session_cost"], "moderate")
+        self.assertEqual(labels["effort_score_1_5"], 3)
+
+    def test_reminders_for_performance_scores_and_strengths(self):
+        packet = self._packet() | {"best_power": [{"date": "2026-12-14", "best_mean_power_w": {"300": 250}}]}
+        content = build_messages("Analízala como analista: notas de 0 a 10, puntos fuertes y a mejorar",
+                                 packet)[1]["content"]
+        self.assertIn("best_power", content.split("RECUERDA")[1])
+        self.assertIn("effort_score_1_5", content.split("RECUERDA")[1])
+        self.assertIn("puntos fuertes", content.split("RECUERDA")[1])
+
+
 if __name__ == "__main__":
     unittest.main()

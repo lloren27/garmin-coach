@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -40,6 +40,11 @@ const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
 const adding = ref(false)
+const secondaryLabel = computed(() => {
+  const main = goals.value.find((g) => g.priority === 'A') || goals.value[0]
+  const sports = main?.event?.sports || []
+  return sports.some((sport) => ['running', 'trail'].includes(sport)) ? 'Sesiones de bici' : 'Sesiones de carrera a pie'
+})
 const hasActivePlan = ref(false)
 async function loadActivePlan() {
   try {
@@ -533,7 +538,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
       <select id="plan-strength" v-model.number="planForm.strength_sessions">
         <option v-for="n in [0, 1, 2, 3]" :key="n" :value="n">{{ n }}</option>
       </select>
-      <label for="plan-secondary">Sesiones de carrera a pie</label>
+      <label for="plan-secondary">{{ secondaryLabel }}</label>
       <select id="plan-secondary" v-model.number="planForm.secondary_sessions">
         <option v-for="n in [0, 1, 2, 3, 4]" :key="n" :value="n">{{ n }}</option>
       </select>

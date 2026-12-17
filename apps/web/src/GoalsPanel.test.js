@@ -179,3 +179,47 @@ test('adjustment is proposed first and applied only after confirmation', async (
   expect(wrapper.text()).toContain('Ajuste aplicado')
   wrapper.unmount()
 })
+
+test('edits own event distance and goal target', async () => {
+  const mine = { ...castellon, mine: true, courses: [{ name: 'Largo', distance_km: 1000 }] }
+  const patches = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [{ ...goal, event: mine }] }),
+    'GET /api/web/events': response(200, { events: [] }),
+    'PATCH /api/web/events/e1': (_u, init) => { patches.push(['event', JSON.parse(init.body)]); return response(200, mine) },
+    'PATCH /api/web/goals/g1': (_u, init) => { patches.push(['goal', JSON.parse(init.body)]); return response(200, goal) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Largo (1000 km)')
+  await wrapper.findAll('button').find((b) => b.text() === 'Editar').trigger('click')
+  const distance = wrapper.find('input[aria-label="Distancia (km)"]')
+  expect(distance.element.value).toBe('1000')
+  await distance.setValue('100')
+  await wrapper.find('#edit-target').setValue('time')
+  await wrapper.find('input[aria-label="Valor de la meta editada"]').setValue('4:30')
+  await wrapper.find('form.goal-edit').trigger('submit')
+  await flushPromises()
+  expect(patches[0]).toEqual(['event', expect.objectContaining({ courses: [{ name: 'Largo', distance_km: 100 }] })])
+  expect(patches[1]).toEqual(['goal', { priority: 'A', course_name: 'Largo', target: { kind: 'time', value: '4:30' } }])
+  expect(wrapper.text()).toContain('Objetivo actualizado.')
+  wrapper.unmount()
+})
+
+test('event of someone else: only goal fields are editable', async () => {
+  const patches = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'GET /api/web/events': response(200, { events: [] }),
+    'PATCH /api/web/goals/g1': (_u, init) => { patches.push(JSON.parse(init.body)); return response(200, goal) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Editar').trigger('click')
+  expect(wrapper.find('#edit-name').exists()).toBe(false)
+  await wrapper.find('#edit-priority').setValue('B')
+  await wrapper.find('form.goal-edit').trigger('submit')
+  await flushPromises()
+  expect(patches).toEqual([{ priority: 'B', course_name: 'Largo', target: { kind: 'finish' } }])
+  wrapper.unmount()
+})

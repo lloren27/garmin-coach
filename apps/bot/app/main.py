@@ -758,6 +758,8 @@ def _goal_call(func, *args, **kwargs):
         raise HTTPException(status_code=422, detail=str(exc))
     except events_catalog.GoalNotFound:
         raise HTTPException(status_code=404, detail="Not found")
+    except events_catalog.psycopg.errors.InvalidTextRepresentation:
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 def _optional_date(value: str | None, field: str) -> date | None:
@@ -787,6 +789,12 @@ async def web_search_events(
 async def web_create_event(payload: dict, force: bool = False, account: dict = Depends(require_web_account)) -> dict:
     _goals_available()
     return await asyncio.to_thread(_goal_call, events_catalog.create_event, account["owner_id"], payload, force=force)
+
+
+@app.patch("/api/web/events/{event_id}")
+async def web_update_event(event_id: str, payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    _goals_available()
+    return await asyncio.to_thread(_goal_call, events_catalog.update_event, account["owner_id"], event_id, payload)
 
 
 @app.get("/api/web/goals")

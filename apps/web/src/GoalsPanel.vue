@@ -35,10 +35,21 @@ const eventForm = reactive({
 })
 const confirmExport = ref(null)
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 1, fatigue_reported: false })
+const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 3, fatigue_reported: false })
 const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
+const adding = ref(false)
+const hasActivePlan = ref(false)
+async function loadActivePlan() {
+  try {
+    const body = await api('/api/web/training-plan')
+    const end = body?.plan?.end_date
+    hasActivePlan.value = Boolean(end && end >= new Date().toISOString().slice(0, 10))
+  } catch {
+    hasActivePlan.value = false
+  }
+}
 const READINESS = { normal: 'Normal', controlled: 'Controlada', recovery: 'Descarga' }
 
 function planRequest() {
@@ -72,6 +83,7 @@ async function savePlan() {
     await api('/api/web/goals/plan', { method: 'POST', body: JSON.stringify({ ...planRequest(), confirm: true }) })
     planSaved.value = 'Plan guardado como tu plan activo. El anterior queda en el historial.'
     confirmPlan.value = false
+    hasActivePlan.value = true
   } catch (cause) {
     if (cause.status !== 401) error.value = cause.message
   } finally {
@@ -251,6 +263,7 @@ async function saveGoal() {
     choosing.value = null
     results.value = null
     creating.value = false
+    adding.value = false
     duplicates.value = []
     await Promise.all([loadGoals(), loadUpcoming()])
     notice.value = `«${goal.event.name}» añadido a tus objetivos.`
@@ -387,7 +400,7 @@ async function updateGoal(goal, changes, message) {
   }
 }
 
-onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
+onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
 </script>
 
 <template>
@@ -499,7 +512,12 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
     </form>
 
     <section v-if="goals.length" class="goal-form goal-plan" aria-label="Plan hacia tus objetivos">
-      <h2>Plan hacia tus objetivos</h2>
+      <h2>Tu plan hacia estos objetivos</h2>
+      <p class="goal-meta">Crea las próximas semanas hasta tus carreras con tus días disponibles. Primero verás la propuesta; no se guarda hasta que la confirmes.</p>
+      <button class="primary-button" type="button" :disabled="busy || planForm.days.length < 2" @click="previewPlan">Crear mi plan</button>
+      <details class="goal-settings">
+      <summary>Ajustes del plan</summary>
+      <div class="goal-settings-grid">
       <span>Días disponibles</span>
       <div class="goal-days">
         <label v-for="(label, index) in WEEKDAYS" :key="label" class="goal-check">
@@ -515,12 +533,13 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       <select id="plan-strength" v-model.number="planForm.strength_sessions">
         <option v-for="n in [0, 1, 2, 3]" :key="n" :value="n">{{ n }}</option>
       </select>
-      <label for="plan-secondary">Sesiones de otro deporte</label>
+      <label for="plan-secondary">Sesiones de carrera a pie</label>
       <select id="plan-secondary" v-model.number="planForm.secondary_sessions">
         <option v-for="n in [0, 1, 2, 3, 4]" :key="n" :value="n">{{ n }}</option>
       </select>
       <label class="goal-check"><input v-model="planForm.fatigue_reported" type="checkbox" /> Hoy estoy cansado</label>
-      <button class="secondary-button" type="button" :disabled="busy || planForm.days.length < 2" @click="previewPlan">Ver propuesta</button>
+      </div>
+      </details>
 
       <div v-if="planPreview" class="goal-plan-preview">
         <p>
@@ -550,10 +569,13 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
           <button class="text-button" type="button" @click="confirmPlan = false">No</button>
         </template>
         <button v-else class="primary-button" type="button" :disabled="busy" @click="confirmPlan = true">Usar este plan</button>
-        <p v-if="planSaved" role="status">{{ planSaved }}</p>
       </div>
+      <p v-if="planSaved" role="status">{{ planSaved }} <a href="/plan">Ver en Plan de entrenamiento</a></p>
+    </section>
 
-      <h2>Ajustar la semana</h2>
+    <section v-if="goals.length && hasActivePlan" class="goal-form goal-plan" aria-label="Ajustar la semana">
+      <h2>¿Cambia algo esta semana?</h2>
+      <p class="goal-meta">Si estás cansado, has dormido mal o pierdes una sesión, te propongo cómo cambiar los próximos días de tu plan. No se aplica hasta que lo confirmes.</p>
       <label for="adjust-reason">Motivo</label>
       <select id="adjust-reason" v-model="adjustReason">
         <option v-for="(label, key) in ADJUST_REASONS" :key="key" :value="key">{{ label }}</option>
@@ -579,6 +601,9 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       </div>
     </section>
 
+    <button v-if="goals.length && !adding" class="secondary-button goal-add" type="button" @click="adding = true">Añadir objetivo</button>
+    <template v-if="adding || !goals.length">
+    <h2 v-if="goals.length">Añadir objetivo</h2>
     <form class="goal-search" role="search" @submit.prevent="runSearch">
       <label for="goal-q">Buscar carrera o evento</label>
       <input id="goal-q" v-model="search.q" type="search" maxlength="120" placeholder="Ej.: Castellón gravel" />
@@ -628,6 +653,8 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       <button v-if="!creating" class="text-button" type="button" @click="openCreate">
         ¿No aparece? Crear evento</button>
     </div>
+    <button v-if="goals.length" class="text-button" type="button" @click="adding = false; results = null">Cerrar</button>
+    </template>
 
     <form v-if="choosing" class="goal-form" @submit.prevent="saveGoal">
       <h2>Objetivo: {{ choosing.name }}</h2>

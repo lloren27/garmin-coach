@@ -77,7 +77,7 @@ from .delay_notices import (
 from .response_timing import format_late_delivery
 from .store import load_queue_snapshot, load_operational_documents
 from .queue_status import empty_snapshot
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
 from . import (
@@ -119,6 +119,8 @@ from .store import (
 from . import store
 from . import web_auth
 from . import activity_repository
+from . import events_catalog
+from . import goal_planner
 from .web_dashboard import MADRID, build_dashboard, week_bounds
 from .web_activities import get_activity_detail, get_activity_month
 from .strength import handle_strength_command
@@ -251,12 +253,14 @@ async def create_web_session(request: Request, response: Response, payload: dict
         secure=True, httponly=True, samesite="lax", path="/",
     )
     return {**{key: account[key] for key in ("account_id", "owner_id", "email", "csrf_token")},
-            "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
+            "wellness_enabled": getattr(settings, "web_wellness_enabled", False),
+            "goals_enabled": getattr(settings, "goals_enabled", False)}
 
 
 @app.get("/api/web/me")
 async def web_me(account: dict = Depends(require_web_account)) -> dict:
-    return {**account, "wellness_enabled": getattr(settings, "web_wellness_enabled", False)}
+    return {**account, "wellness_enabled": getattr(settings, "web_wellness_enabled", False),
+            "goals_enabled": getattr(settings, "goals_enabled", False)}
 
 
 @app.delete("/api/web/session", status_code=204)
@@ -740,6 +744,200 @@ def wellness_history(x_sync_secret: str | None = Header(default=None), limit: in
     require_sync_secret(x_sync_secret)
     owner_id = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
     return {"wellness_days": _effective_wellness_days(owner_id, min(max(limit, 1), 120))}
+
+
+def _goals_available() -> None:
+    if not getattr(settings, "goals_enabled", False):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _goal_call(func, *args, **kwargs):
+    try:
+        return func(*args, **kwargs)
+    except events_catalog.EventValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except events_catalog.GoalNotFound:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _optional_date(value: str | None, field: str) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{field} must be YYYY-MM-DD")
+
+
+@app.get("/api/web/events")
+async def web_search_events(
+    q: str = Query(default="", max_length=120), sport: str | None = None,
+    date_from: str | None = Query(default=None, alias="from"), date_to: str | None = Query(default=None, alias="to"),
+    country: str | None = Query(default=None, max_length=2), account: dict = Depends(require_web_account),
+) -> dict:
+    _goals_available()
+    events = await asyncio.to_thread(
+        _goal_call, events_catalog.search_events, account["owner_id"], q=q, sport=sport,
+        date_from=_optional_date(date_from, "from"), date_to=_optional_date(date_to, "to"), country=country,
+    )
+    return {"events": events}
+
+
+@app.post("/api/web/events")
+async def web_create_event(payload: dict, force: bool = False, account: dict = Depends(require_web_account)) -> dict:
+    _goals_available()
+    return await asyncio.to_thread(_goal_call, events_catalog.create_event, account["owner_id"], payload, force=force)
+
+
+@app.get("/api/web/goals")
+async def web_list_goals(include_past: bool = False, account: dict = Depends(require_web_account)) -> dict:
+    _goals_available()
+    goals = await asyncio.to_thread(_goal_call, events_catalog.list_goals, account["owner_id"], include_past=include_past)
+    return {"goals": goals}
+
+
+@app.post("/api/web/goals")
+async def web_create_goal(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    _goals_available()
+    return await asyncio.to_thread(_goal_call, events_catalog.create_goal, account["owner_id"], payload)
+
+
+@app.patch("/api/web/goals/{goal_id}")
+async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    _goals_available()
+    return await asyncio.to_thread(_goal_call, events_catalog.update_goal, account["owner_id"], goal_id, payload)
+
+
+def _done_this_week(owner_id: str, today: date) -> list[dict]:
+    """Completed activities of the current week, with their training load, for the planner."""
+    monday = today - timedelta(days=today.weekday())
+    try:
+        rows = activity_repository.read_activity_range(owner_id, monday, today + timedelta(days=1))
+    except Exception:
+        logger.exception("Could not read this week's activities for the goal planner")
+        return []
+    done = []
+    for row in rows:
+        document = row.get("document") if isinstance(row.get("document"), dict) else {}
+        done.append({"date": str(row.get("activity_date"))[:10], "sport": row.get("sport"),
+                     "training_load": document.get("training_load")})
+    return done
+
+
+def _goal_plan_for(owner_id: str, payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Invalid plan request")
+    today = datetime.now(MADRID).date()
+    try:
+        availability = goal_planner.Availability.from_payload(payload.get("availability"))
+        ftp = payload.get("ftp")
+        if ftp is None:
+            ftp = (load_profile() or {}).get("ftp")
+        ftp = float(ftp) if ftp not in (None, "") else None
+        if ftp is not None and not 50 <= ftp <= 600:
+            raise goal_planner.PlanInputError("ftp must be between 50 and 600 W")
+        return goal_planner.build_goal_plan(
+            events_catalog.list_goals(owner_id), today=today,
+            wellness_days=_effective_wellness_days(owner_id, 35), availability=availability, ftp=ftp,
+            fatigue_reported=payload.get("fatigue_reported") is True, owner_id=owner_id,
+            done_activities=_done_this_week(owner_id, today),
+        )
+    except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/api/web/goals/plan/preview")
+async def web_goal_plan_preview(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Compute the goal-based plan without saving anything."""
+    _goals_available()
+    return {"plan": await asyncio.to_thread(_goal_plan_for, account["owner_id"], payload)}
+
+
+@app.post("/api/web/goals/plan")
+async def web_goal_plan_save(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Save the goal-based plan as the active training plan (the previous one stays as history)."""
+    _goals_available()
+    if payload.get("confirm") is not True:
+        raise HTTPException(status_code=422, detail="confirm must be true to replace the active plan")
+
+    def build_and_save() -> dict:
+        plan = _goal_plan_for(account["owner_id"], payload)
+        saved = save_training_plan(plan, account["owner_id"])
+        return {"plan_id": saved["id"], "start_date": saved["start_date"], "end_date": saved["end_date"]}
+
+    return await asyncio.to_thread(build_and_save)
+
+
+@app.post("/api/web/goals/plan/adjust")
+async def web_goal_plan_adjust(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Propose an adjustment of the coming days; with confirm=true it is saved as the active plan."""
+    _goals_available()
+    reason = payload.get("reason") if isinstance(payload, dict) else None
+    if reason not in goal_planner.ADJUST_REASONS:
+        raise HTTPException(status_code=422, detail="reason must be fatigue, missed_session, availability or poor_sleep")
+    owner_id = account["owner_id"]
+
+    def propose() -> dict:
+        request = {**payload, "fatigue_reported": reason in {"fatigue", "poor_sleep"} or payload.get("fatigue_reported") is True}
+        new_plan = _goal_plan_for(owner_id, request)
+        today = datetime.now(MADRID).date()
+        proposal = goal_planner.adjustment_proposal(load_active_training_plan(owner_id), new_plan, reason=reason, today=today)
+        if payload.get("confirm") is True:
+            new_plan["goal_plan"]["adjustment"] = {k: proposal[k] for k in ("reason", "summary")}
+            saved = save_training_plan(new_plan, owner_id)
+            return {"proposal": proposal, "saved": True, "plan_id": saved["id"]}
+        return {"proposal": proposal, "saved": False}
+
+    return await asyncio.to_thread(propose)
+
+
+def _sync_goal_owner() -> str:
+    owner_id = getattr(settings, "web_sync_owner_id", None) or settings.telegram_allowed_user_id
+    if not owner_id:
+        raise HTTPException(status_code=503, detail="Goal owner is not configured")
+    return owner_id
+
+
+@app.get("/goals")
+def sync_goals(x_sync_secret: str | None = Header(default=None)) -> dict:
+    """Active goals for the local coach worker."""
+    require_sync_secret(x_sync_secret)
+    _goals_available()
+    return {"goals": _goal_call(events_catalog.list_goals, _sync_goal_owner())}
+
+
+@app.get("/goals/intervals-exports")
+def sync_pending_goal_exports(x_sync_secret: str | None = Header(default=None)) -> dict:
+    require_sync_secret(x_sync_secret)
+    _goals_available()
+    return {"goals": _goal_call(events_catalog.pending_intervals_exports, _sync_goal_owner())}
+
+
+@app.post("/goals/{goal_id}/intervals-export")
+def sync_record_goal_export(goal_id: str, payload: dict, x_sync_secret: str | None = Header(default=None)) -> dict:
+    require_sync_secret(x_sync_secret)
+    _goals_available()
+    return _goal_call(
+        events_catalog.record_intervals_export, _sync_goal_owner(), goal_id,
+        ok=payload.get("ok") is True, intervals_event_id=payload.get("intervals_event_id"),
+    )
+
+
+@app.post("/goals/import-intervals")
+def sync_import_intervals_races(payload: dict, x_sync_secret: str | None = Header(default=None)) -> dict:
+    require_sync_secret(x_sync_secret)
+    _goals_available()
+    races = payload.get("races")
+    if not isinstance(races, list) or len(races) > 50:
+        raise HTTPException(status_code=422, detail="races must be a list of at most 50")
+    owner_id = _sync_goal_owner()
+    imported, errors = [], []
+    for race in races:
+        try:
+            imported.append(events_catalog.import_intervals_race(owner_id, race))
+        except events_catalog.EventValidationError as exc:
+            errors.append({"id": str((race or {}).get("id")), "error": str(exc)})
+    return {"imported": imported, "errors": errors}
 
 
 @app.get("/ai/jobs/next")

@@ -20,6 +20,7 @@ class Settings:
     training_plan_activity_links_enabled: bool = os.getenv("TRAINING_PLAN_ACTIVITY_LINKS_ENABLED", "false").lower() == "true"
     training_plan_activity_writes_enabled: bool = os.getenv("TRAINING_PLAN_ACTIVITY_WRITES_ENABLED", "false").lower() == "true"
     training_plan_components_enabled: bool = os.getenv("TRAINING_PLAN_COMPONENTS_ENABLED", "false").lower() == "true"
+    goals_enabled: bool = os.getenv("GOALS_ENABLED", "false").lower() == "true"
     web_chat_pending_limit: int = int(os.getenv("WEB_CHAT_PENDING_LIMIT", "2"))
     web_chat_ttl_hours: int = int(os.getenv("WEB_CHAT_TTL_HOURS", "24"))
 

@@ -185,6 +185,15 @@ def get_json(path: str) -> dict[str, Any]:
     return response.json()
 
 
+def fetch_goals() -> list[dict[str, Any]]:
+    """Active athlete goals (Stage 4). Missing endpoint or flag off means no goals, never a failure."""
+    try:
+        goals = get_json("/goals").get("goals")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return []
+    return [goal for goal in goals if isinstance(goal, dict)] if isinstance(goals, list) else []
+
+
 WEEK_PLANS_UNAVAILABLE = {"week_context_status": "unavailable"}
 
 
@@ -1646,7 +1655,7 @@ def _maybe_run_coach_v5(
     )
     try:
         result = run_coach_v5(
-            question, {**context, "saved_races": load_saved_races(COACH_RACES_FILE)},
+            question, {**context, "saved_races": load_saved_races(COACH_RACES_FILE), "goals": fetch_goals()},
             now=created_at, model_call=model_call,
             power_provider=COACH_V5_DETAILS_PROVIDER if COACH_V5_DETAILS_PROVIDER.enabled else None,
             budget_seconds=budget,

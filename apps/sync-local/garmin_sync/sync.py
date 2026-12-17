@@ -1155,8 +1155,22 @@ def main() -> int:
     response = httpx.post(f"{API_URL}/sync", json=payload, headers=headers, timeout=30)
     response.raise_for_status()
     print(json.dumps(response.json(), indent=2))
+    maybe_run_goals_sync(headers)
     maybe_run_wattwise_bridge()
     return 0
+
+
+def maybe_run_goals_sync(headers: dict[str, str]) -> None:
+    from . import goals_sync
+
+    if not goals_sync.enabled():
+        return
+    provider = IntervalsIcuProvider(os.getenv("INTERVALS_ICU_API_KEY", ""),
+                                    athlete_id=os.getenv("INTERVALS_ICU_ATHLETE_ID", "0"))
+    try:
+        print(json.dumps({"goals_sync": goals_sync.run_goals_sync(provider, API_URL, headers)}))
+    except Exception as exc:  # never break the main sync
+        print(json.dumps({"goals_sync": "skipped", "error": type(exc).__name__}))
 
 
 def maybe_run_wattwise_bridge() -> None:

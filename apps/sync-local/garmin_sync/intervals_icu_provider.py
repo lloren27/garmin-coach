@@ -47,12 +47,14 @@ class IntervalsIcuProvider:
 
     def __init__(self, api_key: str, athlete_id: str = "0", timezone_name: str = "Europe/Madrid",
                  api_url: str = INTERVALS_API_URL,
-                 http_get: Callable[..., Any] | None = None) -> None:
+                 http_get: Callable[..., Any] | None = None,
+                 http_post: Callable[..., Any] | None = None) -> None:
         self._api_key = (api_key or "").strip()
         self._athlete = (athlete_id or "0").strip() or "0"
         self._timezone = ZoneInfo(timezone_name)
         self._api_url = api_url.rstrip("/")
         self._get = http_get or requests.get
+        self._post = http_post or requests.post
 
     @property
     def enabled(self) -> bool:
@@ -126,6 +128,113 @@ class IntervalsIcuProvider:
                 if normalized:
                     days[str(record["id"])[:10]] = normalized
         return days, {"status": "ok", "records_received": len(days)}
+
+
+    # ------------------------------------------------------------------ races (Stage 4 goals)
+
+    def fetch_races(self, start_day: date, end_day: date) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """RACE_A/B/C events from the athlete's calendar, enriched from the shared race when linked."""
+        if not self.enabled:
+            return [], {"status": "disabled"}
+        try:
+            payload = self._request(f"/athlete/{self._athlete}/events",
+                                    {"oldest": start_day.isoformat(), "newest": end_day.isoformat(),
+                                     "category": ",".join(RACE_CATEGORIES)})
+        except _IntervalsError as exc:
+            return [], {"status": exc.status}
+        if not isinstance(payload, list):
+            return [], {"status": "invalid_data"}
+        races = []
+        for record in payload:
+            if not isinstance(record, dict) or record.get("category") not in RACE_CATEGORIES:
+                continue
+            shared = None
+            if record.get("shared_event_id"):
+                try:
+                    shared = self._request(f"/shared-event/{int(record['shared_event_id'])}", {})
+                except (_IntervalsError, TypeError, ValueError):
+                    shared = None
+            races.append(normalize_race(record, shared if isinstance(shared, dict) else None))
+        return races, {"status": "ok", "records_received": len(races)}
+
+    def create_race(self, goal: dict[str, Any]) -> tuple[str | None, str]:
+        """Write a confirmed goal to the calendar; ``uid`` makes a retry update instead of duplicate."""
+        if not self.enabled:
+            return None, "disabled"
+        body = race_event_body(goal)
+        try:
+            response = self._post(f"{self._api_url}/athlete/{self._athlete}/events",
+                                  params={"upsertOnUid": "true"}, json=body, auth=("API_KEY", self._api_key),
+                                  headers={"Accept": "application/json"}, timeout=30)
+        except requests.RequestException:
+            return None, "network_error"
+        if response.status_code in {401, 403}:
+            return None, "auth_error"
+        if response.status_code not in {200, 201}:
+            return None, "api_error"
+        try:
+            event_id = response.json().get("id")
+        except (ValueError, AttributeError):
+            return None, "invalid_data"
+        return (str(event_id), "ok") if event_id is not None else (None, "invalid_data")
+
+
+RACE_CATEGORIES = ("RACE_A", "RACE_B", "RACE_C")
+_SPORT_TO_INTERVALS = {"running": "Run", "trail": "TrailRun", "cycling": "Ride", "gravel": "GravelRide",
+                       "mtb": "MountainBikeRide", "swimming": "Swim", "triathlon": "Ride", "duathlon": "Run"}
+_INTERVALS_TO_SPORT = {"Run": "running", "VirtualRun": "running", "TrailRun": "trail", "Ride": "cycling",
+                       "VirtualRide": "cycling", "GravelRide": "gravel", "MountainBikeRide": "mtb", "Swim": "swimming",
+                       "OpenWaterSwim": "swimming"}
+
+
+def normalize_race(record: dict[str, Any], shared: dict[str, Any] | None = None) -> dict[str, Any]:
+    shared = shared or {}
+    types = shared.get("types") or [record.get("type")]
+    sports = list(dict.fromkeys(_INTERVALS_TO_SPORT.get(str(t), "other") for t in types if t)) or ["other"]
+    courses = []
+    for course in shared.get("courses") or []:
+        if isinstance(course, dict) and course.get("name"):
+            item: dict[str, Any] = {"name": str(course["name"])[:80]}
+            distance = _number(course.get("distance"))
+            if distance:
+                item["distance_km"] = round(distance / 1000, 1)
+            gain = _number(course.get("elevation_gain") or course.get("total_elevation_gain"))
+            if gain is not None:
+                item["elevation_m"] = round(gain)
+            courses.append(item)
+    country = shared.get("country")
+    return {
+        "id": str(record.get("id")),
+        "category": record.get("category"),
+        "name": shared.get("name") or record.get("name"),
+        "start_date_local": shared.get("start_date_local") or record.get("start_date_local"),
+        "sports": sports[:6],
+        "shared_event_id": record.get("shared_event_id"),
+        "country": country if isinstance(country, str) and len(country) == 2 else None,
+        "region": shared.get("region"),
+        "city": shared.get("location"),
+        "lat": _number(shared.get("lat")),
+        "lon": _number(shared.get("lon")),
+        "website": shared.get("website") if str(shared.get("website") or "").startswith(("http://", "https://")) else None,
+        "courses": courses[:12],
+    }
+
+
+def race_event_body(goal: dict[str, Any]) -> dict[str, Any]:
+    event = goal["event"]
+    sport = (event.get("sports") or ["other"])[0]
+    body: dict[str, Any] = {
+        "category": f"RACE_{goal.get('priority') or 'A'}",
+        "start_date_local": f"{event['start_date']}T00:00:00",
+        "name": event["name"],
+        "type": _SPORT_TO_INTERVALS.get(sport, "Other"),
+        "uid": f"trainer-goal-{goal['id']}",
+        "description": "Objetivo creado desde trAIner",
+    }
+    course = next((c for c in event.get("courses") or [] if c.get("name") == goal.get("course_name")), None)
+    if course and course.get("distance_km"):
+        body["distance"] = round(course["distance_km"] * 1000)
+    return body
 
 
 _SPORT_ALIASES = {"virtualride": "VirtualRide", "gravelride": "GravelRide", "mountainbikeride": "MountainBikeRide",

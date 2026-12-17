@@ -1,0 +1,161 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import GoalsPanel from './GoalsPanel.vue'
+
+const response = (status, data) => ({ ok: status >= 200 && status < 300, status, json: async () => data })
+const castellon = {
+  id: 'e1', name: 'Castellón Gravel Race', sports: ['gravel'], start_date: '2027-02-21', city: 'Castellón',
+  country: 'ES', courses: [{ name: 'Largo', distance_km: 110 }], visibility: 'public', mine: false,
+}
+const goal = { id: 'g1', priority: 'A', course_name: 'Largo', target: { kind: 'finish' }, status: 'active',
+  intervals_export: 'none', event: castellon }
+
+afterEach(() => vi.restoreAllMocks())
+
+function router(routes) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+    const key = `${init.method || 'GET'} ${String(url).split('?')[0]}`
+    const handler = routes[key]
+    if (!handler) throw new Error(`unexpected ${key}`)
+    return typeof handler === 'function' ? handler(url, init) : handler
+  })
+}
+
+test('lists goals and searches events', async () => {
+  const fetch = router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'GET /api/web/events': response(200, { events: [castellon] }),
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Castellón Gravel Race')
+  expect(wrapper.text()).toContain('Largo')
+  await wrapper.find('#goal-q').setValue('castellon')
+  await wrapper.find('form.goal-search').trigger('submit')
+  await flushPromises()
+  expect(fetch.mock.calls.some(([url]) => String(url).startsWith('/api/web/events?q=castellon'))).toBe(true)
+  expect(wrapper.text()).toContain('Elegir como objetivo')
+  wrapper.unmount()
+})
+
+test('creates a goal from a search result and offers intervals export with confirmation', async () => {
+  let posted
+  let patched
+  let goalsCall = 0
+  router({
+    'GET /api/web/goals': () => response(200, { goals: goalsCall++ ? [goal] : [] }),
+    'GET /api/web/events': response(200, { events: [castellon] }),
+    'POST /api/web/goals': (_url, init) => { posted = JSON.parse(init.body); return response(200, goal) },
+    'PATCH /api/web/goals/g1': (_url, init) => { patched = { body: JSON.parse(init.body), headers: init.headers }; return response(200, goal) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.find('form.goal-search').trigger('submit')
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Elegir como objetivo').trigger('click')
+  await wrapper.find('#goal-priority').setValue('B')
+  await wrapper.find('form.goal-form').trigger('submit')
+  await flushPromises()
+  expect(posted).toEqual({ event_id: 'e1', priority: 'B', course_name: 'Largo', target: { kind: 'finish' } })
+  expect(wrapper.text()).toContain('¿Añadir a tu calendario de intervals.icu')
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, añadir').trigger('click')
+  await flushPromises()
+  expect(patched.body).toEqual({ export_to_intervals: true })
+  expect(patched.headers['X-CSRF-Token']).toBe('csrf')
+  wrapper.unmount()
+})
+
+test('empty search opens the create form and shows duplicates before creating', async () => {
+  const bodies = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [] }),
+    'GET /api/web/events': response(200, { events: [] }),
+    'POST /api/web/events': (url, init) => {
+      bodies.push({ url: String(url), body: JSON.parse(init.body) })
+      return String(url).includes('force=true')
+        ? response(200, { created: true, event: { ...castellon, id: 'e2', mine: true } })
+        : response(200, { created: false, duplicates: [castellon] })
+    },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.find('#goal-q').setValue('Castellon gravel')
+  await wrapper.find('form.goal-search').trigger('submit')
+  await flushPromises()
+  expect(wrapper.find('#event-name').element.value).toBe('Castellon gravel')
+  await wrapper.find('#event-date').setValue('2027-02-21')
+  await wrapper.find('form.goal-form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain('¿Es alguno de estos?')
+  await wrapper.findAll('button').find((b) => b.text() === 'No, es otro: crearlo').trigger('click')
+  await flushPromises()
+  expect(bodies[1].url).toContain('force=true')
+  expect(bodies[0].body).toMatchObject({ name: 'Castellon gravel', sports: ['running'], start_date: '2027-02-21', visibility: 'public' })
+  expect(wrapper.text()).toContain('Objetivo: Castellón Gravel Race')
+  wrapper.unmount()
+})
+
+test('unauthorized emits event', async () => {
+  router({ 'GET /api/web/goals': response(401, {}) })
+  const wrapper = mount(GoalsPanel)
+  await flushPromises()
+  expect(wrapper.emitted('unauthorized')).toBeTruthy()
+  wrapper.unmount()
+})
+
+test('previews a goal plan and saves it only after confirmation', async () => {
+  const calls = []
+  const preview = {
+    sessions: [{ sequence: 0, date: '2026-12-19', title: 'Umbral', duration_min: 75, description: '3×12 min. Potencia objetivo: 253–281 W.' }],
+    goal_plan: { ctl: 63.3, tsb: 5.4, readiness: 'normal', reasons: [], week_load_planned: 480, week_load_target: 479,
+      macro: [{ week_start: '2026-12-14', phase: 'build', label: 'Construcción', target_load: 479, events: [] },
+        { week_start: '2027-02-15', phase: 'race', label: 'Semana de carrera', target_load: 251, events: [{ name: 'Castellón Gravel Race', date: '2027-02-21' }] }] },
+  }
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/preview': (_u, init) => { calls.push(['preview', JSON.parse(init.body)]); return response(200, { plan: preview }) },
+    'POST /api/web/goals/plan': (_u, init) => { calls.push(['save', JSON.parse(init.body)]); return response(200, { plan_id: 'p1' }) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.find('#plan-hours').setValue('8')
+  await wrapper.findAll('button').find((b) => b.text() === 'Ver propuesta').trigger('click')
+  await flushPromises()
+  expect(calls[0][1]).toEqual({ availability: { days: [1, 2, 3, 5, 6], long_day: 6, strength_sessions: 1, secondary_sessions: 1, weekly_hours: 8 }, fatigue_reported: false })
+  expect(wrapper.text()).toContain('Umbral')
+  expect(wrapper.text()).toContain('🏁 Castellón Gravel Race')
+  await wrapper.findAll('button').find((b) => b.text() === 'Usar este plan').trigger('click')
+  expect(calls.filter((c) => c[0] === 'save')).toHaveLength(0)
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, guardar plan').trigger('click')
+  await flushPromises()
+  expect(calls.at(-1)[1].confirm).toBe(true)
+  expect(wrapper.text()).toContain('Plan guardado como tu plan activo')
+  wrapper.unmount()
+})
+
+test('adjustment is proposed first and applied only after confirmation', async () => {
+  const bodies = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/adjust': (_u, init) => {
+      const body = JSON.parse(init.body)
+      bodies.push(body)
+      return response(200, body.confirm ? { saved: true, proposal: {} } : { saved: false, proposal: {
+        summary: 'Bajo la carga.', load_before: 480, load_after: 300, removed: [{ date: '2026-12-19', title: 'Umbral', duration_min: 75 }],
+        added: [{ date: '2026-12-19', title: 'Rodaje suave', duration_min: 60 }] } })
+    },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === 'Proponer ajuste').trigger('click')
+  await flushPromises()
+  expect(bodies[0].reason).toBe('fatigue')
+  expect(bodies[0].confirm).toBeUndefined()
+  expect(wrapper.text()).toContain('480 → 300 TSS')
+  await wrapper.findAll('button').find((b) => b.text() === 'Aplicar ajuste').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, aplicar').trigger('click')
+  await flushPromises()
+  expect(bodies[1].confirm).toBe(true)
+  expect(wrapper.text()).toContain('Ajuste aplicado')
+  wrapper.unmount()
+})

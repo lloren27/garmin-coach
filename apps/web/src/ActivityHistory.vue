@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
   month: { type: String, required: true },
@@ -121,7 +122,7 @@ watch(() => [props.month, props.sport, props.offset, retryCount.value], async ([
       <ul v-else class="activity-list">
         <li v-for="activity in page.items" :key="activity.id" class="history-row">
           <a class="activity-row history-activity-row" :href="activityHref(activity.id)" @click.prevent="$emit('navigate', activityHref(activity.id))">
-            <span class="activity-sport" :class="activity.sport">{{ sportNames[activity.sport] || 'Otro' }}</span>
+            <span class="activity-sport" :class="activity.sport"><AppIcon :name="activity.sport || 'other'" :size="14" />{{ sportNames[activity.sport] || 'Otro' }}</span>
             <span class="activity-date">{{ dateLabel(activity.date) }}</span>
             <span class="activity-time">{{ dateTimeLabel(activity.started_at) }}</span>
             <span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' : `${activity.duration_minutes} min` }}<span v-if="activity.sport !== 'strength' && activity.distance_km != null"> · {{ activity.distance_km }} km</span></span>

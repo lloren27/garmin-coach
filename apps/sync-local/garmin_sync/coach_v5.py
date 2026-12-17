@@ -44,7 +44,7 @@ from .coach_intent import DateResolutionScope, InvalidDateError, resolve_dates
 MADRID = ZoneInfo("Europe/Madrid")
 MAX_TARGET_ACTIVITIES = 3
 MAX_WEEK_DAYS = 14
-ANSWER_MAX_CHARS = 2200
+ANSWER_MAX_CHARS = 3000
 
 
 def v5_enabled() -> bool:
@@ -62,7 +62,7 @@ class V5Answer(BaseModel):
     direct_answer: str = Field(min_length=10, max_length=500)
     interpretation: str = Field(min_length=20, max_length=1200)
     conclusion: str = Field(min_length=10, max_length=500)
-    recommendation: str = Field(min_length=10, max_length=800)
+    recommendation: str = Field(min_length=10, max_length=1400)
     score: str = Field(default="", max_length=300)
     confidence: str = Field(pattern="^(alta|media|baja)$")
     missing_data: list[str] = Field(default_factory=list, max_length=6)
@@ -253,7 +253,9 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         notes.append("El paquete NO contiene parciales ni vueltas: no se puede decir cuál fue el más rápido. "
                      "El ritmo de la actividad es el ritmo medio, no un parcial.")
 
-    if wants_power_curve(question):
+    asks_max_power = bool(re.search(r"\bpotencia\s+maxima\b", _normalize(question)))
+    lacks_max_power = targets and not any(item.get("max_power") for item in targets)
+    if wants_power_curve(question) or (asks_max_power and lacks_max_power and power_provider is not None):
         packet["best_power"] = _best_power(targets, power_provider, deadline, notes)
 
     packet["recovery"] = recovery_status(series, focus_day)
@@ -320,6 +322,8 @@ Reglas:
 - Si el atleta pide una puntuación (por ejemplo de 1 a 5), dala y justifícala con las cifras.
 - No des consejos médicos. Si ves señales de sobrecarga (pulso en reposo alto y VFC baja varios días), recomienda consultar a un profesional.
 - No propongas cambios en el plan guardado: puedes sugerir, pero el cambio lo aprueba el atleta en su flujo.
+- Distingue la SESIÓN de la SEMANA: el coste de la sesión se juzga con session_intensity, intensity_factor,
+  training_load y verdict; el acumulado se juzga con acute_chronic_ratio y load_trend. No mezcles uno con otro.
 - La conclusión debe concordar con "verdict" (load_vs_own, intensity_vs_own, efficiency_vs_own) y con "load_trend". No digas "exigente" si load_vs_own es lower o much_lower.
 - Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
 - ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
@@ -358,11 +362,28 @@ RESPONSE_SCHEMA = {
 }
 
 
+_SCORE_REQUEST = re.compile(r"\b(?:puntu\w*|nota\w*|califica\w*|del 1 al|de 1 a|0 ?- ?10|1 ?- ?5|horquilla|escala)\b")
+_WEEK_REQUEST = re.compile(r"\b(?:semana (?:posterior|siguiente|que viene|proxima)|proxima semana|"
+                           r"proximos 7 dias|siete dias|7 dias)\b")
+
+
+def asks_score(question: str) -> bool:
+    return bool(_SCORE_REQUEST.search(_normalize(question)))
+
+
 def build_messages(question: str, packet: dict[str, Any]) -> list[dict[str, str]]:
+    reminders = []
+    if not asks_score(question):
+        reminders.append('No pidió puntuación: deja "score" vacío.')
+    if _WEEK_REQUEST.search(_normalize(question)):
+        reminders.append('Pide una semana: en "recommendation" propone los 7 días, uno a uno (lunes a domingo o día 1 a 7).')
+    if packet.get("best_power"):
+        reminders.append("Usa best_power si la pregunta habla de esfuerzos, potencia o FTP.")
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "PREGUNTA:\n" + question.strip() + "\n\nPAQUETE:\n"
-         + json.dumps(_prune(packet), ensure_ascii=False, separators=(",", ":"))},
+         + json.dumps(_prune(packet), ensure_ascii=False, separators=(",", ":"))
+         + ("\n\nRECUERDA: " + " ".join(reminders) if reminders else "")},
     ]
 
 
@@ -408,8 +429,10 @@ def ungrounded_numbers(answer: str, packet: dict[str, Any], question: str) -> li
     for value in _numbers(text):
         if value <= 10 and value == int(value):
             continue  # scales (1-5), counts of days or sessions
-        if any(abs(value - ref) <= max(0.06, abs(ref) * 0.006) or value == round(ref)
-               or value == round(ref, 1) or value == abs(round(ref)) for ref in allowed):
+        integer = value == int(value)
+        if any(abs(value - abs(ref)) <= max(0.06, abs(ref) * 0.006)
+               or (integer and abs(ref) >= 10 and abs(value - abs(ref)) < 1)
+               or value == round(abs(ref), 1) for ref in allowed):
             continue
         problems.append(f"{value:g}")
     return problems
@@ -492,7 +515,11 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
             lines.append(f"Lo que sí tengo es el ritmo medio: {facts['pace']}.")
         elif facts.get("avg_speed_kmh"):
             lines.append(f"Lo que sí tengo es la velocidad media: {_number_es(facts['avg_speed_kmh'])} km/h.")
-        lines.append("Para ver los parciales, activa la lectura de vueltas de Garmin (Coach V4.1).")
+        if facts.get("source") == "garmin":
+            lines.append("Los parciales están en Garmin; puedo leerlos cuando se active la lectura de vueltas.")
+        else:
+            lines.append("Esta actividad llegó desde " + str(facts.get("source") or "otra plataforma").capitalize()
+                         + ", que no me envía los parciales.")
         return " ".join(lines)
     if wants_power_curve(question):
         best = next((item for item in packet.get("best_power") or [] if item.get("date") == facts.get("date")), None)
@@ -511,7 +538,10 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
             ftp = packet["athlete"]["ftp_w"]
             lines.append(f"Tu FTP registrado en Garmin es {ftp} W.")
         if wanted:
-            lines.append(f"Resto de duraciones: {listing}.")
+            rest = ", ".join(f"{label.replace('min', ' min')}: {watts} W" for label, watts in windows.items()
+                             if label != wanted)
+            if rest:
+                lines.append(f"Otras duraciones: {rest}.")
         return " ".join(lines)
     metrics = [
         (r"potencia maxima", "max_power_w", "potencia máxima", " W"),
@@ -525,6 +555,13 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
     ]
     for pattern, key, label, unit in metrics:
         if re.search(pattern, normalized):
+            if key == "max_power_w" and key not in facts:
+                best = next((item for item in packet.get("best_power") or []
+                             if item.get("date") == facts.get("date")), None)
+                one_minute = (best or {}).get("best_mean_power_w", {}).get("1min")
+                if one_minute:
+                    return (f"Garmin no me da la potencia máxima puntual de {_activity_label(facts)}, pero tu "
+                            f"mejor minuto fue de {one_minute} W.")
             if key not in facts:
                 return (f"No tengo la {label} de {_activity_label(facts)} en el resumen sincronizado."
                         if label.startswith(("potencia", "distancia", "duración")) else
@@ -600,6 +637,8 @@ def run_coach_v5(question: str, context: dict[str, Any], *, now: datetime, model
                 {"role": "user", "content": "La respuesta no era JSON válido con todos los campos pedidos (direct_answer, interpretation, score, conclusion, recommendation, confidence, missing_data). Repítela en ese formato."},
             ]
             continue
+        if not asks_score(question) and parsed.score:
+            parsed = parsed.model_copy(update={"score": ""})
         answer_text = parsed.text()
         problems = ungrounded_numbers(answer_text, packet, question)
         problems += unsupported_claims(answer_text, packet)

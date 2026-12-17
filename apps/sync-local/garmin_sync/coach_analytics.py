@@ -258,7 +258,10 @@ def activity_facts(activity: dict[str, Any], ftp_w: float | None = None) -> dict
     elif hr and speed and sport == "running":
         facts["metres_per_beat"] = _round(speed * 1000 / 60 / hr, 2)
     if ftp_w and _number(activity.get("normalized_power")):
-        facts["intensity_factor"] = _round(_number(activity.get("normalized_power")) / ftp_w, 2)
+        factor = _number(activity.get("normalized_power")) / ftp_w
+        facts["intensity_factor"] = _round(factor, 2)
+        facts["session_intensity"] = ("easy" if factor < 0.75 else "moderate" if factor < 0.85
+                                      else "hard" if factor < 0.95 else "very_hard")
     return {key: value for key, value in facts.items() if value is not None}
 
 

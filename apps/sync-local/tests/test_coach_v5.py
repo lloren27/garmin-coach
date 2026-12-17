@@ -14,6 +14,7 @@ from garmin_sync.coach_analytics import (
 )
 from garmin_sync.coach_v5 import (
     V5Failure,
+    build_messages,
     build_packet,
     detect_sport,
     is_lap_question,
@@ -297,6 +298,42 @@ class RunTests(unittest.TestCase):
                               context(), now=NOW, model_call=fake_model([]), power_provider=Provider())
         self.assertIn("20 minutos", result.answer)
         self.assertIn("260 W", result.answer)
+
+    def test_rounded_packet_numbers_are_accepted(self):
+        packet = build_packet("Analiza mi entrenamiento de ciclismo del 9 de diciembre.", context(), now=NOW)
+        packet["load"]["acute_chronic_ratio"] = 0.86
+        packet["extra"] = {"delta_pct": 70.6}
+        self.assertEqual(ungrounded_numbers("La carga fue un 70 % menor.", packet, ""), [])
+        self.assertEqual(ungrounded_numbers("El ratio es 86.", packet, ""), ["86"])
+
+    def test_unrequested_score_is_dropped(self):
+        model = fake_model([structured("Ayer moviste 215 W normalizados.", score="4 de 5: sesión dura.")])
+        result = run_coach_v5("Analiza mi entrenamiento de ayer", context(), now=NOW, model_call=model)
+        self.assertNotIn("4 de 5", result.answer)
+        self.assertIn('deja "score" vacío', model.calls[0][1]["content"])
+        week = build_messages("¿Como seria una semana posterior óptima? puntúa del 1 al 5",
+                              build_packet("que tal hoy", context(), now=NOW))
+        self.assertIn("7 días", week[1]["content"])
+        self.assertNotIn('deja "score" vacío', week[1]["content"])
+
+    def test_lap_template_names_non_garmin_source(self):
+        ctx = context()
+        ctx["sync"]["payload"]["summary"]["activities"][-1]["source"] = "strava"
+        result = run_coach_v5("Cual ha sido el parcial más rapido en mi carrera", ctx, now=NOW,
+                              model_call=fake_model([]))
+        self.assertIn("Strava", result.answer)
+        self.assertNotIn("V4", result.answer)
+
+    def test_missing_max_power_offers_best_minute(self):
+        class Provider:
+            def get_power_samples(self, activity_id, *, timeout_seconds):
+                return [(t, 400.0 if t < 60 else 150.0) for t in range(0, 5400)]
+        ctx = context()
+        for activity in ctx["sync"]["payload"]["summary"]["activities"]:
+            activity.pop("max_power", None)
+        result = run_coach_v5("Cual ha sido mi potencia maxima en el entreno de ayer", ctx, now=NOW,
+                              model_call=fake_model([]), power_provider=Provider())
+        self.assertIn("mejor minuto fue de 400 W", result.answer)
 
     def test_verdict_labels(self):
         activities = context()["sync"]["payload"]["summary"]["activities"]

@@ -84,3 +84,15 @@ parciales descritos) y hubo conclusiones que contradecían las cifras. Cambios:
   recomendación sobreviven; si no, se usa la plantilla factual cuando existe.
 - `comparison_with_similar_sessions.verdict` da etiquetas (`load_vs_own`, `intensity_vs_own`, `efficiency_vs_own`)
   con las que la conclusión debe concordar.
+
+## Tercera evaluación real (17/12/2026) y cambios
+
+7/8 contestadas: las plantillas resolvieron potencia máxima, 20 min (199 W) y parciales al instante; las respuestas del
+modelo tardaron 32–59 s. Quedaban: un respaldo por «70» (redondeo de 70,6), notas 1–5 no pedidas, mezcla del coste
+de la sesión con el acumulado semanal y semanas de recuperación incompletas. Cambios:
+
+- Se aceptan redondeos a entero de cifras del paquete (≥ 10).
+- La puntuación se elimina si la pregunta no la pide; si pide una semana, se exige el plan de 7 días.
+- `session_intensity` (por factor de intensidad) y regla explícita: sesión frente a semana.
+- La plantilla de parciales nombra la fuente (Strava no envía parciales) y no usa jerga interna.
+- Si falta la potencia máxima puntual y hay detalle de Garmin, se ofrece el mejor minuto.

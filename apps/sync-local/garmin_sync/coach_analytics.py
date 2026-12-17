@@ -248,6 +248,9 @@ def activity_facts(activity: dict[str, Any], ftp_w: float | None = None) -> dict
         "training_load": _round(_number(activity.get("training_load")), 0),
         "aerobic_te": _round(_number(activity.get("training_effect"))),
         "anaerobic_te": _round(_number(activity.get("anaerobic_training_effect"))),
+        "decoupling_pct": _round(_number(activity.get("decoupling_pct"))),
+        "efficiency_factor": _round(_number(activity.get("efficiency_factor")), 2),
+        "indoor": True if activity.get("indoor") else None,
     }
     speed = _speed_kmh(activity)
     if sport == "running":
@@ -407,10 +410,15 @@ def load_summary(activities: list[dict[str, Any]], day: date,
                                 else "below_usual" if ratio < 0.8 else "usual")
     effective = (wellness or {}).get("effective") if isinstance(wellness, dict) else None
     if isinstance(effective, dict):
+        sources = set()
         for key in ("atl", "ctl", "tsb"):
             value = _value(effective.get(key))
             if value is not None:
-                result[f"zepp_{key}"] = _round(value)
+                result[key] = _round(value)
+                if isinstance(effective.get(key), dict) and effective[key].get("source"):
+                    sources.add(str(effective[key]["source"]))
+        if sources:
+            result["atl_ctl_tsb_source"] = ", ".join(sorted(sources))
     return result
 
 

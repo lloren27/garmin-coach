@@ -168,13 +168,27 @@ def _activities(context: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in summary.get("activities") or [] if isinstance(item, dict)]
 
 
-def _ftp(context: dict[str, Any]) -> float | None:
+def _registered_ftp(context: dict[str, Any]) -> float | None:
     ftp = ((_payload(context).get("physiology") or {}).get("cycling_ftp") or {})
     for key in ("ftp", "watts"):
         value = ftp.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
             return float(value)
     return None
+
+
+def _rolling_ftp(context: dict[str, Any]) -> float | None:
+    """The newest FTP estimated from the rides themselves (intervals.icu), if any."""
+    rides = [a for a in _activities(context) if a.get("sport") == "cycling"
+             and isinstance(a.get("rolling_ftp"), (int, float)) and a["rolling_ftp"] > 0]
+    if not rides:
+        return None
+    newest = max(rides, key=lambda a: (activity_day(a) or date.min, str(a.get("started_at") or "")))
+    return float(newest["rolling_ftp"])
+
+
+def _ftp(context: dict[str, Any]) -> float | None:
+    return _rolling_ftp(context) or _registered_ftp(context)
 
 
 def _plan_sessions(context: dict[str, Any], days: set[date]) -> list[dict[str, Any]]:
@@ -411,7 +425,11 @@ def ftp_answer(packet: dict[str, Any]) -> str | None:
         return None
     listed = "; ".join(f"{z['zone']}: {z['from_w']}-{z['to_w']} W" if z["to_w"] else f"{z['zone']}: más de {z['from_w'] - 1} W"
                        for z in zones)
-    lines = [f"El FTP que tienes registrado en Garmin es {ftp} W. Con ese valor, tus zonas de potencia son: {listed}."]
+    athlete = packet.get("athlete") or {}
+    origin = athlete.get("ftp_source") or "Garmin (registrado)"
+    lines = [f"Tu FTP actual es {ftp} W, según {origin}. Con ese valor, tus zonas de potencia son: {listed}."]
+    if athlete.get("garmin_registered_ftp_w"):
+        lines.append(f"En Garmin tienes registrado {athlete['garmin_registered_ftp_w']} W; conviene actualizarlo.")
     best20 = (packet.get("history") or {}).get("best_20min")
     if best20:
         estimate = round(best20["watts"] * 0.95)
@@ -467,6 +485,10 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
                            "sport": sport,
                            "asks_for_rest": bool(re.search(r"\b(?:recuper\w*|descans\w*)\b", _normalize(question))) or None},
         "athlete": {"ftp_w": int(ftp) if ftp else None,
+                    "ftp_source": ("intervals.icu (estimado con tus salidas)" if _rolling_ftp(context)
+                                   else "Garmin (registrado)" if ftp else None),
+                    "garmin_registered_ftp_w": int(_registered_ftp(context)) if _rolling_ftp(context)
+                    and _registered_ftp(context) else None,
                     "races": race_calendar(question, context, now.date()),
                     "reports_fatigue_or_poor_sleep": reports_fatigue(question) or None},
     }
@@ -536,11 +558,11 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         notes.append(f"Solo hay {known} días previos de bienestar; la línea base necesita al menos 7.")
     packet["load"] = load_summary(activities, focus_day, wellness_now)
     if focus_day < now.date() - timedelta(days=1):
-        for key in ("zepp_atl", "zepp_ctl", "zepp_tsb"):
-            packet["load"].pop(key, None)  # Zepp values are today's: they say nothing about a past date.
-    meaning = tsb_meaning(packet["load"].get("zepp_tsb"))
+        for key in ("atl", "ctl", "tsb", "atl_ctl_tsb_source"):
+            packet["load"].pop(key, None)  # these values are today's: they say nothing about a past date.
+    meaning = tsb_meaning(packet["load"].get("tsb"))
     if meaning:
-        packet["load"]["zepp_tsb_meaning"] = meaning
+        packet["load"]["tsb_meaning"] = meaning
     if not week_mode and packet["activities"]:
         packet["assessment"] = assessment_labels(packet["activities"][-1], packet["load"],
                                                  fatigue_reported=reports_fatigue(question))
@@ -640,7 +662,7 @@ Reglas:
   Si una actividad tiene is_race, es esa carrera: trátala como competición.
 - Eficiencia: menos pulso para la misma o mayor velocidad o potencia es MÁS eficiente. No uses velocidad de rodillo para eficiencia.
 - Si hay power_zones, da las zonas tal cual. Si load.load_note existe, di que falta la carga reciente y no hables del ratio.
-- Usa load.zepp_tsb_meaning para explicar el TSB; no lo interpretes tú.
+- Usa load.tsb_meaning para explicar el TSB; no lo interpretes tú.
 - En missing_data escribe nombres en español para el atleta (sueño, pulso en reposo, VFC), nunca nombres de campos.
 - Pon "score" solo si el atleta pide una puntuación o nota. Si pide un formato (notas, puntos fuertes y a mejorar), cúmplelo entero.
 - ATL, CTL y TSB no tienen unidades. No escribas porcentajes ni cifras que no estén en el paquete.
@@ -651,7 +673,8 @@ normalized_power_w potencia normalizada; intensity_factor potencia normalizada /
 (eficiencia, más es mejor); metres_per_beat metros por latido; delta_pct diferencia en % frente a la mediana de sesiones
 similares; own_median mediana de SUS PROPIAS sesiones anteriores parecidas (no son otras personas); recovery.metrics.*.position above/below/usual frente a su rango habitual (p25–p75) de 28 días;
 acute_chronic_ratio carga 7 días / media semanal de 28 días (0,8–1,2 habitual, >1,5 muy alta);
-zepp_atl/ctl/tsb fatiga, forma y balance según Zepp; best_mean_power_w mejor potencia media por duración.
+atl/ctl/tsb fatiga, forma y balance (fuente en atl_ctl_tsb_source); decoupling_pct deriva del pulso frente a la
+potencia o el ritmo (menos de 5 % = buena resistencia aeróbica); athlete.ftp_source dice de dónde sale el FTP; best_mean_power_w mejor potencia media por duración.
 
 Responde SOLO con JSON con estos campos, todos en frases completas:
 - "direct_answer": la respuesta directa a la pregunta, con su cifra.
@@ -872,7 +895,7 @@ def _claims_against_labels(normalized: str, packet: dict[str, Any]) -> list[str]
                 int(match.group(1)) if match.group(1).isdigit() else None)
             if said is not None and abs(said - weeks) >= 1:
                 problems.append(f"entre {race.get('previous_race')} y {race['name']} hay {_number_es(weeks)} semanas")
-    ctl = (packet.get("load") or {}).get("zepp_ctl")
+    ctl = (packet.get("load") or {}).get("ctl")
     if ctl is not None and ctl < 30 and re.search(r"\bbase aerobica (?:solida|buena|alta|amplia)\b|forma (?:alta|buena|solida)", normalized):
         problems.append(f"un CTL de {_number_es(ctl)} es bajo: no es una base sólida")
     if re.search(r"\bpotencia maxima[^.]{0,40}\bnormalizad", normalized):
@@ -1037,7 +1060,8 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
             lines.append(f"Tus mejores potencias medias en {_activity_label(facts)}: {listing}.")
         if packet.get("athlete", {}).get("ftp_w") and wanted:
             ftp = packet["athlete"]["ftp_w"]
-            lines.append(f"Tu FTP registrado en Garmin es {ftp} W.")
+            origin = packet["athlete"].get("ftp_source") or "Garmin (registrado)"
+            lines.append(f"Tu FTP es {ftp} W, según {origin}.")
         if wanted:
             rest = ", ".join(f"{label.replace('min', ' min')}: {watts} W" for label, watts in windows.items()
                              if label != wanted)

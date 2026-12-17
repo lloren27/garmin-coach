@@ -201,7 +201,7 @@ class EvalEightFixesTest(unittest.TestCase):
 
     def test_more_unbacked_claims(self):
         packet = {"question_scope": {"kind": "activity"}, "wellness_trend": {"days_with_data": 4},
-                  "load": {"zepp_ctl": 5, "load_note": "x"}}
+                  "load": {"ctl": 5, "load_note": "x"}}
         for text in ("El rendimiento cayó en la segunda mitad.", "Mantuviste un esfuerzo bastante constante.",
                      "Tu bienestar muestra una tendencia negativa.", "Tienes una base aeróbica sólida.",
                      "Tu carga actual es baja.", "Debes proponer una semana tipo."):
@@ -231,6 +231,26 @@ class EvalNineFixesTest(unittest.TestCase):
         self.assertTrue(unsupported_claims("Hay una semana de diferencia entre ambas.", packet))
         self.assertTrue(unsupported_claims("Tu bienestar es preocupante.", packet))
         self.assertEqual(unsupported_claims("Hay tres semanas de diferencia entre ambas.", packet), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class IntervalsSourceTest(unittest.TestCase):
+    def test_rolling_ftp_and_load_source(self):
+        context = _context()
+        context["sync"]["payload"]["summary"]["activities"][0]["rolling_ftp"] = 262
+        context["sync"]["payload"]["wellness"] = {"effective": {"ctl": {"value": 63.3, "source": "intervals"},
+                                                                "atl": {"value": 57.9, "source": "intervals"},
+                                                                "tsb": {"value": 5.4, "source": "intervals"}}}
+        now = datetime(2026, 12, 17, 11, 0, tzinfo=MADRID)
+        packet = build_packet("¿Puedes calcular mi FTP actual y mis zonas de entrenamiento?", context, now=now)
+        self.assertEqual(packet["athlete"]["ftp_w"], 262)
+        self.assertEqual(packet["athlete"]["garmin_registered_ftp_w"], 300)
+        self.assertEqual((packet["load"]["ctl"], packet["load"]["atl_ctl_tsb_source"]), (63.3, "intervals"))
+        from garmin_sync.coach_v5 import ftp_answer
+        self.assertIn("262 W, según intervals.icu", ftp_answer(packet))
 
 
 if __name__ == "__main__":

@@ -49,17 +49,62 @@ def live_context(history_limit: int = 28) -> dict:
     return context
 
 
+def add_intervals(context: dict, today) -> dict:
+    """Simulate a sync with intervals.icu locally: needs the provider layer (PR 3) and INTERVALS_ICU_API_KEY."""
+    from datetime import timedelta
+
+    from garmin_sync.activity_merge import merge_by_order
+    from garmin_sync.intervals_icu_provider import IntervalsIcuProvider
+    from garmin_sync.provider_registry import activity_order, load_order, wellness_order, wellness_policy
+    from garmin_sync.wellness_resolver import resolve_wellness
+
+    provider = IntervalsIcuProvider(os.environ.get("INTERVALS_ICU_API_KEY", ""))
+    if not provider.enabled:
+        raise SystemExit("Falta INTERVALS_ICU_API_KEY")
+    activities, status = provider.fetch_activities(today - timedelta(days=120), today)
+    days = [today - timedelta(days=offset) for offset in range(60, -1, -1)]
+    wellness, wellness_status = provider.fetch_wellness(days)
+    print(f"intervals.icu: {len(activities)} actividades ({status.get('status')}), "
+          f"{len(wellness)} días de bienestar ({wellness_status.get('status')})")
+    payload = context.setdefault("sync", {}).setdefault("payload", {})
+    summary = payload.setdefault("summary", {})
+    batches: dict = {}
+    for item in summary.get("activities") or []:
+        batches.setdefault(item.get("source") or "garmin", []).append(item)
+    batches["intervals"] = activities
+    summary["activities"] = merge_by_order(batches, activity_order())
+    policy = wellness_policy(wellness_order(), load_order())
+    daily = dict(context.get("wellness_days") or {})
+    for day_text, values in wellness.items():
+        resolved = resolve_wellness({}, {}, day_text, others={"intervals": values}, policy=policy)
+        previous = daily.get(day_text) or {}
+        previous = previous.get("effective", previous) if isinstance(previous, dict) else {}
+        daily[day_text] = {**resolved, **{k: v for k, v in previous.items() if k not in resolved}}
+    context["wellness_days"] = daily
+    current = (payload.get("wellness") or {}).get("effective")
+    today_text = today.isoformat()
+    if isinstance(current, dict) and today_text in wellness:
+        for key in ("atl", "ctl", "tsb"):
+            if key in daily[today_text]:
+                current[key] = daily[today_text][key]
+    return context
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--context", type=Path)
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--only", help="Run only the question with this id")
     parser.add_argument("--packets-only", action="store_true")
+    parser.add_argument("--intervals", action="store_true",
+                        help="Añade actividades y bienestar de intervals.icu (necesita la rama de proveedores)")
     parser.add_argument("--history-limit", type=int, default=28, help="History snapshots to fetch (use 120 for 90-day questions)")
     parser.add_argument("--budget", type=float, default=float(os.getenv("COACH_V5_BUDGET_SECONDS", "100")))
     args = parser.parse_args()
 
     context = json.loads(args.context.read_text()) if args.context else live_context(args.history_limit)
+    if args.intervals:
+        context = add_intervals(context, datetime.now().date())
     questions = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.only:
         questions = [q for q in questions if q["id"] == args.only]

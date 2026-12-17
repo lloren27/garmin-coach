@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = defineProps({ account: { type: Object, required: true } })
 const emit = defineEmits(['unauthorized'])
@@ -13,6 +13,7 @@ const since = ref(null)
 const now = ref(Date.now())
 const factualViews = ref({})
 let timer = null
+let ticker = null
 let inFlight = false
 let mounted = false
 let failures = 0
@@ -21,6 +22,34 @@ let quietPolls = 0
 const POLL_DELAY_MS = 1000
 const MAX_RETRY_DELAY_MS = 30000
 const FACTUAL_AFTER_MS = 150000
+// While a question is pending, poll at most this far apart so the answer shows up promptly.
+const PENDING_MAX_DELAY_MS = 3000
+const PENDING_STATUSES = ['queued', 'processing']
+
+const hasPendingJobs = computed(() => jobs.value.some(isPending))
+
+function isPending(job) {
+  return PENDING_STATUSES.includes(job.status)
+}
+
+function elapsedLabel(job) {
+  const seconds = Math.max(0, Math.floor((now.value - Date.parse(job.created_at)) / 1000))
+  if (seconds < 60) return `${seconds} s`
+  return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
+}
+
+function pendingLabel(job) {
+  return job.status === 'queued' ? 'En cola, el coach empezará enseguida' : 'El coach está pensando'
+}
+
+function syncTicker() {
+  if (mounted && hasPendingJobs.value && !document.hidden) {
+    if (ticker === null) ticker = window.setInterval(() => { now.value = Date.now() }, 1000)
+  } else if (ticker !== null) {
+    window.clearInterval(ticker)
+    ticker = null
+  }
+}
 
 function statusLabel(status) {
   return ({
@@ -35,7 +64,9 @@ function statusLabel(status) {
 function upsertJobs(incoming) {
   const byId = new Map(jobs.value.map((job) => [job.id, job]))
   for (const job of incoming) byId.set(job.id, { ...byId.get(job.id), ...job })
-  jobs.value = [...byId.values()].sort((left, right) => left.created_at.localeCompare(right.created_at))
+  // Newest question first.
+  jobs.value = [...byId.values()].sort((left, right) => right.created_at.localeCompare(left.created_at))
+  syncTicker()
 }
 
 function clearTimer() {
@@ -86,12 +117,14 @@ async function poll() {
       const delay = failures
         ? POLL_DELAY_MS * (2 ** (failures - 1))
         : POLL_DELAY_MS * (2 ** quietPolls)
-      schedulePoll(Math.min(delay, MAX_RETRY_DELAY_MS))
+      const maxDelay = hasPendingJobs.value && !failures ? PENDING_MAX_DELAY_MS : MAX_RETRY_DELAY_MS
+      schedulePoll(Math.min(delay, maxDelay))
     }
   }
 }
 
 function onVisibilityChange() {
+  syncTicker()
   if (document.hidden) clearTimer()
   else if (!inFlight) poll()
 }
@@ -183,6 +216,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mounted = false
   clearTimer()
+  syncTicker()
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -219,7 +253,12 @@ onBeforeUnmount(() => {
           <div class="chat-message-label">Tú <time :datetime="job.created_at">{{ new Date(job.created_at).toLocaleString('es-ES') }}</time></div>
           <p>{{ job.text }}</p>
         </div>
-        <div class="chat-job-status" role="status">{{ statusLabel(job.status) }}</div>
+        <div v-if="isPending(job)" class="chat-pending" role="status" aria-live="polite">
+          <span class="chat-pending-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span>{{ pendingLabel(job) }}… <span class="chat-pending-elapsed">{{ elapsedLabel(job) }}</span></span>
+          <span class="chat-pending-hint">Suele tardar entre 30 y 70 segundos.</span>
+        </div>
+        <div v-else class="chat-job-status" role="status">{{ statusLabel(job.status) }}</div>
         <div v-if="job.answer" class="chat-answer">
           <div class="chat-message-label">Coach</div>
           <p>{{ job.answer }}</p>

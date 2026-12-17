@@ -214,6 +214,15 @@ function addComponent(session) {
   mutate(session, 'POST', '/components', fields)
 }
 
+async function searchComponent(session, component) {
+  if (selectedComponents.value[session.id] !== component.id) {
+    selectedComponents.value[session.id] = component.id
+    suggestionsOpen.value[session.id] = false
+    otherSports.value[session.id] = false
+  }
+  await showSuggestions(session)
+}
+
 async function showSuggestions(session) {
   if (busy.value) return
   if (suggestionsOpen.value[session.id]) {
@@ -363,6 +372,7 @@ onBeforeUnmount(() => controller?.abort())
                 <li v-for="component in orderedComponents(session)" :key="component.id" class="training-component">
                   <div class="training-component-heading"><strong>Previsto: {{ sportLabels[component.sport] || component.sport }}</strong>
                     <span v-if="!activitiesFor(session, component).length" class="training-component-empty">Sin actividad vinculada</span>
+                    <button v-if="session.status === 'planned' && !['recovery', 'none'].includes(component.sport)" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id" @click="searchComponent(session, component)">{{ suggestionsOpen[session.id] && selectedComponent(session)?.id === component.id ? 'Ocultar sugerencias' : 'Buscar actividad' }}</button>
                   </div>
                   <ul v-if="activitiesFor(session, component).length" class="training-activity-list">
                     <li v-for="activity in activitiesFor(session, component)" :key="activity.id">
@@ -376,13 +386,16 @@ onBeforeUnmount(() => controller?.abort())
                   <button v-if="writeCapability && session.status === 'planned' && !session.activities?.length && session.components.length > 1" type="button" class="secondary-button" :disabled="busy" @click="mutate(session, 'DELETE', `/components/${encodeURIComponent(component.id)}`)">Quitar tramo</button>
                 </li>
               </ol>
-              <div v-if="writeCapability && session.status === 'planned' && !session.activities?.length && !['recovery', 'none'].includes(session.components[0].sport)" class="training-component-controls">
+              <details v-if="writeCapability && session.status === 'planned' && !session.activities?.length && !['recovery', 'none'].includes(session.components[0].sport)">
+                <summary>＋ Añadir nuevo tramo de deporte</summary>
+              <div class="training-component-controls">
                 <label :for="`sport-${session.id}`">Deporte del nuevo tramo</label>
                 <select :id="`sport-${session.id}`" v-model="newSports[session.id]"><option value="cycling">Ciclismo</option><option value="running">Carrera</option><option value="swimming">Natación</option><option value="strength">Fuerza</option><option value="other">Otro</option></select>
                 <label :for="`before-${session.id}`">Insertar antes de</label>
                 <select :id="`before-${session.id}`" v-model="beforeComponents[session.id]"><option :value="undefined">Al final</option><option v-for="component in orderedComponents(session)" :key="component.id" :value="component.id">{{ componentLabel(component) }}</option></select>
                 <button type="button" class="secondary-button" :disabled="busy" @click="addComponent(session)">Añadir tramo</button>
               </div>
+              </details>
             </div>
             <div v-if="capability" class="training-session-evidence">
               <p v-if="session.status === 'planned' && session.activities?.length" class="training-plan-pending">Actividad vinculada · resultado pendiente de confirmar</p>
@@ -399,16 +412,12 @@ onBeforeUnmount(() => controller?.abort())
                   </div></li>
                 </ul>
               </div>
-              <label v-if="session.status === 'planned' && componentCapability && session.components?.length > 1" :for="`selected-${session.id}`">Tramo para vincular</label>
-              <select v-if="session.status === 'planned' && componentCapability && session.components?.length > 1" :id="`selected-${session.id}`" v-model="selectedComponents[session.id]" @change="suggestionsOpen[session.id] = false">
-                <option v-for="component in session.components" :key="component.id" :value="component.id">{{ componentLabel(component) }}</option>
-              </select>
-              <label v-if="componentCapability && session.status === 'planned' && !['recovery', 'none'].includes(selectedComponent(session)?.sport)"><input v-model="otherSports[session.id]" type="checkbox" @change="suggestionsOpen[session.id] = false" /> Buscar otro deporte para sustituir</label>
-              <button v-if="session.status === 'planned' && (!componentCapability || !['recovery', 'none'].includes(selectedComponent(session)?.sport))" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id]" @click="showSuggestions(session)">
+              <button v-if="session.status === 'planned' && (!componentCapability || !session.components?.length)" type="button" class="secondary-button" :disabled="busy" :aria-expanded="!!suggestionsOpen[session.id]" @click="showSuggestions(session)">
                 {{ suggestionsOpen[session.id] ? 'Ocultar sugerencias' : 'Buscar actividades' }}
               </button>
               <div v-if="session.status === 'planned' && suggestionsOpen[session.id]" class="training-suggestions">
-                <h4>Actividades sugeridas</h4>
+                <h4>Actividades sugeridas<template v-if="componentCapability && selectedComponent(session)"> · {{ sportLabels[selectedComponent(session).sport] || selectedComponent(session).sport }}</template></h4>
+                <label v-if="componentCapability && selectedComponent(session)"><input v-model="otherSports[session.id]" type="checkbox" @change="suggestionsOpen[session.id] = false; showSuggestions(session)" /> Buscar actividades de otros deportes</label>
                 <p v-if="!suggestions[session.id]?.length">No hay actividades disponibles en las fechas cercanas.</p>
                 <ul v-else class="training-activity-list">
                   <li v-for="activity in suggestions[session.id]" :key="activity.id">
@@ -425,7 +434,7 @@ onBeforeUnmount(() => controller?.abort())
                   </li>
                 </ul>
               </div>
-              <div v-if="writeCapability && session.status === 'planned' && resultOptions(session).length" class="training-result-controls">
+              <div v-if="writeCapability && session.status === 'planned' && session.activities?.length && resultOptions(session).length" class="training-result-controls">
                 <label :for="`result-${session.id}`">Confirmar resultado</label>
                 <select :id="`result-${session.id}`" v-model="resultChoices[session.id]" :disabled="busy"><option :value="undefined">Selecciona un resultado</option><option v-for="option in resultOptions(session)" :key="option.value" :value="option.value">{{ option.label }}</option></select>
                 <button type="button" class="secondary-button" :disabled="busy || !resultChoices[session.id]" @click="mutate(session, 'PATCH', '/result', { status: resultChoices[session.id] }); resultChoices[session.id] = undefined">Guardar resultado</button>

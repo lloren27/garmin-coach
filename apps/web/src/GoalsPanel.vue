@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -40,6 +40,16 @@ const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
 const adding = ref(false)
+// Once a proposal is shown, changing "Ajustes del plan" recomputes it (nothing is saved).
+let refreshTimer = null
+watch(planForm, () => {
+  if (!planPreview.value) return
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => { if (planForm.days.length >= 2) previewPlan() }, 600)
+}, { deep: true })
+function weekLabel(week, index) {
+  return index === 0 ? `Esta semana (${dateLabel(week.week_start)})` : dateLabel(week.week_start)
+}
 const secondaryLabel = computed(() => {
   const main = goals.value.find((g) => g.priority === 'A') || goals.value[0]
   const sports = main?.event?.sports || []
@@ -552,9 +562,11 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
           · Semana {{ READINESS[planPreview.goal_plan.readiness] }}<span v-if="planPreview.goal_plan.reasons.length">
           ({{ planPreview.goal_plan.reasons.join(', ') }})</span>
         </p>
+        <p v-for="warning in planPreview.goal_plan.warnings || []" :key="warning" class="training-plan-message" role="alert">{{ warning }}</p>
+        <p class="goal-meta">Si cambias los «Ajustes del plan», la propuesta se recalcula sola. Para guardarla, pulsa «Usar este plan» al final.</p>
         <ol class="goal-macro">
-          <li v-for="week in planPreview.goal_plan.macro" :key="week.week_start" :data-phase="week.phase">
-            <strong>{{ dateLabel(week.week_start) }}</strong> · {{ week.label }} · {{ week.target_load }} TSS
+          <li v-for="(week, index) in planPreview.goal_plan.macro" :key="week.week_start" :data-phase="week.phase">
+            <strong>{{ weekLabel(week, index) }}</strong> · {{ week.label }} · {{ week.target_load }} TSS
             <span v-for="event in week.events" :key="event.date"> · 🏁 {{ event.name }}</span>
           </li>
         </ol>

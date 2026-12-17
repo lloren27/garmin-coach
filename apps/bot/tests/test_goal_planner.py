@@ -254,3 +254,24 @@ class ResolvedMetricShapeTests(unittest.TestCase):
                                   done_activities=[{"date": TODAY.isoformat(), "training_load": {"value": 40}}])
         self.assertEqual(plan["goal_plan"]["ctl"], plain["goal_plan"]["ctl"])
         self.assertEqual(plan["goal_plan"]["load_done_this_week"], 40)
+
+    def test_weekly_hours_cap_load_and_warn(self):
+        plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(),
+                                  availability=gp.Availability.from_payload({"days": [0, 1, 2, 3, 4, 5], "long_day": 5,
+                                                                             "weekly_hours": 2, "strength_sessions": 0}), ftp=281)
+        builds = [w["target_load"] for w in plan["goal_plan"]["macro"] if w["phase"] in {"base", "build"}]
+        self.assertTrue(builds and max(builds) <= 2 * gp.TSS_PER_HOUR)
+        self.assertTrue(plan["goal_plan"]["warnings"])
+        roomy = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(),
+                                   availability=gp.Availability.from_payload({"days": [0, 1, 2, 3, 4, 5], "long_day": 5,
+                                                                              "weekly_hours": 12}), ftp=281)
+        self.assertEqual(roomy["goal_plan"]["warnings"], [])
+
+    def test_resting_hr_compares_only_same_source(self):
+        days = {}
+        for i in range(20):
+            d = (TODAY - timedelta(days=i)).isoformat()
+            source, value = ("zepp", 68) if i < 3 else ("garmin", 48)
+            days[d] = {"resting_hr": {"value": value, "source": source}}
+        signals = gp.signals_from_wellness(days, TODAY)
+        self.assertIsNone(signals.resting_hr_rise)

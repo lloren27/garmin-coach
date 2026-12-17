@@ -74,6 +74,9 @@ class Signals:
         return None if self.ctl is None or self.atl is None else self.ctl - self.atl
 
 
+TSS_PER_HOUR = 65
+
+
 def number(value: Any) -> float | None:
     """A plain number, or the ``value`` of a resolved metric such as {"value": 63, "source": "intervals"}."""
     if isinstance(value, dict):
@@ -94,7 +97,14 @@ def signals_from_wellness(days: dict[str, dict[str, Any]], today: date) -> Signa
             break
 
     def series(key: str) -> list[float]:
-        return [n for _d, v in ordered[-28:] if (n := number(v.get(key))) is not None]
+        # Different devices measure HRV / resting HR differently: compare only values from the
+        # source of the latest reading, so a change of source is not read as a change of the athlete.
+        recent = [v.get(key) for _d, v in ordered[-28:] if number(v.get(key)) is not None]
+        if not recent:
+            return []
+        source = recent[-1].get("source") if isinstance(recent[-1], dict) else None
+        return [number(item) for item in recent
+                if (item.get("source") if isinstance(item, dict) else None) == source]
 
     hrv, rhr = series("hrv"), series("resting_hr")
     if len(hrv) >= 10:
@@ -422,6 +432,18 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     levels = [v for v in (signals.ctl, signals.atl) if v is not None]
     start_load = (min(levels) if levels else 30.0) * 7
     max_load = ((signals.ctl or 30.0) + 20) * 7
+    warnings: list[str] = []
+    if availability.weekly_hours:
+        # Training time limits the load: ~TSS_PER_HOUR per hour of endurance work, strength excluded.
+        endurance_hours = max(availability.weekly_hours - availability.strength_sessions * 40 / 60,
+                              availability.weekly_hours * 0.5)
+        hours_cap = endurance_hours * TSS_PER_HOUR
+        max_load = min(max_load, hours_cap)
+        if hours_cap < start_load * 0.8:
+            warnings.append(
+                f"Con {availability.weekly_hours:g} h por semana la carga máxima ronda {hours_cap:.0f} TSS, "
+                f"y ahora entrenas unos {start_load:.0f} TSS por semana: el plan te hará perder forma. "
+                f"Para mantenerla necesitarías unas {start_load / TSS_PER_HOUR:.0f} h.")
     sport = main_sport(active)
     macro = macro_plan(goals, today, start_load, max_load=max_load, sport=sport)
     level, reasons = readiness(signals, fatigue_reported)
@@ -468,6 +490,7 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
             "week_load_target": window["target_load"],
             "week_load_planned": sum(s["estimated_load"] for s in sessions),
             "ftp": ftp,
+            "warnings": warnings,
         },
     }
 

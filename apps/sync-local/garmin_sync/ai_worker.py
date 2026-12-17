@@ -37,6 +37,17 @@ from .coach_v4 import (
     is_v4_eligible,
     run_coach_v4,
 )
+from .coach_v5 import (
+    GarminActivityDetailsProvider,
+    V5Failure,
+    is_lap_question,
+    load_saved_races,
+    model_call_from_ollama,
+    races_to_remember,
+    run_coach_v5,
+    save_races,
+    v5_enabled,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -84,7 +95,13 @@ PIPER_NOISE_W_SCALE = os.getenv("PIPER_NOISE_W_SCALE", "0.55")
 PIPER_SENTENCE_SILENCE = os.getenv("PIPER_SENTENCE_SILENCE", "0.25")
 PIPER_VOLUME = os.getenv("PIPER_VOLUME", "1.0")
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
+COACH_RACES_FILE = Path(os.getenv("COACH_RACES_FILE", "~/Library/Application Support/Garmin Coach/races.json")).expanduser()
 VOICE_DIR = Path(os.getenv("GARMIN_COACH_VOICE_DIR", "~/Library/Application Support/Garmin Coach/voice")).expanduser()
+COACH_V5_ENABLED = v5_enabled()
+COACH_V5_BUDGET_SECONDS = max(30.0, min(140.0, float(os.getenv("COACH_V5_BUDGET_SECONDS", "100"))))
+COACH_V5_NUM_CTX = max(4096, int(os.getenv("COACH_V5_NUM_CTX", "8192")))
+COACH_V5_NUM_PREDICT = max(300, int(os.getenv("COACH_V5_NUM_PREDICT", "900")))
+COACH_V5_DETAILS_PROVIDER = GarminActivityDetailsProvider()
 ANSWER_MAX_CHARS = max(300, min(3500, int(os.getenv("GARMIN_COACH_ANSWER_MAX_CHARS", "3200"))))
 INTENSITY_LABELS = frozenset(
     {
@@ -1265,7 +1282,7 @@ def _compact_activities(activities: list[Any]) -> list[dict[str, Any]]:
         "source_device", "source_records", "duplicate_candidates",
         "km", "duration_s", "hours", "pace", "avg_speed_kmh", "avg_hr", "max_hr",
         "training_effect", "anaerobic_training_effect", "training_load", "provider_exercise_load",
-        "calories", "elevation_gain_m", "avg_power", "normalized_power", "running_load",
+        "calories", "elevation_gain_m", "avg_power", "normalized_power", "max_power", "running_load",
         "running_load_source", "hr_reserve_pct",
     }
     return [
@@ -1594,6 +1611,60 @@ def _maybe_run_coach_v4(
     return CoachRunResult(result.answer, None, "v4")
 
 
+def _emit_coach_v5_event(event: dict[str, Any]) -> None:
+    print(json.dumps({"type": "coach_v5", **event}, ensure_ascii=False, default=str))
+
+
+def _maybe_run_coach_v5(
+    job: dict[str, Any],
+    question: str,
+    context: dict[str, Any],
+    *,
+    created_at: datetime,
+) -> CoachRunResult | None:
+    """Run V5 first when enabled; return None to keep the existing V3/V4 route."""
+    if not COACH_V5_ENABLED:
+        return None
+    job_id = str(job.get("id") or "")
+    if job.get("required_engine"):
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "EXPLICIT_ENGINE_REQUIREMENT"})
+        return None
+    if COACH_V4_ENABLED and is_lap_question(question):
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "LAP_QUERY_FOR_V4"})
+        return None
+    if context.get("change_proposal_allowed_now") is True:
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "CHANGE_PROPOSAL_FLOW"})
+        return None
+    age = max(0.0, (datetime.now(MADRID) - created_at).total_seconds())
+    budget = COACH_V5_BUDGET_SECONDS - min(age, COACH_V5_BUDGET_SECONDS)
+    if budget < 20:
+        _emit_coach_v5_event({"job_id": job_id, "route": "skip", "reason": "QUEUE_AGE_EXHAUSTED_BUDGET"})
+        return None
+    model_call = model_call_from_ollama(
+        ollama_generate, num_ctx=COACH_V5_NUM_CTX, num_predict=COACH_V5_NUM_PREDICT,
+    )
+    try:
+        result = run_coach_v5(
+            question, {**context, "saved_races": load_saved_races(COACH_RACES_FILE)},
+            now=created_at, model_call=model_call,
+            power_provider=COACH_V5_DETAILS_PROVIDER if COACH_V5_DETAILS_PROVIDER.enabled else None,
+            budget_seconds=budget,
+        )
+    except V5Failure as exc:
+        _emit_coach_v5_event({"job_id": job_id, "route": "fallback", "reason": exc.code, **exc.event})
+        return None
+    except Exception as exc:
+        _emit_coach_v5_event({"job_id": job_id, "route": "fallback",
+                              "reason": f"UNEXPECTED_{type(exc).__name__}"})
+        return None
+    _emit_coach_v5_event({"job_id": job_id, "route": "v5", **result.event})
+    try:
+        save_races(COACH_RACES_FILE, races_to_remember(result.structured_output.get("packet") or {}))
+    except OSError:
+        pass  # remembering races is a convenience; never fail the answer for it
+    return CoachRunResult(result.answer, result.structured_output, "v5")
+
+
 def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
     job_id = job["id"]
     delivery_channel = job.get("delivery_channel", "telegram")
@@ -1650,8 +1721,10 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
         enqueued_at = job_created_at(job)
         if COACH_ANALYSIS_V3_ENABLED:
             context = add_week_assessment_context(question, job, context, now=enqueued_at)
+        coach_result = _maybe_run_coach_v5(job, question, context, created_at=enqueued_at)
         try:
-            coach_result = call_coach(question, context, job_id=job_id, now=enqueued_at)
+            if coach_result is None:
+                coach_result = call_coach(question, context, job_id=job_id, now=enqueued_at)
         except (httpx.HTTPError, ValueError) as exc:
             if COACH_ANALYSIS_V3_ENABLED:
                 raise
@@ -1675,9 +1748,10 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
                 )
             )
 
-        coach_result = _maybe_run_coach_v4(
-            job, question, coach_result, created_at=enqueued_at,
-        )
+        if coach_result.source != "v5":
+            coach_result = _maybe_run_coach_v4(
+                job, question, coach_result, created_at=enqueued_at,
+            )
 
         answer = coach_result.answer
         _timing_status, full_note, spoken_note = late_response_details(

@@ -65,10 +65,12 @@ test('creates a goal from a search result and offers intervals export with confi
   wrapper.unmount()
 })
 
-test('empty search opens the create form and shows duplicates before creating', async () => {
+test('empty search opens the create form, warns of duplicates, then creates event and goal in one step', async () => {
   const bodies = []
+  let goalBody
+  let goalsCall = 0
   router({
-    'GET /api/web/goals': response(200, { goals: [] }),
+    'GET /api/web/goals': () => response(200, { goals: goalsCall++ ? [{ ...goal, event: { ...castellon, id: 'e2' } }] : [] }),
     'GET /api/web/events': response(200, { events: [] }),
     'POST /api/web/events': (url, init) => {
       bodies.push({ url: String(url), body: JSON.parse(init.body) })
@@ -76,6 +78,7 @@ test('empty search opens the create form and shows duplicates before creating', 
         ? response(200, { created: true, event: { ...castellon, id: 'e2', mine: true } })
         : response(200, { created: false, duplicates: [castellon] })
     },
+    'POST /api/web/goals': (_u, init) => { goalBody = JSON.parse(init.body); return response(200, { ...goal, event: castellon }) },
   })
   const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
   await flushPromises()
@@ -84,14 +87,31 @@ test('empty search opens the create form and shows duplicates before creating', 
   await flushPromises()
   expect(wrapper.find('#event-name').element.value).toBe('Castellon gravel')
   await wrapper.find('#event-date').setValue('2027-02-21')
+  await wrapper.find('#event-priority').setValue('B')
   await wrapper.find('form.goal-form').trigger('submit')
   await flushPromises()
   expect(wrapper.text()).toContain('¿Es alguno de estos?')
-  await wrapper.findAll('button').find((b) => b.text() === 'No, es otro: crearlo').trigger('click')
+  expect(goalBody).toBeUndefined()
+  await wrapper.findAll('button').find((b) => b.text() === 'No, es otro: crearlo y añadirlo').trigger('click')
   await flushPromises()
   expect(bodies[1].url).toContain('force=true')
   expect(bodies[0].body).toMatchObject({ name: 'Castellon gravel', sports: ['running'], start_date: '2027-02-21', visibility: 'public' })
-  expect(wrapper.text()).toContain('Objetivo: Castellón Gravel Race')
+  expect(goalBody).toMatchObject({ event_id: 'e2', priority: 'B', target: { kind: 'finish' } })
+  expect(wrapper.text()).toContain('añadido a tus objetivos')
+  expect(wrapper.find('.goal-list').text()).toContain('Castellón Gravel Race')
+  expect(wrapper.find('#event-name').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+test('shows upcoming catalogue events without searching', async () => {
+  router({
+    'GET /api/web/goals': response(200, { goals: [] }),
+    'GET /api/web/events': response(200, { events: [{ ...castellon, mine: true }] }),
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Próximos eventos del catálogo')
+  expect(wrapper.text()).toContain('creado por ti')
   wrapper.unmount()
 })
 

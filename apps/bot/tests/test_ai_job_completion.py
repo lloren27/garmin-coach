@@ -112,6 +112,22 @@ class AiJobCompletionTests(unittest.TestCase):
             with self.assertRaisesRegex(HTTPException, "structured_output"):
                 asyncio.run(main.complete_ai_job_endpoint("job-1", payload))
 
+    def test_accepts_v5_source_with_structured_output_and_rejects_failed_status(self) -> None:
+        payload = {
+            "status": "completed",
+            "answer": "Tu potencia máxima fue de 720 W; mañana rodaje suave.",
+            "output_source": "v5",
+            "structured_output": {"engine": "v5", "confidence": "media", "missing_data": []},
+        }
+        with patch.object(main, "require_sync_secret"), patch.object(
+            main, "complete_ai_job", return_value={"id": "job-1"}
+        ) as save:
+            asyncio.run(main.complete_ai_job_endpoint("job-1", payload))
+            self.assertEqual(save.call_args.kwargs["output_source"], "v5")
+            with self.assertRaisesRegex(HTTPException, "Model output requires completed status"):
+                asyncio.run(main.complete_ai_job_endpoint(
+                    "job-1", {**payload, "status": "failed", "error": "x"}))
+
     def test_fallback_source_rejects_structured_output(self) -> None:
         payload = {
             "status": "completed",

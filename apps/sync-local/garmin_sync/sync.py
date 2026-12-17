@@ -233,6 +233,7 @@ def compact_activity(
         "elevation_gain_m": activity.get("elevationGain"),
         "avg_power": activity.get("averagePower") or activity.get("avgPower"),
         "normalized_power": activity.get("normPower") or activity.get("normalizedPower"),
+        "max_power": activity.get("maxPower"),
     }
     if started_at_utc:
         item['started_at_utc'] = started_at_utc

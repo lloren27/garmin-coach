@@ -21,3 +21,6 @@ malaga_marathon_plan.md
 # Local Coach V4.1 development credentials
 .env.v41-dev
 .cert/v41/
+
+# Coach V5 local evaluation output (may contain personal data)
+apps/sync-local/tests/results/

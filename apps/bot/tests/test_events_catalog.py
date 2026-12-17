@@ -152,6 +152,24 @@ class EventsCatalogPostgresTests(unittest.TestCase):
         self.assertEqual(ec.list_goals("carlos"), [])
         self.assertEqual(len(ec.list_goals("carlos", include_past=True)), 1)
 
+    def test_update_own_event_fixes_course_and_keeps_goal(self):
+        event = ec.create_event("carlos", self._castellon(courses=[{"name": "Largo", "distance_km": 1000}]))["event"]
+        goal = ec.create_goal("carlos", {"event_id": event["id"], "course_name": "Largo"})
+        fixed = ec.update_event("carlos", event["id"], {"courses": [{"name": "Largo", "distance_km": 100}]})
+        self.assertEqual(fixed["courses"], [{"name": "Largo", "distance_km": 100.0}])
+        self.assertEqual(fixed["name"], "Castellón Gravel Race")
+        self.assertEqual(ec.list_goals("carlos")[0]["event"]["courses"][0]["distance_km"], 100.0)
+        renamed = ec.update_event("carlos", event["id"], {"courses": [{"name": "Gran Fondo", "distance_km": 100}],
+                                                          "name": "Castellón Gravel"})
+        self.assertEqual(renamed["name"], "Castellón Gravel")
+        self.assertEqual(ec.list_goals("carlos")[0]["course_name"], "Gran Fondo")
+        self.assertEqual(ec.search_events("ana", q="castellon gravel")[0]["id"], event["id"])
+        with self.assertRaises(ec.GoalNotFound):
+            ec.update_event("ana", event["id"], {"name": "Hack"})
+        with self.assertRaises(ec.EventValidationError):
+            ec.update_event("carlos", event["id"], {"start_date": "2027-13-01"})
+        self.assertEqual(goal["id"], ec.list_goals("carlos")[0]["id"])
+
     def test_private_event_of_other_user_cannot_be_goal(self):
         event = ec.create_event("ana", self._castellon(visibility="private"))["event"]
         with self.assertRaises(ec.GoalNotFound):

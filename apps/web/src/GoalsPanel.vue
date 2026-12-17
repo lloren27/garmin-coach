@@ -300,6 +300,68 @@ async function createEvent(force = false) {
   await saveGoal()
 }
 
+const editing = ref(null)
+const editForm = reactive({
+  priority: 'A', course_name: '', target_kind: 'finish', target_value: '',
+  name: '', start_date: '', city: '', country: '', website: '', courses: [],
+})
+
+function startEdit(goal) {
+  editing.value = goal
+  const target = goal.target || { kind: 'finish' }
+  Object.assign(editForm, {
+    priority: goal.priority, course_name: goal.course_name || '', target_kind: target.kind,
+    target_value: target.value != null ? String(target.value) : '',
+    name: goal.event.name, start_date: goal.event.start_date, city: goal.event.city || '',
+    country: goal.event.country || '', website: goal.event.website || '',
+    courses: (goal.event.courses || []).map((c) => ({
+      name: c.name, distance_km: c.distance_km ?? '', elevation_m: c.elevation_m ?? '',
+    })),
+  })
+  if (!editForm.courses.length) editForm.courses.push({ name: '', distance_km: '', elevation_m: '' })
+}
+
+async function saveEdit() {
+  const goal = editing.value
+  busy.value = true
+  error.value = ''
+  try {
+    if (goal.event.mine) {
+      const courses = editForm.courses
+        .filter((c) => c.name.trim() || c.distance_km || c.elevation_m)
+        .map((c) => ({
+          name: c.name.trim() || 'Recorrido',
+          ...(c.distance_km !== '' ? { distance_km: Number(c.distance_km) } : {}),
+          ...(c.elevation_m !== '' ? { elevation_m: Number(c.elevation_m) } : {}),
+        }))
+      await api(`/api/web/events/${goal.event.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editForm.name.trim(), start_date: editForm.start_date, city: editForm.city.trim() || null,
+          country: editForm.country || null, website: editForm.website.trim() || null, courses,
+        }),
+      })
+      if (!editForm.course_name && courses.length) editForm.course_name = courses[0].name
+      if (editForm.course_name && !courses.some((c) => c.name === editForm.course_name)) {
+        editForm.course_name = courses[0]?.name || ''
+      }
+    }
+    const target = editForm.target_kind === 'finish'
+      ? { kind: 'finish' } : { kind: editForm.target_kind, value: editForm.target_value.trim() }
+    await api(`/api/web/goals/${goal.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ priority: editForm.priority, course_name: editForm.course_name || null, target }),
+    })
+    editing.value = null
+    await Promise.all([loadGoals(), loadUpcoming()])
+    notice.value = 'Objetivo actualizado.'
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
 async function updateGoal(goal, changes, message) {
   busy.value = true
   error.value = ''
@@ -340,7 +402,9 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
             <strong>{{ goal.event.name }}</strong>
             <div class="goal-meta">
               {{ dateLabel(goal.event.start_date) }} · {{ weeksUntil(goal.event.start_date) }}
-              · {{ sportsLabel(goal.event.sports) }}<span v-if="goal.course_name"> · {{ goal.course_name }}</span>
+              · {{ sportsLabel(goal.event.sports) }}<span v-if="goal.course_name"> · {{ goal.course_name }}<template
+                v-for="course in (goal.event.courses || []).filter((c) => c.name === goal.course_name && c.distance_km)"
+                :key="course.name"> ({{ course.distance_km }} km)</template></span>
               · {{ targetLabel(goal.target) }}
             </div>
             <div v-if="EXPORT_LABELS[goal.intervals_export]" class="goal-meta">{{ EXPORT_LABELS[goal.intervals_export] }}</div>
@@ -356,6 +420,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
           <template v-else>
             <button v-if="goal.intervals_export === 'none' || goal.intervals_export === 'failed'" class="text-button"
               type="button" @click="confirmExport = goal.id">Añadir a intervals.icu</button>
+            <button class="text-button" type="button" @click="startEdit(goal)">Editar</button>
             <button class="text-button" type="button" :disabled="busy"
               @click="updateGoal(goal, { status: 'done' }, 'Objetivo marcado como hecho.')">Hecho</button>
             <button class="text-button" type="button" :disabled="busy"
@@ -365,6 +430,61 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming()]))
       </li>
     </ul>
     <p v-else class="training-plan-empty">Aún no tienes objetivos. Busca tu próxima carrera.</p>
+
+    <form v-if="editing" class="goal-form goal-edit" @submit.prevent="saveEdit">
+      <h2>Editar: {{ editing.event.name }}</h2>
+      <label for="edit-priority">Prioridad</label>
+      <select id="edit-priority" v-model="editForm.priority">
+        <option value="A">A · Carrera principal</option>
+        <option value="B">B · Importante</option>
+        <option value="C">C · Preparación</option>
+      </select>
+      <label for="edit-target">Meta</label>
+      <select id="edit-target" v-model="editForm.target_kind">
+        <option value="finish">Terminar</option>
+        <option value="time">Tiempo</option>
+        <option value="position">Puesto</option>
+        <option value="power">Potencia media (W)</option>
+        <option value="other">Otra</option>
+      </select>
+      <input v-if="editForm.target_kind !== 'finish'" v-model="editForm.target_value" aria-label="Valor de la meta editada"
+        :placeholder="editForm.target_kind === 'time' ? 'H:MM' : ''" required />
+      <template v-if="editing.event.mine">
+        <label for="edit-name">Nombre del evento</label>
+        <input id="edit-name" v-model="editForm.name" required minlength="3" maxlength="200" />
+        <label for="edit-date">Fecha</label>
+        <input id="edit-date" v-model="editForm.start_date" type="date" required />
+        <label for="edit-city">Ciudad</label>
+        <input id="edit-city" v-model="editForm.city" maxlength="100" />
+        <label for="edit-country">País</label>
+        <select id="edit-country" v-model="editForm.country">
+          <option v-for="(label, code) in COUNTRIES" :key="code" :value="code">{{ label }}</option>
+        </select>
+        <label for="edit-web">Web</label>
+        <input id="edit-web" v-model="editForm.website" type="url" maxlength="500" placeholder="https://" />
+        <template v-for="(course, index) in editForm.courses" :key="index">
+          <label :for="`edit-course-${index}`">Recorrido</label>
+          <div class="goal-course-row">
+            <input :id="`edit-course-${index}`" v-model="course.name" maxlength="80" placeholder="Nombre" />
+            <input v-model="course.distance_km" type="number" min="0.1" max="1000" step="0.1" aria-label="Distancia (km)" placeholder="km" />
+            <input v-model="course.elevation_m" type="number" min="0" step="1" aria-label="Desnivel (m)" placeholder="m+" />
+            <label class="goal-check"><input v-model="editForm.course_name" type="radio" :value="course.name" /> El mío</label>
+          </div>
+        </template>
+        <button class="text-button" type="button" @click="editForm.courses.push({ name: '', distance_km: '', elevation_m: '' })">
+          Añadir recorrido</button>
+      </template>
+      <p v-else class="goal-meta">Este evento lo creó otra persona o viene de intervals.icu: puedes cambiar tu prioridad, recorrido y meta, pero no los datos del evento.</p>
+      <template v-if="!editing.event.mine && editing.event.courses?.length">
+        <label for="edit-course">Recorrido</label>
+        <select id="edit-course" v-model="editForm.course_name">
+          <option v-for="course in editing.event.courses" :key="course.name" :value="course.name">
+            {{ course.name }}<template v-if="course.distance_km"> · {{ course.distance_km }} km</template></option>
+        </select>
+      </template>
+      <button class="primary-button" type="submit" :disabled="busy">Guardar cambios</button>
+      <button class="text-button" type="button" @click="editing = null">Cancelar</button>
+    </form>
 
     <section v-if="goals.length" class="goal-form goal-plan" aria-label="Plan hacia tus objetivos">
       <h2>Plan hacia tus objetivos</h2>

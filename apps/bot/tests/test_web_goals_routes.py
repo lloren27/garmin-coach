@@ -80,6 +80,20 @@ class WebGoalsRoutesTests(unittest.TestCase):
         self.assertEqual(recorded["intervals_export"], "exported")
         self.assertEqual(len(self.client.get("/goals", headers=sync).json()["goals"]), 1)
 
+    def test_edit_event_route(self):
+        created = self.client.post("/api/web/events", json={"name": "Castellón Gravel Race", "sports": ["gravel"],
+                                                            "start_date": "2027-02-21",
+                                                            "courses": [{"name": "Largo", "distance_km": 1000}]},
+                                   headers=self.headers).json()["event"]
+        edited = self.client.patch(f"/api/web/events/{created['id']}", json={"courses": [{"name": "Largo", "distance_km": 100}]},
+                                   headers=self.headers)
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.json()["courses"][0]["distance_km"], 100.0)
+        self.assertEqual(self.client.patch("/api/web/events/not-a-uuid", json={"name": "abc"}, headers=self.headers).status_code, 404)
+        self.assertEqual(self.client.patch("/api/web/goals/not-a-uuid", json={"priority": "B"}, headers=self.headers).status_code, 404)
+        self.assertEqual(self.client.patch(f"/api/web/events/{created['id']}", json={"courses": [{"name": "Largo", "distance_km": 5000}]},
+                                           headers=self.headers).status_code, 422)
+
     def test_import_intervals_races_reports_errors(self):
         races = [
             {"id": 1, "category": "RACE_A", "name": "Millars UCI Gran Fondo", "start_date_local": "2027-03-14T00:00:00",

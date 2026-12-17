@@ -558,3 +558,47 @@ def import_intervals_race(owner_id: str, race: dict) -> dict:
                 (owner_id, event["id"], priority, calendar_id),
             ).fetchone()["id"]
         return _serialize_goal(_goal_by_id(conn, owner_id, goal_id))
+
+
+EVENT_EDITABLE = ("name", "sports", "start_date", "end_date", "country", "region", "city", "lat", "lon",
+                  "courses", "website", "visibility")
+
+
+def update_event(owner_id: str, event_id: str, payload: dict) -> dict:
+    """Edit an event the athlete created. Imported events (intervals, open data) are not editable here."""
+    if not isinstance(payload, dict) or not payload:
+        raise EventValidationError("nothing to update")
+    with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
+        current = conn.execute(
+            f"SELECT {EVENT_COLUMNS} FROM sport_events WHERE id = %(id)s AND created_by = %(owner)s "
+            "AND source = 'user' FOR UPDATE",
+            {"id": event_id, "owner": owner_id},
+        ).fetchone()
+        if current is None:
+            raise GoalNotFound(event_id)
+        merged = {key: current[key] for key in EVENT_EDITABLE}
+        for key in ("start_date", "end_date"):
+            if merged[key] is not None:
+                merged[key] = merged[key].isoformat()
+        merged.update({key: value for key, value in payload.items() if key in EVENT_EDITABLE})
+        event = validate_event(merged)
+        conn.execute(
+            """
+            UPDATE sport_events SET name = %(name)s, name_search = %(name_search)s, sports = %(sports)s,
+                start_date = %(start_date)s, end_date = %(end_date)s, country = %(country)s, region = %(region)s,
+                city = %(city)s, lat = %(lat)s, lon = %(lon)s, courses = %(courses)s, website = %(website)s,
+                visibility = %(visibility)s, updated_at = now()
+            WHERE id = %(id)s
+            """,
+            {**event, "name_search": normalize_text(event["name"]), "courses": Jsonb(event["courses"]), "id": event_id},
+        )
+        # Keep goals pointing at a course that still exists.
+        names = [c["name"] for c in event["courses"]]
+        conn.execute(
+            "UPDATE athlete_goals SET course_name = %s, updated_at = now() WHERE event_id = %s "
+            "AND course_name IS NOT NULL AND NOT (course_name = ANY(%s))",
+            (names[0] if len(names) == 1 else None, event_id, names),
+        )
+        row = conn.execute(f"SELECT {EVENT_COLUMNS}, %(owner)s AS _owner FROM sport_events WHERE id = %(id)s",
+                           {"id": event_id, "owner": owner_id}).fetchone()
+    return _serialize_event(row)

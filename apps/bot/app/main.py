@@ -840,8 +840,10 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
         availability = goal_planner.Availability.from_payload(payload.get("availability"))
         ftp = payload.get("ftp")
         if ftp is None:
-            ftp = (load_profile() or {}).get("ftp")
-        ftp = float(ftp) if ftp not in (None, "") else None
+            profile = load_profile() or {}
+            profile = profile.get("profile", profile) if isinstance(profile, dict) else {}
+            ftp = profile.get("ftp") if isinstance(profile, dict) else None
+        ftp = goal_planner.number(float(ftp) if isinstance(ftp, str) and ftp.strip() else ftp)
         if ftp is not None and not 50 <= ftp <= 600:
             raise goal_planner.PlanInputError("ftp must be between 50 and 600 W")
         return goal_planner.build_goal_plan(

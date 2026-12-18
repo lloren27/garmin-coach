@@ -660,8 +660,12 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
             notes.append("La potencia máxima puntual no está en el resumen de esta actividad. "
                          "max_hr es pulso, no potencia.")
     if is_lap_question(question):
-        notes.append("El paquete NO contiene parciales ni vueltas: no se puede decir cuál fue el más rápido. "
-                     "El ritmo de la actividad es el ritmo medio, no un parcial.")
+        laps = _activity_laps(targets, power_provider, deadline, notes)
+        if laps:
+            packet["laps"] = laps
+        else:
+            notes.append("El paquete NO contiene parciales ni vueltas: no se puede decir cuál fue el más rápido. "
+                         "El ritmo de la actividad es el ritmo medio, no un parcial.")
 
     asks_max_power = bool(re.search(r"\bpotencia\s+maxima\b", _normalize(question)))
     lacks_max_power = targets and not any(item.get("max_power") for item in targets)
@@ -700,6 +704,78 @@ def build_packet(question: str, context: dict[str, Any], *, now: datetime,
         notes.append("No hay sesiones planificadas guardadas para los próximos días.")
     packet["data_notes"] = notes
     return packet
+
+
+def _clock(seconds: float) -> str:
+    seconds = int(round(seconds))
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
+def compact_laps(activity: dict[str, Any], normalized: dict[str, Any]) -> dict[str, Any] | None:
+    """Garmin laps as the coach reads them: time, pace or speed and heart rate per lap, plus the fastest full lap."""
+    running = activity.get("sport") == "running"
+    rows = []
+    for position, lap in enumerate(normalized.get("laps") or [], start=1):
+        distance, duration = lap.get("distance_m"), lap.get("movingDuration_s") or lap.get("duration_s")
+        if not distance or not duration or distance <= 0 or duration <= 0:
+            continue
+        row: dict[str, Any] = {"lap": position, "distance_km": round(distance / 1000, 2), "time": _clock(duration)}
+        if running:
+            row["pace_min_km"] = _clock(duration / (distance / 1000))
+        else:
+            row["speed_kmh"] = round(distance / duration * 3.6, 1)
+        if lap.get("heart_rate_bpm"):
+            row["avg_hr"] = round(lap["heart_rate_bpm"])
+        if lap.get("power_w"):
+            row["avg_power_w"] = round(lap["power_w"])
+        row["_speed"] = distance / duration
+        rows.append(row)
+    if not rows:
+        return None
+    longest = max(r["distance_km"] for r in rows)
+    full = [r for r in rows if r["distance_km"] >= longest * 0.95]
+    fastest = max(full, key=lambda r: r["_speed"])
+    slowest = min(full, key=lambda r: r["_speed"])
+    for row in rows:
+        row.pop("_speed")
+    result = {"source": "Garmin (vueltas registradas)", "laps": rows[:60],
+              "fastest_full_lap": fastest["lap"], "slowest_full_lap": slowest["lap"],
+              "full_lap_distance_km": longest}
+    if len(full) < len(rows):
+        result["note"] = "Las vueltas más cortas (por ejemplo, la última) no cuentan para la más rápida."
+    for split in normalized.get("fastest_splits_by_distance") or []:
+        if split.get("distance_m") == 1000 and running and split.get("time_s"):
+            result["garmin_fastest_1km"] = _clock(split["time_s"])
+    return result
+
+
+def _activity_laps(targets: list[dict[str, Any]], provider: Any, deadline: float | None,
+                   notes: list[str]) -> list[dict[str, Any]]:
+    get_laps = getattr(provider, "get_laps", None)
+    if get_laps is None:
+        return []
+    results = []
+    for activity in targets[-MAX_TARGET_ACTIVITIES:]:
+        if activity.get("source") != "garmin" or not activity.get("id") or activity.get("sport") not in {"running", "cycling"}:
+            continue
+        remaining = (deadline - time.monotonic()) if deadline else 20.0
+        if remaining < 3:
+            notes.append("No dio tiempo a leer las vueltas de Garmin.")
+            break
+        try:
+            summary, splits = get_laps(str(activity["id"]), timeout_seconds=min(20.0, remaining))
+            from .coach_splits import normalize_garmin_splits
+            normalized = normalize_garmin_splits(
+                {"sport": activity["sport"], "source_records": [{"source": "garmin", "source_activity_id": str(activity["id"])}]},
+                summary, splits)
+            laps = compact_laps(activity, normalized)
+        except Exception:  # noqa: BLE001 - a Garmin failure must not break the answer
+            notes.append("No se pudieron leer las vueltas de Garmin de esta actividad.")
+            continue
+        if laps:
+            results.append({"date": str(activity_day(activity) or ""), "activity": activity.get("name"), **laps})
+    return results
 
 
 def _best_power(targets: list[dict[str, Any]], provider: PowerSamplesProvider | None,
@@ -1171,6 +1247,30 @@ def _comparison_line(facts: dict[str, Any], key: str, label: str) -> str:
             f"({_number_es(entry['own_median'])}{label}).")
 
 
+def _lap_text(lap: dict[str, Any]) -> str:
+    value = f"{lap['pace_min_km']} min/km" if lap.get("pace_min_km") else f"{_number_es(lap['speed_kmh'])} km/h"
+    text = f"la vuelta {lap['lap']} ({_number_es(lap['distance_km'])} km en {lap['time']}): {value}"
+    if lap.get("avg_hr"):
+        text += f", {lap['avg_hr']} ppm"
+    return text
+
+
+def lap_answer(facts: dict[str, Any], lap_data: dict[str, Any]) -> str:
+    laps = {lap["lap"]: lap for lap in lap_data["laps"]}
+    fastest, slowest = laps[lap_data["fastest_full_lap"]], laps[lap_data["slowest_full_lap"]]
+    lines = [f"En {_activity_label(facts)}, la vuelta más rápida fue {_lap_text(fastest)}."]
+    if slowest is not fastest:
+        lines.append(f"La más lenta, {_lap_text(slowest)}.")
+    if lap_data.get("garmin_fastest_1km") and facts.get("sport") == "running":
+        lines.append(f"Garmin marca como tu mejor kilómetro {lap_data['garmin_fastest_1km']}.")
+    if len(laps) <= 12:
+        values = [lap.get("pace_min_km") or f"{_number_es(lap['speed_kmh'])} km/h" for lap in lap_data["laps"]]
+        lines.append("Todas las vueltas: " + ", ".join(values) + ".")
+    if lap_data.get("note"):
+        lines.append(lap_data["note"])
+    return " ".join(lines)
+
+
 def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
     """Template answer for a single-metric question, straight from the packet."""
     activities = packet.get("activities") or []
@@ -1179,6 +1279,9 @@ def factual_answer(question: str, packet: dict[str, Any]) -> str | None:
     facts = activities[-1]
     normalized = _normalize(question)
     lines: list[str] = []
+    lap_data = next((item for item in packet.get("laps") or [] if item.get("date") == facts.get("date")), None)
+    if is_lap_question(question) and lap_data:
+        return lap_answer(facts, lap_data)
     if is_lap_question(question):
         if re.search(r"\b(?:mitad\w*|perdiendo|conforme|hasta el final)\b", normalized):
             lines.append(f"No tengo los parciales por vuelta de {_activity_label(facts)}, así que no puedo comparar "
@@ -1688,18 +1791,37 @@ class GarminActivityDetailsProvider:
             raise RuntimeError("GARMIN_DETAILS_DISABLED")
         if not re.fullmatch(r"\d{5,20}", activity_id):
             raise ValueError("GARMIN_ACTIVITY_ID_INVALID")
-        if self._client is None:
-            if not self.token_store.exists():
-                raise RuntimeError("GARMIN_TOKEN_STORE_UNAVAILABLE")
-            from garminconnect import Garmin
-
-            client = Garmin(retry_attempts=0)
-            client.username = None
-            client.password = None
-            client.login(str(self.token_store))
-            self._client = client
+        self._login()
         details = self._client.get_activity_details(activity_id, maxchart=100000, maxpoly=0)
         return parse_power_samples(details)
+
+    def get_laps(self, activity_id: str, *, timeout_seconds: float) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Activity summary and lapDTOs of one Garmin activity (read-only)."""
+        if not self.enabled:
+            raise RuntimeError("GARMIN_DETAILS_DISABLED")
+        if not re.fullmatch(r"\d{5,20}", activity_id):
+            raise ValueError("GARMIN_ACTIVITY_ID_INVALID")
+        self._login()
+        summary = self._client.get_activity(activity_id)
+        splits = self._client.get_activity_splits(activity_id)
+        if not isinstance(summary, dict) or not isinstance(splits, dict):
+            raise ValueError("GARMIN_RESPONSE_INVALID")
+        nested = summary.get("summaryDTO") if isinstance(summary.get("summaryDTO"), dict) else {}
+        summary = {**nested, **{k: v for k, v in summary.items() if not isinstance(v, (dict, list))}}
+        return summary, splits
+
+    def _login(self) -> None:
+        if self._client is not None:
+            return
+        if not self.token_store.exists():
+            raise RuntimeError("GARMIN_TOKEN_STORE_UNAVAILABLE")
+        from garminconnect import Garmin
+
+        client = Garmin(retry_attempts=0)
+        client.username = None
+        client.password = None
+        client.login(str(self.token_store))
+        self._client = client
 
 
 def parse_power_samples(details: Any) -> list[tuple[float, float]]:

@@ -498,4 +498,7 @@ details[open]>summary .summary-chevron{transform:rotate(90deg)}
 .platform-logo{width:40px;height:40px;border-radius:11px}
 .profile-meter-value b{font-size:1.02rem}
 .profile-test-zones{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0;color:#b8cbd0;font-size:.85rem}.profile-test-zones strong{color:#d7e9eb}.profile-test-zones span{padding:2px 8px;border-radius:6px;background:#1a303a}
-.nav-dot{display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:50%;background:#8fdccf;vertical-align:middle;box-shadow:0 0 0 2px rgba(143,220,207,.25)}
+.nav-dot{display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:50%;background:#3ddc84;vertical-align:middle;box-shadow:0 0 0 2px rgba(61,220,132,.28)}
+.nav-spinner{display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;border:2px solid rgba(143,220,207,.3);border-top-color:#8fdccf;vertical-align:middle;animation:nav-spin .8s linear infinite}
+@keyframes nav-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.nav-spinner{animation-duration:2.4s}}

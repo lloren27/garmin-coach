@@ -33,6 +33,7 @@ class ActivityProjectionTests(unittest.TestCase):
             "started_at": "2026-11-22T23:30:00+00:00", "sport": "running",
             "duration_minutes": 60, "distance_km": 10.13,
             "has_conflict": False, "last_seen_at": "2026-11-29T10:00:00+00:00",
+            "training_load": None, "intensity": None,
         })
 
     def test_invalid_metrics_do_not_contribute_and_strength_has_no_distance(self):

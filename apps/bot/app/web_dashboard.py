@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .activity_insights import form, weekly_load
 from .web_activities import DASHBOARD_SPORTS, aggregate_activities, project_activity
 
 MADRID = ZoneInfo("Europe/Madrid")
@@ -55,8 +56,9 @@ def week_bounds(week_start: str | None, now: datetime | None = None) -> tuple[da
 
 def build_dashboard(
     activities: list[dict], sync_metadata: dict | None, week_start: str | None,
-    now: datetime | None = None,
+    now: datetime | None = None, wellness_days: dict | None = None,
 ) -> dict:
+    """`activities` may include the weeks before the selected one; they feed the load comparison."""
     now = now or datetime.now(MADRID)
     if now.tzinfo is None:
         now = now.replace(tzinfo=MADRID)
@@ -64,12 +66,21 @@ def build_dashboard(
     monday, end_exclusive = week_bounds(week_start, now)
     sunday = end_exclusive - timedelta(days=1)
     projected = []
+    week_loads, previous_loads = [], []
+    history_start = monday - timedelta(days=28)
     for row in activities:
         if not isinstance(row, dict):
             continue
         item = project_activity(row)
-        if item["sport"] not in DASHBOARD_SPORTS or not monday.isoformat() <= item["date"] < end_exclusive.isoformat():
+        if item["sport"] not in DASHBOARD_SPORTS:
             continue
+        day = date.fromisoformat(item["date"])
+        load_row = {"day": day, "sport": item["sport"], "document": row.get("document") or {}}
+        if history_start <= day < monday:
+            previous_loads.append(load_row)
+        if not monday <= day < end_exclusive:
+            continue
+        week_loads.append(load_row)
         projected.append(item)
     projected.sort(
         key=lambda item: (
@@ -84,6 +95,7 @@ def build_dashboard(
     dashboard_activities = [
         {key: item[key] for key in (
             "id", "date", "started_at", "sport", "duration_minutes", "distance_km", "has_conflict",
+            "training_load", "intensity",
         )}
         for item in projected
     ]
@@ -107,6 +119,8 @@ def build_dashboard(
                  "in_progress": monday <= now.date() <= sunday,
                  "today_incomplete": monday <= now.date() <= sunday},
         "sports": sports, "activities": dashboard_activities,
+        "load": weekly_load(week_loads, previous_loads, monday),
+        "form": form(wellness_days or {}, min(sunday, now.date())),
         "last_sync_at": received_at.isoformat() if received_at else None,
         "data_status": data_status,
         "latest_activity_seen_at": latest_activity_seen_at,

@@ -189,6 +189,35 @@ def load_wellness_day(owner_id: str, wellness_date: str) -> dict[str, Any] | Non
     return effective if isinstance(effective, dict) else None
 
 
+def load_wellness_range(owner_id: str, start: str, end: str) -> dict[str, dict[str, Any]]:
+    """Effective wellness documents keyed by ISO day, for start <= day <= end."""
+    if DATABASE_URL:
+        import psycopg
+
+        with psycopg.connect(DATABASE_URL) as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            rows = conn.execute(
+                "select wellness_date, document from wellness_daily "
+                "where owner_id = %s and source = 'effective' and wellness_date between %s and %s",
+                (owner_id, start, end),
+            ).fetchall()
+        result = {}
+        for day, document in rows:
+            if isinstance(document, str):
+                document = json.loads(document)
+            if isinstance(document, dict):
+                result[str(day)[:10]] = document
+        return result
+
+    owner = _load_wellness_history_file().get(owner_id, {})
+    if not isinstance(owner, dict):
+        return {}
+    return {
+        day: entry["effective"] for day, entry in owner.items()
+        if start <= day <= end and isinstance(entry, dict) and isinstance(entry.get("effective"), dict)
+    }
+
+
 def _load_wellness_history_file() -> dict[str, Any]:
     if not WELLNESS_HISTORY_FILE.exists():
         return {}

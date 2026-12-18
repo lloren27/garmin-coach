@@ -10,7 +10,29 @@ const error = ref('')
 const notFound = ref(false)
 const retryCount = ref(0)
 const sportNames = { running: 'Carrera', cycling: 'Ciclismo', strength: 'Fuerza', swimming: 'Natación', other: 'Otro' }
+const intensityNames = { easy: 'Suave', moderate: 'Moderada', hard: 'Dura', very_hard: 'Muy dura' }
+const EXTRA_METRICS = [
+  { key: 'pace', label: 'Ritmo medio', suffix: ' /km' },
+  { key: 'avg_speed_kmh', label: 'Velocidad media', suffix: ' km/h' },
+  { key: 'avg_power_w', label: 'Potencia media', suffix: ' W' },
+  { key: 'normalized_power_w', label: 'Potencia normalizada', suffix: ' W' },
+  { key: 'max_power_w', label: 'Potencia máxima', suffix: ' W' },
+  { key: 'intensity_factor', label: 'Factor de intensidad (IF)', suffix: '' },
+  { key: 'training_load', label: 'Carga de entrenamiento', suffix: '' },
+  { key: 'aerobic_te', label: 'Efecto aeróbico', suffix: ' / 5' },
+  { key: 'anaerobic_te', label: 'Efecto anaeróbico', suffix: ' / 5' },
+  { key: 'elevation_gain_m', label: 'Desnivel positivo', suffix: ' m' },
+  { key: 'decoupling_pct', label: 'Desacople cardíaco', suffix: ' %', hint: 'Cuánto se desvía el pulso respecto al ritmo o la potencia. Menos de un 5 % indica buena base aeróbica.' },
+  { key: 'efficiency_factor', label: 'Factor de eficiencia', suffix: '' },
+  { key: 'calories', label: 'Calorías', suffix: ' kcal' },
+]
 let requestId = 0
+
+function extraMetrics(activity) {
+  const metrics = activity?.metrics || {}
+  return EXTRA_METRICS.filter((item) => metrics[item.key] != null && metrics[item.key] !== '')
+    .map((item) => ({ ...item, value: `${metrics[item.key]}${item.suffix}` }))
+}
 
 function dateLabel(value) {
   if (!value) return 'Sin dato'
@@ -94,7 +116,10 @@ watch(() => [props.activityId, retryCount.value], async ([activityId], _previous
       <div class="detail-heading">
         <span class="activity-sport" :class="activity.sport"><AppIcon :name="activity.sport || 'other'" :size="14" />{{ sportNames[activity.sport] || 'Otro' }}</span>
         <h2>{{ dateLabel(activity.date) }}</h2>
-        <p>Hora local: {{ timeLabel(activity.started_at) }}</p>
+        <p>Hora local: {{ timeLabel(activity.started_at) }}<span v-if="activity.metrics?.indoor"> · En interior</span></p>
+        <p v-if="activity.name" class="detail-name">{{ activity.name }}</p>
+        <p v-if="activity.intensity" class="detail-intensity"><span class="intensity-chip" :class="activity.intensity.level">{{ intensityNames[activity.intensity.level] }}</span>
+          <span>{{ activity.intensity.basis === 'intensity_factor' ? `según la potencia (IF ${activity.intensity.value})` : `según el Training Effect (${activity.intensity.value})` }}</span></p>
       </div>
       <dl class="detail-metrics">
         <div><dt>Duración</dt><dd>{{ metric(activity.duration_minutes, ' min') }}</dd></div>
@@ -102,6 +127,8 @@ watch(() => [props.activityId, retryCount.value], async ([activityId], _previous
         <div><dt>Duración exacta</dt><dd>{{ exactDuration(activity.duration_s) }}</dd></div>
         <div><dt>Frecuencia cardíaca media</dt><dd>{{ metric(activity.avg_hr, ' ppm') }}</dd></div>
         <div><dt>Frecuencia cardíaca máxima</dt><dd>{{ metric(activity.max_hr, ' ppm') }}</dd></div>
+        <div v-for="item in extraMetrics(activity)" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+          <small v-if="item.hint" class="detail-hint">{{ item.hint }}</small></div>
       </dl>
       <div class="detail-sources">
         <h3>Proveedores</h3>

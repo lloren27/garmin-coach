@@ -235,6 +235,8 @@ def compact_activity(
         "avg_power": activity.get("averagePower") or activity.get("avgPower"),
         "normalized_power": activity.get("normPower") or activity.get("normalizedPower"),
         "max_power": activity.get("maxPower"),
+        # Best 20-min mean power of the ride (Garmin summary); the goal planner checks the FTP with it.
+        "best_20min_power": activity.get("maxAvgPower_1200"),
     }
     if started_at_utc:
         item['started_at_utc'] = started_at_utc

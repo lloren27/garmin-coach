@@ -301,3 +301,31 @@ test('changing plan settings after a preview recomputes it and shows warnings', 
   vi.useRealTimers()
   wrapper.unmount()
 })
+
+test('cycling plan: sends intensity mode and FTP, shows working FTP and course', async () => {
+  const bodies = []
+  const preview = {
+    sessions: [],
+    goal_plan: { ctl: 63, tsb: 3, readiness: 'normal', reasons: [], week_load_planned: 400, week_load_target: 450,
+      warnings: ['Tu perfil dice 308 W y tu mejor 20 min de los últimos 90 días es 266 W.'],
+      cycling: { intensity_mode: 'power', ftp: 253, ftp_source: 'best_20min',
+        course: { distance_km: 100, elevation_m: 2700, race_minutes: 299 } },
+      macro: [{ week_start: '2026-12-14', phase: 'build', label: 'Construcción', target_load: 450, events: [] }] },
+  }
+  router({
+    'GET /api/web/goals': response(200, { goals: [goal] }),
+    'POST /api/web/goals/plan/preview': (_u, init) => { bodies.push(JSON.parse(init.body)); return response(200, { plan: preview }) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.find('#plan-intensity').setValue('hr')
+  await wrapper.find('#plan-ftp').setValue('260')
+  await wrapper.findAll('button').find((b) => b.text() === 'Crear mi plan').trigger('click')
+  await flushPromises()
+  expect(bodies[0].intensity_mode).toBe('hr')
+  expect(bodies[0].ftp).toBe(260)
+  expect(wrapper.text()).toContain('FTP de trabajo 253 W (mejor 20 min × 0,95)')
+  expect(wrapper.text()).toContain('recorrido 100 km, 2.700 m')
+  expect(wrapper.text()).toContain('carrera ≈ 4 h 59')
+  wrapper.unmount()
+})

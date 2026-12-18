@@ -931,20 +931,29 @@ async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(r
     return await asyncio.to_thread(_goal_call, events_catalog.update_goal, account["owner_id"], goal_id, payload)
 
 
-def _done_this_week(owner_id: str, today: date) -> list[dict]:
-    """Completed activities of the current week, with their training load, for the planner."""
-    monday = today - timedelta(days=today.weekday())
+HISTORY_FIELDS = ("duration_s", "avg_power", "normalized_power", "best_20min_power", "rolling_ftp",
+                  "elevation_gain_m", "training_load")
+
+
+def _recent_activities(owner_id: str, today: date, days: int = 56) -> list[dict] | None:
+    """The last ``days`` of activities (8 weeks), with the fields the goal planner needs; None if unreadable."""
     try:
-        rows = activity_repository.read_activity_range(owner_id, monday, today + timedelta(days=1))
+        rows = activity_repository.read_activity_range(owner_id, today - timedelta(days=days), today + timedelta(days=1))
     except Exception:
-        logger.exception("Could not read this week's activities for the goal planner")
-        return []
-    done = []
+        logger.exception("Could not read recent activities for the goal planner")
+        return None
+    out = []
     for row in rows:
         document = row.get("document") if isinstance(row.get("document"), dict) else {}
-        done.append({"date": str(row.get("activity_date"))[:10], "sport": row.get("sport"),
-                     "training_load": document.get("training_load")})
-    return done
+        out.append({"date": str(row.get("activity_date"))[:10], "sport": row.get("sport"),
+                    **{key: document.get(key) for key in HISTORY_FIELDS}})
+    return out
+
+
+def _done_this_week(activities: list[dict] | None, today: date) -> list[dict]:
+    """Completed activities of the current week, with their training load, for the planner."""
+    monday = (today - timedelta(days=today.weekday())).isoformat()
+    return [a for a in activities or [] if monday <= a["date"] <= today.isoformat()]
 
 
 def _goal_plan_for(owner_id: str, payload: dict) -> dict:
@@ -953,19 +962,22 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
     today = datetime.now(MADRID).date()
     try:
         availability = goal_planner.Availability.from_payload(payload.get("availability"))
+        # An FTP typed when creating the plan wins; otherwise the planner checks the profile
+        # against recent evidence (cycling rules, Stage 6).
         ftp = payload.get("ftp")
-        if ftp is None:
-            profile = load_profile() or {}
-            profile = profile.get("profile", profile) if isinstance(profile, dict) else {}
-            ftp = profile.get("ftp") if isinstance(profile, dict) else None
         ftp = goal_planner.number(float(ftp) if isinstance(ftp, str) and ftp.strip() else ftp)
         if ftp is not None and not 50 <= ftp <= 600:
             raise goal_planner.PlanInputError("ftp must be between 50 and 600 W")
+        profile = load_profile() or {}
+        profile = profile.get("profile", profile) if isinstance(profile, dict) else {}
+        history = _recent_activities(owner_id, today)
         return goal_planner.build_goal_plan(
             events_catalog.list_goals(owner_id), today=today,
             wellness_days=_effective_wellness_days(owner_id, 35), availability=availability, ftp=ftp,
             fatigue_reported=payload.get("fatigue_reported") is True, owner_id=owner_id,
-            done_activities=_done_this_week(owner_id, today),
+            done_activities=_done_this_week(history, today),
+            profile=profile if isinstance(profile, dict) else {}, history=history,
+            intensity_mode=payload.get("intensity_mode") or None,
         )
     except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))

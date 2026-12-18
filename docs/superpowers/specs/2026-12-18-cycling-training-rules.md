@@ -1,6 +1,6 @@
 # Reglas de entrenamiento de ciclismo (Stage 6)
 
-Estado: **propuesta, pendiente de aprobación**. No se programa nada hasta que Carlos la apruebe.
+Estado: **aprobada por Carlos el 18-12-2026**, con el FTP de trabajo según la evidencia reciente (apartado 3).
 
 Ámbito: pruebas de un día en carretera (gran fondo, marcha), gravel y MTB maratón, de 2 a 9 horas.
 El planificador sigue siendo determinista (`apps/bot/app/goal_planner.py`); este documento fija las
@@ -35,11 +35,12 @@ de tiempo, se usa esa meta. Ejemplos:
 
 | Prueba | Datos | Densidad | Duración estimada |
 | --- | --- | --- | --- |
-| Castellón Gravel Race (21-02-2027) | 97 km, ≈2.500 m, 72 % pista | 26 m/km, montaña | 97/24 + 0,75 ≈ **4 h 45** |
+| Castellón Gravel Race (21-02-2027) | 100 km, 2.700 m | 27 m/km, montaña | 100/24 + 0,81 ≈ **5 h** |
 | The Millars UCI Gran Fondo (14-03-2027) | ≈158 km, ≈2.200 m | 14 m/km, rompepiernas | 158/30 + 0,66 ≈ **5 h 55** |
 
-Datos tomados de la web de UCI Gravel World Series y de granfondoguide.com. **Carlos debe confirmarlos o
-corregirlos en el evento** (Millars puede tener también un recorrido corto).
+Castellón: datos de castellongravelrace.com (edición 2027), confirmados por Carlos. Millars: datos de
+granfondoguide.com, pendientes de confirmar (puede tener también un recorrido corto). Los dos deben estar en
+el recorrido del evento en la web.
 
 La carga de carrera pasa a ser `horas × 0,75² × 100` (IF 0,75), en lugar de 256 TSS fijos.
 
@@ -117,7 +118,7 @@ Específico por terreno:
   valor fijo de 3 h.
 - **Progresión**: +15 min por semana de construcción o específico. Las semanas de recuperación hacen el
   65 % y no cuentan para la progresión.
-- **Techo**: 85 % de la duración estimada de la prueba, sin pasar de 5 h. Para Castellón serían ≈4 h y
+- **Techo**: 85 % de la duración estimada de la prueba, sin pasar de 5 h. Para Castellón serían ≈4 h 15 y
   para Millars 5 h.
 - **Desnivel del fondo**: densidad de la prueba × distancia estimada del fondo, hasta el 100 % del desnivel
   de la prueba en las 2 últimas semanas del específico. Por ejemplo: «Fondo de 4 h con ≈2.000 m de

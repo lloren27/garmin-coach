@@ -35,7 +35,7 @@ const eventForm = reactive({
 })
 const confirmExport = ref(null)
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 3, fatigue_reported: false })
+const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 3, fatigue_reported: false, intensity_mode: '', ftp: '' })
 const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
@@ -66,6 +66,27 @@ async function loadActivePlan() {
   }
 }
 const READINESS = { normal: 'Normal', controlled: 'Controlada', recovery: 'Descarga' }
+const INTENSITY_MODES = { power: 'Potencia', hr: 'Pulso', rpe: 'Sensaciones' }
+const FTP_SOURCES = { request: 'indicado por ti', profile: 'perfil', best_20min: 'mejor 20 min × 0,95', intervals_eftp: 'eFTP de intervals.icu' }
+function hoursLabel(minutes) {
+  if (!minutes) return ''
+  const h = Math.floor(minutes / 60)
+  const m = Math.round(minutes % 60)
+  return m ? `${h} h ${String(m).padStart(2, '0')}` : `${h} h`
+}
+const cyclingSummary = computed(() => {
+  const info = planPreview.value?.goal_plan?.cycling
+  if (!info) return ''
+  const parts = [`Intensidad por ${INTENSITY_MODES[info.intensity_mode].toLowerCase()}`]
+  if (info.ftp) parts.push(`FTP de trabajo ${info.ftp} W (${FTP_SOURCES[info.ftp_source] || info.ftp_source})`)
+  const course = info.course || {}
+  if (course.distance_km) {
+    const elevation = course.elevation_m != null ? `, ${String(Math.round(course.elevation_m)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} m` : ''
+    parts.push(`recorrido ${course.distance_km} km${elevation}`)
+  }
+  if (course.race_minutes) parts.push(`carrera ≈ ${hoursLabel(course.race_minutes)}`)
+  return parts.join(' · ')
+})
 
 function planRequest() {
   const availability = {
@@ -74,7 +95,10 @@ function planRequest() {
     secondary_sessions: Number(planForm.secondary_sessions),
   }
   if (planForm.weekly_hours) availability.weekly_hours = Number(planForm.weekly_hours)
-  return { availability, fatigue_reported: planForm.fatigue_reported }
+  const request = { availability, fatigue_reported: planForm.fatigue_reported }
+  if (planForm.intensity_mode) request.intensity_mode = planForm.intensity_mode
+  if (planForm.ftp) request.ftp = Number(planForm.ftp)
+  return request
 }
 
 async function previewPlan() {
@@ -552,6 +576,13 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
       <select id="plan-secondary" v-model.number="planForm.secondary_sessions">
         <option v-for="n in [0, 1, 2, 3, 4]" :key="n" :value="n">{{ n }}</option>
       </select>
+      <label for="plan-intensity">Intensidad (bici)</label>
+      <select id="plan-intensity" v-model="planForm.intensity_mode">
+        <option value="">Automático</option>
+        <option v-for="(label, key) in INTENSITY_MODES" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <label for="plan-ftp">FTP para el plan</label>
+      <input id="plan-ftp" v-model="planForm.ftp" type="number" min="50" max="600" step="1" placeholder="Automático" />
       <label class="goal-check"><input v-model="planForm.fatigue_reported" type="checkbox" /> Hoy estoy cansado</label>
       </div>
       </details>
@@ -562,6 +593,7 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
           · Semana {{ READINESS[planPreview.goal_plan.readiness] }}<span v-if="planPreview.goal_plan.reasons.length">
           ({{ planPreview.goal_plan.reasons.join(', ') }})</span>
         </p>
+        <p v-if="cyclingSummary" class="goal-meta">{{ cyclingSummary }}</p>
         <p v-for="warning in planPreview.goal_plan.warnings || []" :key="warning" class="training-plan-message" role="alert">{{ warning }}</p>
         <p class="goal-meta">Si cambias los «Ajustes del plan», la propuesta se recalcula sola. Para guardarla, pulsa «Usar este plan» al final.</p>
         <ol class="goal-macro">

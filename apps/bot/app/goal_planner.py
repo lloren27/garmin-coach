@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from statistics import mean
 from typing import Any
 
+from .planning import cycling
+
 PHASE_LABELS = {
     "base": "Base", "build": "Construcción", "specific": "Específico", "taper": "Afinado",
     "race": "Semana de carrera", "recovery": "Recuperación", "transition": "Transición",
@@ -154,7 +156,8 @@ def _goal_dates(goals: list[dict[str, Any]], today: date) -> list[dict[str, Any]
             continue
         if when >= today and goal.get("status", "active") == "active":
             out.append({"id": goal.get("id"), "name": event.get("name") or "Objetivo", "date": when,
-                        "priority": goal.get("priority") or "A", "sports": event.get("sports") or ["other"]})
+                        "priority": goal.get("priority") or "A", "sports": event.get("sports") or ["other"],
+                        "raw": goal})
     return sorted(out, key=lambda g: g["date"])
 
 
@@ -195,12 +198,18 @@ LONG_STEP_MIN = {"bike": 15, "run": 10, "mixed": 15}
 
 
 def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_weeks: int = 26,
-               max_load: float | None = None, sport: str = "bike") -> list[dict[str, Any]]:
+               max_load: float | None = None, sport: str = "bike",
+               ctx: "cycling.CyclingContext | None" = None,
+               courses: dict[Any, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """One row per week from this week to the last goal: phase, weekly load target and the goal it serves.
 
     Two A goals at most CLOSE_RACES_WEEKS apart are one double block: a single taper week before the
     first, an easy-then-train week after it and maintenance (not a second taper) up to the second.
+    With a cycling context (Stage 6) the week before the second is a taper when there are 3 or more
+    weeks between them, race loads come from each course and the long ride grows from the athlete's
+    longest recent ride up to 85 % of the race duration.
     """
+    courses = courses or {}
     goals = _goal_dates(goals, today)
     if not goals:
         raise PlanInputError("no active future goals")
@@ -215,6 +224,7 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
     build_count = 0
     week = first_week
     previous_race_week: date | None = None
+    long_weeks = 0
     while week <= last_week and len(weeks) < max_weeks:
         index = next((i for i, g in enumerate(a_goals) if _week_start(g["date"]) >= week), len(a_goals) - 1)
         target = a_goals[index]
@@ -231,6 +241,8 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
         if in_double and phase != "race":
             phase = "recovery" if (week - previous_race_week).days == 7 else "specific"
             weekly = peak * (0.75 if phase == "recovery" else 0.82)
+            if ctx is not None and phase == "specific" and weeks_out == 1 and horizon >= 3:
+                phase, weekly = "taper", peak * 0.7
         else:
             if previous_race_week and (week - previous_race_week).days == 7 and phase != "race":
                 phase = "recovery"
@@ -253,17 +265,28 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
         if minor and phase not in {"race", "taper"}:
             weekly *= 0.85 if any(g["priority"] == "B" for g in minor) else 0.95
         if phase == "race":
-            weekly = max(peak * 0.45, RACE_LOAD.get(sport, 220) + 80)
+            race_load = (courses.get(target["id"]) or {}).get("race_load") or RACE_LOAD.get(sport, 220)
+            weekly = max(peak * 0.45, race_load + 80)
             previous_race_week = week
-        long_cap = LONG_START_MIN.get(sport, 150) + LONG_STEP_MIN.get(sport, 15) * len(weeks)
+        if ctx is not None:
+            long_cap = min(ctx.long_start_min + cycling.LONG_STEP_MIN * long_weeks, ctx.long_ceiling_min)
+            if phase in {"build", "specific"}:
+                long_weeks += 1
+        else:
+            long_cap = LONG_START_MIN.get(sport, 150) + LONG_STEP_MIN.get(sport, 15) * len(weeks)
         weeks.append({
             "week_start": week.isoformat(), "phase": phase, "label": PHASE_LABELS[phase],
             "long_cap_min": long_cap,
             "target_load": round(weekly), "goal": target["name"], "goal_date": target["date"].isoformat(),
             "weeks_to_goal": max(weeks_out, 0),
-            "events": [{"name": g["name"], "date": g["date"].isoformat(), "priority": g["priority"]} for g in in_week],
+            "events": [{"name": g["name"], "date": g["date"].isoformat(), "priority": g["priority"],
+                        **({"race_minutes": courses[g["id"]]["race_minutes"]}
+                           if (courses.get(g["id"]) or {}).get("race_minutes") else {})} for g in in_week],
         })
         week += timedelta(days=7)
+    if ctx is not None:
+        for index, row in enumerate(weeks):
+            row["rehearsal"] = cycling.week_has_rehearsal(weeks, index)
     return weeks
 
 
@@ -274,10 +297,12 @@ def _power(ftp: float | None, low: float, high: float) -> str | None:
 
 
 def _session(day: date, sport: str, kind: str, title: str, description: str, minutes: int, intensity: str,
-             tss_if: float, *, optional: bool = False, power: str | None = None) -> dict[str, Any]:
+             tss_if: float, *, optional: bool = False, power: str | None = None,
+             target: str | None = None) -> dict[str, Any]:
     session = {
         "date": day.isoformat(), "sport": sport, "session_type": kind, "title": title,
-        "description": description + (f" Potencia objetivo: {power}." if power else ""),
+        "description": description + (f" Potencia objetivo: {power}." if power else "")
+        + (f" {target}" if target else ""),
         "duration_min": minutes, "intensity": intensity, "optional": optional, "status": "planned",
         "estimated_load": round(minutes / 60 * tss_if * tss_if * 100),
     }
@@ -302,11 +327,13 @@ def _spaced_quality_days(candidates: list[date], long_day: date | None, count: i
 
 def week_sessions(week: dict[str, Any], start: date, sport: str, availability: Availability,
                   ftp: float | None, level: str, goals: list[dict[str, Any]], *,
-                  trained_today: bool = False, load_already_done: float = 0.0) -> list[dict[str, Any]]:
+                  trained_today: bool = False, load_already_done: float = 0.0,
+                  ctx: "cycling.CyclingContext | None" = None) -> list[dict[str, Any]]:
     """Sessions for 7 days from ``start``, sized to the week's load target.
 
     ``trained_today`` leaves today free; ``load_already_done`` (this week's completed load) is
-    discounted from the target. Strength counts inside ``weekly_hours``.
+    discounted from the target. Strength counts inside ``weekly_hours``. With a cycling context the
+    targets follow its mode (power, heart rate or feel) and the sessions follow the course terrain.
     """
     phase = week["phase"]
     factor = 0.7 if level == "recovery" else 0.85 if level == "controlled" else 1.0
@@ -319,6 +346,12 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
     train_days = [d for d in days if d.weekday() in availability.days and not (trained_today and d == start)]
     if not train_days:
         return []
+
+    def bike_target(zone: str, low: float, high: float, short: bool = False) -> dict[str, Any]:
+        if ctx is not None:
+            return {"target": ctx.target(zone, low, high, short=short)}
+        return {"power": _power(ftp, low, high)}
+
     events = {date.fromisoformat(e["date"]): e for e in week.get("events", [])}
     long_day = next((d for d in train_days if d.weekday() == availability.long_day), train_days[-1])
     hard_long = phase in {"build", "specific"} and level == "normal"
@@ -327,8 +360,15 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
     if level == "controlled":
         quality_count = min(quality_count, 1)
     pre_race = {d - timedelta(days=1) for d in events}
-    candidates = [d for d in train_days if d != long_day and d not in events and d not in pre_race]
+    blocked = set(events) | pre_race
+    if ctx is not None:
+        # No quality in the 4 days before an A race.
+        blocked |= {d - timedelta(days=i) for d, e in events.items() if e.get("priority") == "A" for i in range(1, 5)}
+    candidates = [d for d in train_days if d != long_day and d not in blocked]
     quality_days = _spaced_quality_days(candidates, long_day, quality_count, hard_long)
+    test_day = None
+    if ctx is not None and ctx.test_due and ctx.mode == "power" and phase in {"base", "build"} and quality_days:
+        test_day = quality_days[0]
 
     strength_minutes = 40
     strength_days: list[date] = []
@@ -337,59 +377,105 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
         strength_days = free[:availability.strength_sessions]
     budget_min = hours * 60 - strength_minutes * len(strength_days)
     long_cap = min(LONG_CAP_MIN[kind].get(phase, 120 if kind == "bike" else 90), week.get("long_cap_min") or 10_000)
-    long_minutes = round(min(budget_min * 0.4, long_cap))
+    if ctx is not None:
+        long_cap = week.get("long_cap_min") or ctx.long_ceiling_min
+    long_share = cycling.LONG_SHARE if ctx is not None else 0.4
+    long_minutes = round(min(budget_min * long_share, long_cap))
     quality_minutes = 75 if phase != "taper" else 60
     secondary_left = availability.secondary_sessions if sport != "mixed" else 0
+    terrain = ctx.terrain if ctx is not None else "flat"
+    gravel_easy_left = 1 if ctx is not None and ctx.kind == "gravel" and phase in {"build", "specific"} else 0
     sessions: list[dict[str, Any]] = []
     for day in days:
         if day in events:
             event = events[day]
+            race_minutes = RACE_MINUTES.get(sport, 210) if event["priority"] == "A" else 150
+            if ctx is not None and event.get("race_minutes"):
+                race_minutes = event["race_minutes"]
             sessions.append(_session(day, primary, "race", event["name"],
                                      f"Carrera objetivo {event['priority']}. Calienta 15–20 min y sal a tu ritmo planificado.",
-                                     RACE_MINUTES.get(sport, 210) if event["priority"] == "A" else 150, "race", 0.8))
+                                     race_minutes, "race", 0.8 if ctx is None else cycling.RACE_IF))
             continue
         if day not in train_days:
             continue
         if day in pre_race:
             sessions.append(_session(day, primary, "openers", "Activación pre-carrera",
                                      "Rodaje suave con 3 aceleraciones de 1 min a ritmo de carrera.", 45, "easy", 0.6,
-                                     power=_power(ftp, 0.55, 0.7) if primary == "cycling" else None))
+                                     **(bike_target("easy", 0.55, 0.7) if primary == "cycling" else {})))
             continue
         if day == long_day:
+            minutes = long_minutes if phase not in {"recovery", "taper"} and level == "normal" else round(long_minutes * 0.65)
             if hard_long:
                 title = "Fondo específico" if phase == "specific" else "Fondo largo con tempo"
                 desc = "Fondo en zona 2 con 2–3 bloques de 20 min en tempo (zona 3)."
-                power = _power(ftp, 0.76, 0.87) if primary == "cycling" else None
+                if ctx is not None and phase == "specific" and (ctx.course.get("race_minutes") or 0) > 300:
+                    desc = "Fondo en zona 2 y, en la última hora, 30–40 min a 80–85 % del FTP (ritmo de final de carrera)."
+                elif ctx is not None and terrain != "flat":
+                    desc = "Fondo en zona 2 con 2–3 bloques de 20 min en tempo (zona 3), en subida."
+                target = bike_target("tempo", 0.76, 0.87) if primary == "cycling" else {}
             else:
                 title, desc = "Fondo largo", "Fondo continuo en zona 2, sin bloques de intensidad."
-                power = _power(ftp, 0.6, 0.75) if primary == "cycling" else None
-            minutes = long_minutes if phase not in {"recovery", "taper"} and level == "normal" else round(long_minutes * 0.65)
+                target = bike_target("endurance", 0.6, 0.75) if primary == "cycling" else {}
+            if ctx is not None and primary == "cycling":
+                rehearsal = bool(week.get("rehearsal"))
+                elevation = ctx.long_elevation(minutes, rehearsal)
+                if elevation:
+                    desc += f" Busca un recorrido con unos {elevation:,} m de desnivel.".replace(",", ".")
+                if rehearsal:
+                    title = "Ensayo de carrera"
+                    desc += " Ensayo de carrera: mismo material, comida y ritmo que el día de la prueba."
+                if minutes > 150:
+                    desc += " Toma 60–90 g de hidratos por hora, como en carrera."
             sessions.append(_session(day, primary, "long", title, desc, minutes, "moderate",
-                                     0.72 if hard_long else 0.65, power=power))
+                                     0.72 if hard_long else 0.65, **target))
             continue
         if day in quality_days:
-            if phase == "base":
-                spec = ("Tempo", "3×12 min en zona 3 (tempo, 76–87 % FTP), 5 min suaves entre bloques.", 0.76, 0.87, 0.78)
+            if day == test_day:
+                title, desc = cycling.ftp_test_session()
+                sessions.append(_session(day, primary, "ftp_test", title, desc, 70, "hard", 0.8))
+                continue
+            limited = ctx is not None and ctx.limited_history
+            if phase == "base" or (limited and phase == "build" and quality_days.index(day) > 0):
+                spec = ("Tempo", "3×12 min en zona 3 (tempo, 76–87 % FTP), 5 min suaves entre bloques.", 0.76, 0.87, 0.78, "tempo")
+                if terrain != "flat":
+                    spec = ("Tempo en subida", "3×12 min en zona 3 (tempo), en subida si puedes, 5 min suaves entre bloques.",
+                            0.76, 0.87, 0.78, "tempo")
             elif phase == "build" and quality_days.index(day) == 0:
-                spec = ("Umbral", "3×12 min a umbral (90–100 % FTP), 5 min suaves entre bloques.", 0.9, 1.0, 0.85)
+                spec = ("Umbral", "3×12 min a umbral (90–100 % FTP), 5 min suaves entre bloques.", 0.9, 1.0, 0.85, "threshold")
+                if terrain == "mountain":
+                    spec = ("Umbral en subida", "3×12 min a umbral en subidas de 10–15 min, bajando suave entre series.",
+                            0.9, 1.0, 0.85, "threshold")
+                elif terrain == "rolling":
+                    spec = ("Umbral", "3×12 min a umbral, en subidas de 8–12 min si las tienes, 5 min suaves entre bloques.",
+                            0.9, 1.0, 0.85, "threshold")
             elif phase == "build":
-                spec = ("VO2máx", "5×4 min fuertes (106–118 % FTP), 4 min suaves entre series.", 1.06, 1.18, 0.86)
+                spec = ("VO2máx", "5×4 min fuertes (106–118 % FTP), 4 min suaves entre series.", 1.06, 1.18, 0.86, "vo2")
             elif phase == "specific":
                 spec = ("Específico de carrera", "4×10 min a ritmo de carrera (sweet spot, 88–94 % FTP) con cambios de 30 s.",
-                        0.88, 0.94, 0.84)
+                        0.88, 0.94, 0.84, "sweetspot")
+                if terrain == "mountain":
+                    spec = ("Específico en subida", "3×20 min en subida a sweet spot (88–94 % FTP), bajando suave entre series.",
+                            0.88, 0.94, 0.84, "sweetspot")
+                if ctx is not None and ctx.kind == "gravel":
+                    spec = (spec[0], spec[1].rstrip(".") + ", con cambios de ritmo de 30 s al 120 % (repechos y salidas de curva).",
+                            *spec[2:])
             else:
-                spec = ("Recordatorio de intensidad", "3×5 min a umbral (90–100 % FTP), 5 min suaves entre series.", 0.9, 1.0, 0.75)
+                spec = ("Recordatorio de intensidad", "3×5 min a umbral (90–100 % FTP), 5 min suaves entre series.", 0.9, 1.0, 0.75, "threshold")
+            short = spec[5] == "vo2" or (spec[5] == "threshold" and phase == "taper")
             sessions.append(_session(day, primary, "quality", spec[0], spec[1], quality_minutes, "hard", spec[4],
-                                     power=_power(ftp, spec[2], spec[3]) if primary == "cycling" else None))
+                                     **(bike_target(spec[5], spec[2], spec[3], short) if primary == "cycling" else {})))
             continue
         easy_sport = primary
         if secondary_left and phase not in {"taper"}:
             easy_sport, secondary_left = secondary, secondary_left - 1
         minutes = 45 if easy_sport != primary else (60 if phase != "recovery" else 45)
+        description = "Zona 1–2, conversacional."
+        if easy_sport == "cycling" and gravel_easy_left:
+            description, gravel_easy_left = "Zona 1–2, conversacional, por pista para practicar técnica de gravel.", 0
         sessions.append(_session(day, easy_sport, "easy",
                                  "Rodaje suave" if easy_sport == "cycling" else "Carrera suave",
-                                 "Zona 1–2, conversacional.", minutes, "easy", 0.62,
-                                 power=_power(ftp, 0.55, 0.7) if easy_sport == "cycling" else None))
+                                 description, minutes, "easy", 0.62,
+                                 **(bike_target("easy", 0.55, 0.7) if easy_sport == "cycling" else {})))
 
     used = sum(s["duration_min"] for s in sessions if s["session_type"] != "race")
     budget = budget_min - used
@@ -406,6 +492,10 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
         sessions.append(_session(day, "strength", "strength", "Fuerza",
                                  "Fuerza general: sentadilla, peso muerto rumano, zancadas y core. 3 series.",
                                  strength_minutes, "moderate", 0.5, optional=True))
+    if ctx is not None:
+        for session in sessions:
+            if session["sport"] == "cycling":
+                session["description"] = ctx.without_power(session["description"])
     ordered = sorted(sessions, key=lambda s: (s["date"], s["sport"] == "strength"))
     for sequence, session in enumerate(ordered):
         session["sequence"] = sequence
@@ -420,12 +510,21 @@ def _round1(value: float | None) -> float | None:
 def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: dict[str, dict[str, Any]],
                     availability: Availability | None = None, ftp: float | None = None,
                     fatigue_reported: bool = False, owner_id: str = "web",
-                    done_activities: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Full plan document ready for store.save_training_plan, plus the macro and the reasons."""
+                    done_activities: list[dict[str, Any]] | None = None,
+                    profile: dict[str, Any] | None = None, history: list[dict[str, Any]] | None = None,
+                    intensity_mode: str | None = None) -> dict[str, Any]:
+    """Full plan document ready for store.save_training_plan, plus the macro and the reasons.
+
+    ``ftp`` is the FTP the athlete asked for when creating the plan; without it the profile is used
+    (for cycling goals, checked against the recent evidence in ``history``, see planning.cycling).
+    ``history`` is the last 8 weeks of activities; ``intensity_mode`` is power, hr or rpe.
+    """
     availability = availability or Availability()
     active = _goal_dates(goals, today)
     if not active:
         raise PlanInputError("no active future goals")
+    if intensity_mode is not None and intensity_mode not in cycling.MODES:
+        raise PlanInputError("intensity_mode must be power, hr or rpe")
     signals = signals_from_wellness(wellness_days, today)
     # Start from the lower of chronic and acute load (what the athlete is really doing now) and
     # never plan weeks above ~CTL+20 (≈ +3 CTL/week for 6 weeks).
@@ -445,7 +544,29 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
                 f"y ahora entrenas unos {start_load:.0f} TSS por semana: el plan te hará perder forma. "
                 f"Para mantenerla necesitarías unas {start_load / TSS_PER_HOUR:.0f} h.")
     sport = main_sport(active)
-    macro = macro_plan(goals, today, start_load, max_load=max_load, sport=sport)
+    ctx: cycling.CyclingContext | None = None
+    courses: dict[Any, dict[str, Any]] = {}
+    if sport == "bike":
+        first_goal = next((g for g in active if g["priority"] == "A"), active[0])
+        try:
+            for goal in active:
+                if set(goal["sports"]) & BIKE_SPORTS:
+                    courses[goal["id"]] = cycling.course_profile(goal["raw"])
+            ctx = cycling.context(first_goal["raw"], today=today, profile=profile, activities=history,
+                                  requested_ftp=ftp, requested_mode=intensity_mode,
+                                  weekly_hours=availability.weekly_hours)
+        except cycling.UnsupportedRace as exc:
+            raise PlanInputError(str(exc)) from exc
+        for goal_id, course in courses.items():
+            if goal_id != first_goal["id"]:
+                ctx.warnings.extend(course["warnings"])
+        warnings.extend(ctx.warnings)
+        if (_week_start(first_goal["date"]) - _week_start(today)).days < 21:
+            warnings.append("Faltan menos de 3 semanas: no da tiempo a construir forma; el plan solo mantiene y afina.")
+        ftp = ctx.ftp
+    elif ftp is None:
+        ftp = number((profile or {}).get("ftp"))
+    macro = macro_plan(goals, today, start_load, max_load=max_load, sport=sport, ctx=ctx, courses=courses)
     level, reasons = readiness(signals, fatigue_reported)
     week_start = _week_start(today)
     done = [a for a in done_activities or [] if isinstance(a, dict)]
@@ -460,7 +581,12 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
         window_target += macro[1]["target_load"] * (7 - days_this_week) / 7
         window["events"] = macro[0]["events"] + macro[1]["events"]
     window["target_load"] = round(window_target)
-    sessions = week_sessions(window, today, sport, availability, ftp, level, active, trained_today=trained_today)
+    sessions = week_sessions(window, today, sport, availability, ftp, level, active, trained_today=trained_today,
+                             ctx=ctx)
+    if ctx is not None:
+        a_dates = [g["date"] for g in active if g["priority"] == "A"]
+        warnings.extend(f"Revisión del plan: {problem}." for problem in
+                        cycling.validate(sessions, ctx, weekly_hours=availability.weekly_hours, a_goal_dates=a_dates))
     end = today + timedelta(days=6)
     phases = []
     for week in macro:
@@ -491,6 +617,7 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
             "week_load_planned": sum(s["estimated_load"] for s in sessions),
             "ftp": ftp,
             "warnings": warnings,
+            **({"cycling": cycling.summary(ctx)} if ctx is not None else {}),
         },
     }
 

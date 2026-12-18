@@ -76,6 +76,21 @@ watch([account, () => route.value.name, selectedWellnessDate, wellnessRefresh], 
 const sportNames = { running: 'Carrera', cycling: 'Ciclismo', strength: 'Fuerza' }
 const sportSubtitles = { running: 'Distancia y tiempo', cycling: 'Distancia y tiempo', strength: 'Sesiones y tiempo' }
 const sportOrder = ['running', 'cycling', 'strength']
+const intensityNames = { easy: 'Suave', moderate: 'Moderada', hard: 'Dura', very_hard: 'Muy dura' }
+const formStates = {
+  overreaching: { title: 'Fatiga muy alta', text: 'Acumulas bastante más carga de la que asimilas. Prioriza descanso y sueño unos días.' },
+  productive: { title: 'Cargando', text: 'Fatiga normal de un bloque de entrenamiento. Vigila el sueño y el pulso en reposo.' },
+  balanced: { title: 'En equilibrio', text: 'Carga y recuperación están compensadas.' },
+  fresh: { title: 'Fresco', text: 'Buen momento para una sesión exigente o para competir.' },
+  detraining: { title: 'Muy descansado', text: 'Si esto se alarga, empezarás a perder forma.' },
+}
+const sourceNames = { intervals: 'intervals.icu', zepp: 'Zepp', garmin: 'Garmin' }
+function signed(value, suffix = '') {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return ''
+  const rounded = Math.round(value * 10) / 10
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded)}${suffix}`
+}
+const loadSports = computed(() => sportOrder.filter((sport) => dashboard.value?.load?.by_sport?.[sport]))
 const totalSessions = computed(() => sportOrder.reduce((sum, sport) => sum + (dashboard.value?.sports?.[sport]?.sessions || 0), 0))
 const totalMinutes = computed(() => sportOrder.reduce((sum, sport) => sum + (dashboard.value?.sports?.[sport]?.duration_minutes || 0), 0))
 const routeKey = computed(() => `${route.value.name}:${window.location.pathname}${window.location.search}`)
@@ -448,6 +463,39 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
             </article>
           </div>
         </section>
+        <div class="insight-grid">
+          <section v-if="dashboard.load" class="insight-panel" aria-labelledby="load-title">
+            <span class="section-kicker">CARGA DE ENTRENAMIENTO</span>
+            <h2 id="load-title">Carga de la semana</h2>
+            <p v-if="!dashboard.load.sessions_with_load" class="empty-state">Sin datos de carga esta semana.</p>
+            <template v-else>
+              <div class="insight-number"><strong>{{ dashboard.load.total }}</strong>
+                <span v-if="dashboard.load.change_pct != null" class="insight-delta"
+                  :class="{ up: dashboard.load.change_pct > 10, down: dashboard.load.change_pct < -10 }">{{ signed(dashboard.load.change_pct, ' %') }}</span>
+              </div>
+              <p class="insight-copy" v-if="dashboard.load.previous_weeks_average != null">Media de {{ dashboard.load.previous_weeks_counted === 1 ? 'la semana anterior' : `las ${dashboard.load.previous_weeks_counted} semanas anteriores` }}: {{ dashboard.load.previous_weeks_average }}<span v-if="dashboard.week.in_progress">. La semana aún no ha terminado.</span></p>
+              <p class="insight-copy" v-else>Aún no hay semanas anteriores con las que comparar.</p>
+              <ul v-if="loadSports.length" class="insight-chips">
+                <li v-for="sport in loadSports" :key="sport" :class="sport">{{ sportNames[sport] }} {{ dashboard.load.by_sport[sport] }}</li>
+              </ul>
+              <p v-if="dashboard.load.sessions_with_load < dashboard.load.sessions" class="insight-note">{{ dashboard.load.sessions - dashboard.load.sessions_with_load }} {{ dashboard.load.sessions - dashboard.load.sessions_with_load === 1 ? 'sesión no tiene' : 'sesiones no tienen' }} dato de carga.</p>
+            </template>
+          </section>
+          <section class="insight-panel" aria-labelledby="form-title">
+            <span class="section-kicker">FORMA Y FATIGA</span>
+            <h2 id="form-title">{{ dashboard.form ? formStates[dashboard.form.status]?.title : 'Forma y fatiga' }}</h2>
+            <p v-if="!dashboard.form" class="empty-state">Sin datos de forma (CTL/ATL) para esta semana.</p>
+            <template v-else>
+              <p class="insight-copy">{{ formStates[dashboard.form.status]?.text }}</p>
+              <dl class="form-metrics">
+                <div><dt>Forma (CTL)</dt><dd>{{ dashboard.form.ctl }}<small v-if="dashboard.form.ctl_change_7d != null">{{ signed(dashboard.form.ctl_change_7d) }} en 7 días</small></dd></div>
+                <div><dt>Fatiga (ATL)</dt><dd>{{ dashboard.form.atl }}</dd></div>
+                <div><dt>Balance (TSB)</dt><dd>{{ signed(dashboard.form.tsb) }}</dd></div>
+              </dl>
+              <p class="insight-note">Dato del {{ dateLabel(dashboard.form.date) }}<span v-if="dashboard.form.source"> · {{ sourceNames[dashboard.form.source] || dashboard.form.source }}</span></p>
+            </template>
+          </section>
+        </div>
         <div class="lower-grid">
           <section class="activity-panel">
             <div class="panel-heading">
@@ -466,7 +514,9 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
                     }) }}</span><span class="activity-metrics">{{ activity.duration_minutes == null ? 'Sin dato' :
                       `${activity.duration_minutes} min` }}<span
                       v-if="activity.sport !== 'strength' && activity.distance_km != null"> · {{ activity.distance_km }}
-                      km</span></span><span class="row-arrow" aria-hidden="true">›</span></a></li>
+                      km</span></span><span v-if="activity.intensity || activity.training_load != null" class="activity-load"><span
+                      v-if="activity.intensity" class="intensity-chip" :class="activity.intensity.level">{{ intensityNames[activity.intensity.level] }}</span><span
+                      v-if="activity.training_load != null">carga {{ activity.training_load }}</span></span><span class="row-arrow" aria-hidden="true">›</span></a></li>
             </ul>
           </section>
           <section class="source-panel">

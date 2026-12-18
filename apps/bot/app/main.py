@@ -284,14 +284,26 @@ async def web_dashboard(week: str | None = None, account: dict = Depends(require
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
+        # Four extra weeks feed the "load vs your recent weeks" comparison.
         activities = await asyncio.to_thread(
-            activity_repository.read_activity_range, account["owner_id"], start, end_exclusive,
+            activity_repository.read_activity_range, account["owner_id"],
+            start - timedelta(days=28), end_exclusive,
         )
         sync_metadata = await asyncio.to_thread(load_sync)
     except Exception:
         logger.exception("Could not load persisted dashboard data")
         raise HTTPException(status_code=503, detail="Dashboard data is unavailable")
-    return await asyncio.to_thread(build_dashboard, activities, sync_metadata, week, now)
+    reference = min(end_exclusive - timedelta(days=1), now.date())
+    try:
+        wellness_days = await asyncio.to_thread(
+            store.load_wellness_range, account["owner_id"],
+            (reference - timedelta(days=17)).isoformat(), reference.isoformat(),
+        )
+    except Exception:
+        # Form is optional on the dashboard; never fail the week because of it.
+        logger.exception("Could not load wellness for the dashboard form card")
+        wellness_days = {}
+    return await asyncio.to_thread(build_dashboard, activities, sync_metadata, week, now, wellness_days)
 
 
 WELLNESS_METRICS = (

@@ -99,6 +99,44 @@ class DashboardRouteTests(unittest.TestCase):
         self.enterContext(patch.object(main.web_auth, "DATABASE_URL", "postgresql://unused"))
         main.app.dependency_overrides[main.require_web_account] = lambda: {"account_id": "a", "owner_id": "owner-a", "email": "a@test", "csrf_token": "x"}
         self.addCleanup(main.app.dependency_overrides.clear)
+        self.wellness_range = self.enterContext(patch.object(main.store, "load_wellness_range", return_value={}))
+
+    def test_dashboard_adds_weekly_load_comparison_and_form(self):
+        rows = [
+            persisted_activity("ride", "2026-11-24", "cycling", {"km": 60, "duration_s": 7200, "training_load": 120,
+                                                                 "normalized_power": 230, "ftp_at_activity": 280}),
+            persisted_activity("old-ride", "2026-11-17", "cycling", {"km": 40, "duration_s": 5400, "training_load": 80}),
+        ]
+        self.wellness_range.return_value = {
+            "2026-11-29": {"ctl": {"value": 63, "source": "intervals"}, "atl": {"value": 80, "source": "intervals"},
+                           "tsb": {"value": -17, "source": "intervals"}},
+            "2026-11-22": {"ctl": {"value": 60, "source": "intervals"}, "atl": {"value": 55, "source": "intervals"}},
+        }
+        with patch.object(activity_repository, "read_activity_range", return_value=rows), \
+             patch.object(main, "load_sync", return_value=SYNC), \
+             patch.object(main, "datetime", wraps=datetime) as fake_datetime:
+            fake_datetime.now.return_value = NOW
+            response = self.client.get("/api/web/dashboard?week=2026-11-23")
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in body["activities"]], ["ride"])
+        self.assertEqual(body["activities"][0]["training_load"], 120)
+        self.assertEqual(body["activities"][0]["intensity"]["level"], "moderate")
+        self.assertEqual(body["load"]["total"], 120)
+        self.assertEqual(body["load"]["previous_weeks_average"], 80)
+        self.assertEqual(body["load"]["change_pct"], 50)
+        self.assertEqual(body["form"]["status"], "productive")
+        self.assertEqual(body["form"]["ctl_change_7d"], 3.0)
+        self.assertEqual(body["form"]["source"], "intervals")
+
+    def test_wellness_failure_keeps_the_dashboard(self):
+        self.wellness_range.side_effect = psycopg.OperationalError("boom")
+        with self.assertLogs(main.logger, level="ERROR"), \
+             patch.object(activity_repository, "read_activity_range", return_value=[]), \
+             patch.object(main, "load_sync", return_value=SYNC):
+            response = self.client.get("/api/web/dashboard?week=2026-11-23")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["form"])
 
     def test_dashboard_uses_only_persisted_activities_not_snapshot_activities(self):
         persisted = persisted_activity("persisted-run", "2026-11-24", "running", {"km": 10, "duration_s": 3600})
@@ -108,7 +146,7 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["sports"]["running"]["distance_km"], 10.0)
         self.assertEqual([item["id"] for item in response.json()["activities"]], ["persisted-run"])
-        read_range.assert_called_once_with("owner-a", date(2026, 11, 23), date(2026, 11, 30))
+        read_range.assert_called_once_with("owner-a", date(2026, 10, 26), date(2026, 11, 30))
 
     def test_historical_dashboard_uses_persisted_week_beyond_sync_window(self):
         old_activity = persisted_activity("old-run", "2025-02-17", "running", {"km": 5, "duration_s": 1800})

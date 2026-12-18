@@ -59,3 +59,23 @@ test('distinguishes not-found, network errors, and expired sessions', async () =
   expect(fetch).toHaveBeenCalledTimes(3)
   wrapper.unmount()
 })
+test('shows sport-specific metrics, name and intensity', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(response(200, {
+    id: activityId, date: '2026-11-23', started_at: '2026-11-23T09:00:00Z', sport: 'cycling',
+    duration_minutes: 120, distance_km: 60, sources: ['garmin'], has_conflict: false, name: 'Vuelta a la Marjal',
+    intensity: { level: 'moderate', basis: 'intensity_factor', value: 0.82 },
+    metrics: { normalized_power_w: 230, intensity_factor: 0.82, training_load: 120, decoupling_pct: 3.1, indoor: true },
+  }))
+  const wrapper = mount(ActivityDetail, { props: { activityId } })
+  await flushPromises()
+  const text = wrapper.text()
+  expect(text).toContain('Vuelta a la Marjal')
+  expect(text).toContain('Moderada')
+  expect(text).toContain('según la potencia (IF 0.82)')
+  expect(text).toContain('Potencia normalizada')
+  expect(text).toContain('230 W')
+  expect(text).toContain('3.1 %')
+  expect(text).toContain('En interior')
+  expect(text).not.toContain('Ritmo medio')
+  wrapper.unmount()
+})

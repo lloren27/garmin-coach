@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from . import activity_repository
+from .activity_insights import detail_metrics, intensity, training_load
 
 SPORTS = ("running", "cycling", "strength", "swimming", "other")
 DASHBOARD_SPORTS = ("running", "cycling", "strength")
@@ -59,6 +60,8 @@ def project_activity(row: dict[str, Any]) -> dict[str, Any]:
         "distance_km": None if sport == "strength" else _metric(document.get("km"), digits=2),
         "has_conflict": bool(row.get("has_conflict")),
         "last_seen_at": _utc_stamp(row.get("last_seen_at")),
+        "training_load": training_load(document),
+        "intensity": intensity(document),
     }
 
 
@@ -181,4 +184,8 @@ def get_activity_detail(owner_id: str, activity_id: str | UUID) -> dict[str, Any
         result["distance_km"] = None
     elif "km" in document:
         result["distance_km"] = _valid_detail_metric(document["km"])
+    name = document.get("name")
+    if isinstance(name, str) and name.strip():
+        result["name"] = name.strip()[:120]
+    result["metrics"] = detail_metrics(document, result["sport"])
     return result

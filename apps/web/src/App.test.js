@@ -277,3 +277,43 @@ test('wellness view loads the selected owner day when enabled', async () => {
   expect(wrapper.text()).toContain('Zepp')
   wrapper.unmount()
 })
+
+test('weekly summary shows intensity, load comparison and form', async () => {
+  const enriched = {
+    ...dashboard,
+    activities: [{ ...dashboard.activities[0], training_load: 88, intensity: { level: 'hard', basis: 'training_effect', value: 4.2 } }],
+    load: { total: 320, by_sport: { running: 88, cycling: 232 }, previous_weeks_average: 400, previous_weeks_counted: 4, change_pct: -20, sessions_with_load: 2, sessions: 3 },
+    form: { date: '2026-11-29', ctl: 63, atl: 80, tsb: -17, source: 'intervals', status: 'productive', ctl_change_7d: 3 },
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, account)
+    if (url === '/api/web/dashboard') return response(200, enriched)
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App, { attachTo: document.body })
+  await flushPromises()
+  const text = wrapper.text()
+  expect(text).toContain('Dura')
+  expect(text).toContain('carga 88')
+  expect(text).toContain('320')
+  expect(text).toContain('−20 %')
+  expect(text).toContain('Media de las 4 semanas anteriores: 400')
+  expect(text).toContain('1 sesión no tiene dato de carga')
+  expect(text).toContain('Cargando')
+  expect(text).toContain('+3 en 7 días')
+  expect(text).toContain('−17')
+  expect(text).toContain('intervals.icu')
+  wrapper.unmount()
+})
+
+test('weekly summary without form data shows an empty state', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (url === '/api/web/me') return response(200, account)
+    if (url === '/api/web/dashboard') return response(200, { ...dashboard, form: null })
+    throw new Error(`unexpected ${url}`)
+  })
+  const wrapper = mount(App, { attachTo: document.body })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Sin datos de forma')
+  wrapper.unmount()
+})

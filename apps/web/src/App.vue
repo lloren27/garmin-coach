@@ -406,8 +406,12 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
         </div>
         <div class="week-control wellness-date-control">
           <label for="wellness-date">Fecha</label>
+          <button type="button" aria-label="Día anterior" :disabled="!selectedWellnessDate"
+            @click="selectedWellnessDate = addDays(selectedWellnessDate, -1)">‹</button>
           <input id="wellness-date" type="date" v-model="selectedWellnessDate" :max="currentMadridDate()" required>
-          <button type="button" @click="wellnessRefresh++"
+          <button type="button" aria-label="Día siguiente" :disabled="!selectedWellnessDate || selectedWellnessDate >= currentMadridDate()"
+            @click="selectedWellnessDate = addDays(selectedWellnessDate, 1)">›</button>
+          <button type="button" class="wellness-refresh" @click="wellnessRefresh++"
             :disabled="loadingWellness || !selectedWellnessDate">Actualizar</button>
         </div>
       </div>

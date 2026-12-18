@@ -271,7 +271,9 @@ a{color:inherit}
 .text-button{font-size:.7rem}
 }
 
-.wellness-date-control button{width:auto;padding:0 12px;font-size:.88rem}
+.wellness-date-control .wellness-refresh{width:auto;padding:0 12px;font-size:.88rem}
+.wellness-date-control input{min-width:0;color:#ebf3f4;background:#0d1b23;border:1px solid #41515a;border-radius:7px;padding:7px;color-scheme:dark}
+.wellness-date-control{flex-wrap:wrap}
 
 /* Plan components share the dark form treatment used by the rest of the app. */
 .training-components select,.training-session-evidence select{max-width:100%;min-width:0;padding:10px 12px;border:1px solid #49616b;border-radius:8px;background:#192d37;color:#f5ffff;font:inherit;color-scheme:dark}

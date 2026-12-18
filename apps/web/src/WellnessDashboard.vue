@@ -244,12 +244,14 @@ function sourceName(metric) {
 
 <style scoped>
 .wellness-dashboard {
-  --wd-text: #14213d;
-  --wd-muted: #63718a;
-  --wd-card: #ffffff;
-  --wd-border: #e4e9f1;
+  --wd-text: #ebf3f4;
+  --wd-muted: #9fb3bb;
+  --wd-card: #192d37;
+  --wd-border: #35515b;
   color: var(--wd-text);
-  background: #f5f7fb;
+  background: #14242d;
+  border: 1px solid #30414b;
+  margin-top: 40px;
   padding: clamp(16px, 3vw, 28px);
   border-radius: 18px;
   font-family: inherit;
@@ -262,7 +264,7 @@ function sourceName(metric) {
 }
 .dashboard-header { align-items: center; flex-wrap: wrap; margin-bottom: 24px; }
 .dashboard-header h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin: 3px 0 6px; }
-.eyebrow { color: #2c6e8f; text-transform: uppercase; letter-spacing: .11em; font-weight: 700; font-size: .73rem; margin: 0; }
+.eyebrow { color: var(--accent); text-transform: uppercase; letter-spacing: .11em; font-weight: 700; font-size: .73rem; margin: 0; }
 .dashboard-date, .source-note, .card-description, .footer-note { color: var(--wd-muted); }
 .dashboard-date { margin: 0; text-transform: capitalize; }
 .source-note { font-size: .8rem; }
@@ -280,7 +282,7 @@ function sourceName(metric) {
   min-width: 0;
 }
 .card-header h4 { font-size: .88rem; line-height: 1.35; font-weight: 600; margin: 0; }
-.source-pill { flex-shrink: 0; background: #eff3f8; color: #4b5a72; padding: 4px 8px; border-radius: 999px; font-size: .71rem; }
+.source-pill { flex-shrink: 0; background: #233942; color: #d3e9e7; padding: 4px 8px; border-radius: 999px; font-size: .71rem; }
 .card-value { margin: 18px 0 9px; font-size: clamp(1.35rem, 2.8vw, 1.85rem); font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .card-value small { font-size: .77rem; font-weight: 500; color: var(--wd-muted); }
 .card-description { margin: 0; font-size: .8rem; line-height: 1.4; }
@@ -289,13 +291,13 @@ function sourceName(metric) {
 .stage-row { display: grid; gap: 7px; }
 .stage-label { font-size: .84rem; }
 .stage-label strong { font-variant-numeric: tabular-nums; }
-.stage-row progress { display: block; width: 100%; height: 10px; appearance: none; border: 0; border-radius: 20px; overflow: hidden; background: #edf1f6; }
-.stage-row progress::-webkit-progress-bar { background: #edf1f6; border-radius: 20px; }
+.stage-row progress { display: block; width: 100%; height: 10px; appearance: none; border: 0; border-radius: 20px; overflow: hidden; background: #0d1b23; }
+.stage-row progress::-webkit-progress-bar { background: #0d1b23; border-radius: 20px; }
 .stage-row progress::-webkit-progress-value { background: var(--progress-color); border-radius: 20px; }
 .stage-row progress::-moz-progress-bar { background: var(--progress-color); border-radius: 20px; }
 .compact-card .card-value { margin-top: 15px; }
-.status-message { background: #fff; padding: 24px; border-radius: 14px; border: 1px solid var(--wd-border); }
-.status-error { color: #9c2c2c; }
+.status-message { background: var(--wd-card); padding: 24px; border-radius: 14px; border: 1px solid var(--wd-border); }
+.status-error { color: #ffc3ae; }
 .footer-note { font-size: .76rem; margin: 24px 0 0; line-height: 1.6; }
 @media (max-width: 480px) {
   .wellness-dashboard { padding: 14px; }

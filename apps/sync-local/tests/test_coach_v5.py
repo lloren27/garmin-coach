@@ -475,3 +475,41 @@ class GoalPlanContextTests(unittest.TestCase):
         self.assertEqual([s["title"] for s in status["sessions_missed"]], ["Rodaje"])
         self.assertEqual(status["adherence"], "slightly_behind")
         self.assertNotIn("goal_plan", build_packet("¿Qué toca hoy?", context(), now=NOW))
+
+
+class GarminLapsTests(unittest.TestCase):
+    class Provider:
+        def __init__(self):
+            self.calls = []
+
+        def get_power_samples(self, activity_id, *, timeout_seconds):
+            return []
+
+        def get_laps(self, activity_id, *, timeout_seconds):
+            self.calls.append(activity_id)
+            laps = []
+            for index, (seconds, hr) in enumerate([(300, 140), (290, 145), (310, 150)], start=1):
+                laps.append({"lapIndex": index, "distance": 1000.0, "duration": float(seconds),
+                             "movingDuration": float(seconds), "elapsedDuration": float(seconds),
+                             "averageSpeed": 1000.0 / seconds, "averageHR": hr})
+            laps.append({"lapIndex": 4, "distance": 500.0, "duration": 140.0, "movingDuration": 140.0,
+                         "elapsedDuration": 140.0, "averageSpeed": 500 / 140, "averageHR": 152})
+            return {"distance": 3500.0, "lapCount": 4}, {"lapDTOs": laps}
+
+    def test_fastest_km_comes_from_garmin_laps(self):
+        provider = self.Provider()
+        question = "Cual fue mi kilometro más rapido corriendo el 8 de diciembre"
+        packet = build_packet(question, context(), now=NOW, power_provider=provider)
+        self.assertEqual(provider.calls, ["220261208"])
+        laps = packet["laps"][0]
+        self.assertEqual(laps["fastest_full_lap"], 2)
+        self.assertEqual(laps["laps"][1]["pace_min_km"], "4:50")
+        self.assertEqual(laps["slowest_full_lap"], 3)  # the short last lap does not count
+        from garmin_sync.coach_v5 import factual_answer
+        answer = factual_answer(question, packet)
+        self.assertIn("la vuelta 2 (1 km en 4:50): 4:50 min/km, 145 ppm", answer)
+        self.assertNotIn("No tengo los parciales", answer)
+
+    def test_without_provider_says_laps_are_missing(self):
+        packet = build_packet("Cual fue mi kilometro más rapido en la carrera de ayer", context(), now=NOW)
+        self.assertNotIn("laps", packet)

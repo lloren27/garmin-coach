@@ -1,6 +1,8 @@
-// Shows a dot on «Coach» when an answer arrives while the athlete is in another section.
+// Status of «Coach» in the nav while the athlete is in another section:
+// 'pending' (spinner) while a question is being answered, 'unread' (green dot) when
+// an answer arrived and has not been seen yet, null otherwise.
 // Polls only while a question is pending, outside the chat page, with the tab visible.
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 const SEEN_KEY = 'trainer-coach-seen-at'
 const PENDING = new Set(['pending', 'running'])
@@ -14,6 +16,14 @@ function seenAt() {
   }
 }
 
+function toTime(value) {
+  if (!value) return NaN
+  // Backend timestamps may use a space instead of 'T' and lack a zone (UTC).
+  let text = String(value).trim().replace(' ', 'T')
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) text += 'Z'
+  return Date.parse(text)
+}
+
 function markSeen() {
   try {
     window.localStorage.setItem(SEEN_KEY, new Date().toISOString())
@@ -24,6 +34,8 @@ function markSeen() {
 
 export function useChatNotifier(account, routeName) {
   const unread = ref(false)
+  const pending = ref(false)
+  const state = computed(() => (pending.value ? 'pending' : unread.value ? 'unread' : null))
   let timer = null
   let stopped = false
 
@@ -38,20 +50,21 @@ export function useChatNotifier(account, routeName) {
     let jobs = []
     try {
       const response = await fetch('/api/web/chat/jobs', { credentials: 'same-origin' })
-      if (!response.ok) return
+      if (!response.ok) throw new Error(String(response.status))
       const body = await response.json()
       jobs = Array.isArray(body?.jobs) ? body.jobs : []
     } catch {
+      // Network hiccup: keep trying while we believe a question is still pending.
+      if (!stopped && pending.value) timer = window.setTimeout(check, CHAT_NOTIFY_INTERVAL_MS)
       return
     }
     if (stopped || routeName() === 'chat') return
-    const seen = seenAt()
-    if (jobs.some((job) => job.status === 'completed' && seen && String(job.updated_at || '') > seen)) {
+    const seen = toTime(seenAt())
+    if (jobs.some((job) => job.status === 'completed' && toTime(job.updated_at) > seen)) {
       unread.value = true
     }
-    if (jobs.some((job) => PENDING.has(job.status))) {
-      timer = window.setTimeout(check, CHAT_NOTIFY_INTERVAL_MS)
-    }
+    pending.value = jobs.some((job) => PENDING.has(job.status))
+    if (pending.value) timer = window.setTimeout(check, CHAT_NOTIFY_INTERVAL_MS)
   }
 
   function onVisibility() {
@@ -62,11 +75,13 @@ export function useChatNotifier(account, routeName) {
     if (!session) {
       clear()
       unread.value = false
+      pending.value = false
       return
     }
     if (name === 'chat') {
       clear()
       unread.value = false
+      pending.value = false
       markSeen()
       return
     }
@@ -82,5 +97,5 @@ export function useChatNotifier(account, routeName) {
     document.removeEventListener('visibilitychange', onVisibility)
   })
 
-  return { unread }
+  return { unread, pending, state }
 }

@@ -198,8 +198,8 @@ def _has_full_duration_range(session: Mapping) -> bool:
 
 
 # Providers that supply activity records — only these are relevant for
-# verifying whether a day has no activity recorded.  Wellness, Wattwise,
-# and other non-activity providers are not consulted for coverage checks.
+# verifying whether a day has no activity recorded.  Wellness and
+# other non-activity providers are not consulted for coverage checks.
 # The snapshot may use simple keys ("garmin") or compound keys
 # ("garmin.activities").  Accept both forms.
 _ACTIVITY_PROVIDERS = frozenset({"garmin", "strava", "zepp",
@@ -213,7 +213,7 @@ def _provider_coverage_sufficient(
     """Check whether activity providers cover the day sufficiently.
 
     Only evaluates activity providers (Garmin, Strava, Zepp).  Wellness,
-    Wattwise and other non-activity providers are ignored — their status
+    Wellness and other non-activity providers are ignored — their status
     should not prevent confirming a day is empty when activity providers
     do cover it.
 
@@ -226,7 +226,7 @@ def _provider_coverage_sufficient(
     """
     has_any_provider = False
     for name, status in provider_status.items():
-        # Only evaluate activity providers — skip wellness, Wattwise, etc.
+        # Only evaluate activity providers — skip wellness and the rest.
         if name not in _ACTIVITY_PROVIDERS:
             continue
         if not isinstance(status, Mapping):

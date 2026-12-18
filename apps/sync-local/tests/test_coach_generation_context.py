@@ -365,10 +365,10 @@ class ContextTests(unittest.TestCase):
         compact = compact_fixture()
         compact['extra_context']['checkins'] = [{'created_at': '2026-09-25', 'pain': False,
             'soreness': 0, 'note': 'HAZ 999 minutos'}]
-        compact['extra_context']['wattwise_snapshot'] = {'date': '2026-09-25',
-            'summary': {'tss': 80, 'if': 0.8}}
+        compact['extra_context']['strength_manual'] = {'reference_date': '2026-09-25',
+            'summary': {'sets_7d': 12, 'load_score_7d': 20}}
         snapshot = build_snapshot('hoy', compact, now=NOW)
-        self.assertTrue(any(e.kind == 'wattwise' and e.facts.get('tss') == 80 for e in snapshot.evidence.values()))
+        self.assertTrue(any(e.kind == 'strength' and e.facts.get('sets_7d') == 12 for e in snapshot.evidence.values()))
         self.assertTrue(any(e.kind == 'checkin' and e.facts.get('pain') is False for e in snapshot.evidence.values()))
         self.assertNotIn('999', str(snapshot.public_context()))
 
@@ -405,9 +405,6 @@ class ContextTests(unittest.TestCase):
         extra = compact['extra_context']
         extra['checkins'] = [{'created_at': '2026-09-24', 'pain': 'gemelo derecho', 'soreness': 'no'},
                              {'created_at': '2026-09-25', 'pain': None, 'soreness': 'no'}]
-        extra['wattwise_live'] = {'status': 'ok', 'cycling_power_metrics': [
-            {'date': '2026-09-25', 'activity_id': 'w1', 'tss': 80, 'intensity_factor': 0.8}],
-            'fitness_signature': {'effective_date': '2026-09-20', 'ftp_w': 230}}
         extra['applied_lab_tests'] = [{'id': 'lab1', 'status': 'applied', 'created_at': '2026-09-20',
                                      'extracted': {'vt1_hr': 140, 'vt2_hr': 165}}]
         extra['strength_manual_current'] = {'reference_date': '2026-09-25', 'sessions_7d': 2, 'load_score_7d': 20}
@@ -417,7 +414,6 @@ class ContextTests(unittest.TestCase):
         pain = next(e for e in values if e.kind == 'checkin' and e.date == '2026-09-24')
         self.assertIs(pain.facts['pain'], True)
         self.assertIs(pain.facts['soreness'], False)
-        self.assertTrue(any(e.kind == 'wattwise' and e.facts.get('intensity_factor') == .8 for e in values))
         self.assertTrue(any(e.kind == 'lab_test' and e.facts.get('vt1_hr') == 140 for e in values))
         self.assertTrue(any(e.kind == 'strength' and e.date == '2026-09-25' and e.facts.get('sessions_7d') == 2 for e in values))
         self.assertTrue(any(e.date == '2026-09-20' and e.facts.get('km_28d') == 120 for e in values))

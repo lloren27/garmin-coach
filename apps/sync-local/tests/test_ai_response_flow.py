@@ -97,7 +97,6 @@ class ResponseFlowTests(unittest.TestCase):
         self.addCleanup(stack.close)
         self.tmp = stack.enter_context(tempfile.TemporaryDirectory())
         stack.enter_context(patch.object(worker, "VOICE_DIR", Path(self.tmp)))
-        stack.enter_context(patch.object(worker, "fetch_wattwise_context", return_value=None))
         stack.enter_context(patch.object(worker, "require_telegram_delivery_authorization"))
         stack.enter_context(redirect_stdout(io.StringIO()))
         self.post = stack.enter_context(patch.object(worker, "post_json"))
@@ -507,14 +506,14 @@ class ResponseFlowTests(unittest.TestCase):
 
     def test_context_retains_activities_history_strength_and_source_dates(self) -> None:
         activities = [{"id": i, "sport": "cycling" if i % 2 else "running"} for i in range(25)]
-        context = {"sync": {"received_at": "2026-09-10", "payload": {"summary": {"activities": activities, "weekly": [{"km": 42}]}}}, "history": [{"received_at": str(i), "payload": {"wellness": {"sleep": i}}} for i in range(28)], "coach_brief": {"strength_load": {"load_score_7d": 88}}, "wattwise": {"received_at": "2026-09-09"}, "wattwise_live": {"status": "unavailable"}, "lab_tests": [{"status": "applied"}, {"status": "pending"}]}
+        context = {"sync": {"received_at": "2026-09-10", "payload": {"summary": {"activities": activities, "weekly": [{"km": 42}]}}}, "history": [{"received_at": str(i), "payload": {"wellness": {"sleep": i}}} for i in range(28)], "coach_brief": {"strength_load": {"load_score_7d": 88}}, "wattwise": {"received_at": "2026-09-09"}, "lab_tests": [{"status": "applied"}, {"status": "pending"}]}
         extra = worker.compact_context(context)["extra_context"]
         self.assertEqual(extra["recent_activities"], activities)
         self.assertEqual(len(extra["history"]), 28)
         self.assertEqual(extra["history"][-1]["wellness"], {"sleep": 27})
         self.assertEqual(extra["summary"]["weekly"], [{"km": 42}])
         self.assertEqual(extra["strength_manual"], {"load_score_7d": 88})
-        self.assertEqual(extra["wattwise_snapshot"]["received_at"], "2026-09-09")
+        self.assertNotIn("wattwise_snapshot", extra)  # WattWise was removed: a stale doc is ignored
         self.assertEqual(extra["applied_lab_tests"], [{"status": "applied"}])
         self.assertIn("current_time", extra)
 

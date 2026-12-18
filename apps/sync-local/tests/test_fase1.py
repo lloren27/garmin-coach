@@ -77,13 +77,12 @@ class PhaseOneTests(unittest.TestCase):
         context = {'sync': {'payload': {'generated_at': NOW.isoformat(),
             'activity_provider_status': {'strava': {'status':'network_error'}},
             'wellness': {'schema_version':2, 'provider_status': {'zepp': {'status':'auth_error'}},
-                'effective': {'sleep': {'source':'zepp','date':'2026-10-02','total_minutes':400}}}}},
-            'wattwise_live': {'status':'unavailable', 'reason':'connection_error'}}
+                'effective': {'sleep': {'source':'zepp','date':'2026-10-02','total_minutes':400}}}}}}
         snapshot = build_snapshot('hoy', compact_context(context, now=NOW), now=NOW)
         public = snapshot.public_context()
         self.assertEqual(public['provider_status']['strava.activities']['state'], 'provider_error')
         self.assertEqual(public['provider_status']['zepp.wellness']['state'], 'provider_error')
-        self.assertEqual(public['provider_status']['wattwise']['state'], 'provider_error')
+        self.assertNotIn('wattwise', public['provider_status'])
         sleep = next(e for e in public['available_evidence'] if e['kind']=='wellness')
         self.assertEqual(sleep['freshness'], 'stale')
         self.assertNotEqual(snapshot.freshness, 'current')

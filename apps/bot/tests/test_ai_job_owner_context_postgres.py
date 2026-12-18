@@ -118,7 +118,6 @@ class AiJobOwnerContextPostgresTests(unittest.TestCase):
             ("load_profile", None),
             ("load_checkins", []),
             ("load_sync_history", []),
-            ("load_wattwise", None),
             ("load_strength_state", None),
             ("load_lab_tests", []),
             ("prepare_proposal_context", {

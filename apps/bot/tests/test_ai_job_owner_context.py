@@ -62,7 +62,6 @@ class AiJobOwnerContextTests(unittest.TestCase):
              patch.object(main, "load_profile", return_value=None), \
              patch.object(main, "load_checkins", return_value=[]), \
              patch.object(main, "load_sync_history", return_value=[]), \
-             patch.object(main, "load_wattwise", return_value=None), \
              patch.object(main, "load_strength_state", return_value=None), \
              patch.object(main, "load_lab_tests", return_value=[]), \
              patch.object(main, "prepare_proposal_context", return_value={"training_plan": None, "change_proposal_allowed_now": False}), \
@@ -71,7 +70,7 @@ class AiJobOwnerContextTests(unittest.TestCase):
         self.assertEqual(result["job"]["owner_id"], "owner-a")
         self.assertEqual(result["context"]["strength_owner_id"], "owner-a")
         self.assertIsNone(result["job"]["chat_id"])
-        self.assertEqual(brief.call_args.args[7], "owner-a")
+        self.assertEqual(brief.call_args.args[6], "owner-a")
 
     def test_web_job_without_bound_plan_gets_active_goal_plan(self):
         job = {"id": "web-job", "delivery_channel": "web", "owner_id": "owner-a",
@@ -83,7 +82,6 @@ class AiJobOwnerContextTests(unittest.TestCase):
              patch.object(main, "load_profile", return_value=None), \
              patch.object(main, "load_checkins", return_value=[]), \
              patch.object(main, "load_sync_history", return_value=[]), \
-             patch.object(main, "load_wattwise", return_value=None), \
              patch.object(main, "load_strength_state", return_value=None), \
              patch.object(main, "load_lab_tests", return_value=[]), \
              patch.object(main, "prepare_proposal_context", return_value={"training_plan": None, "change_proposal_allowed_now": False}), \

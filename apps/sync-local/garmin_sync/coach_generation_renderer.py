@@ -49,7 +49,7 @@ METRICS.update({
     'baseline_high': ('referencia superior VFC', 'ms'), 'charged': ('Body Battery recargada', ''),
     'drained': ('Body Battery consumida', ''), 'current': ('Body Battery', ''),
 })
-SOURCES = {'zepp': 'Zepp', 'garmin': 'Garmin', 'wattwise': 'Wattwise', 'backend': 'cálculos del sistema',
+SOURCES = {'zepp': 'Zepp', 'garmin': 'Garmin', 'trainer': 'cálculo propio de carga', 'intervals': 'intervals.icu', 'backend': 'cálculos del sistema',
            'strava': 'Strava', 'unknown': 'origen desconocido',
            'profile': 'perfil', 'training_plan': 'plan', 'checkin': 'check-in', 'strength': 'fuerza registrada', 'lab_test': 'prueba aplicada'}
 

@@ -82,7 +82,7 @@ class V5Answer(BaseModel):
 
 
 _FIELD_NAMES_ES = {"sleep_minutes": "horas de sueño", "sleep_score": "puntuación de sueño", "hrv_ms": "VFC",
-                   "resting_hr": "pulso en reposo", "stress_avg": "estrés medio", "training_load": "carga de entrenamiento",
+                   "resting_hr": "pulso en reposo", "stress_avg": "estrés medio", "training_load": "carga de entrenamiento", "tss": "TSS", "variability_index": "índice de variabilidad",
                    "normalized_power_w": "potencia normalizada", "max_power_w": "potencia máxima", "laps": "vueltas"}
 
 
@@ -879,7 +879,9 @@ Reglas:
 - Tono directo, sin halagos. Máximo 220 palabras. Sin tablas ni Markdown complejo.
 
 Glosario del paquete: avg_hr pulso medio; max_hr pulso máximo; avg_power_w potencia media; max_power_w potencia máxima;
-normalized_power_w potencia normalizada; intensity_factor potencia normalizada / FTP; watts_per_beat vatios por latido
+normalized_power_w potencia normalizada; intensity_factor potencia normalizada / FTP; tss carga de la sesión en
+escala TSS (tss_method: power = potencia y FTP, hr = pulso y umbral, intervals = intervals.icu); variability_index
+potencia normalizada / media (1,00-1,05 esfuerzo uniforme, >1,15 muy variable); watts_per_beat vatios por latido
 (eficiencia, más es mejor); metres_per_beat metros por latido; delta_pct diferencia en % frente a la mediana de sesiones
 similares; own_median mediana de SUS PROPIAS sesiones anteriores parecidas (no son otras personas); recovery.metrics.*.position above/below/usual frente a su rango habitual (p25–p75) de 28 días;
 acute_chronic_ratio carga 7 días / media semanal de 28 días (0,8–1,2 habitual, >1,5 muy alta);

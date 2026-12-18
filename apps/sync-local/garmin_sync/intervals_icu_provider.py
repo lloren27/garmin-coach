@@ -291,6 +291,8 @@ def normalize_activity(record: dict[str, Any], local_timezone: ZoneInfo) -> dict
         "normalized_power": ("icu_weighted_avg_watts", "weighted_average_watts"),
         "max_power": ("max_watts", "icu_max_watts"),
         "training_load": ("icu_training_load", "training_load"),
+        # intervals.icu's training load is TSS-scaled (power, HR or pace based), unlike Garmin's.
+        "tss": ("icu_training_load",),
         "elevation_gain_m": ("total_elevation_gain", "icu_elevation_gain"),
         "calories": ("calories",),
         "intensity_factor": ("icu_intensity",),

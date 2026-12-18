@@ -23,7 +23,6 @@ class CoachV5WorkerTests(unittest.TestCase):
         self.addCleanup(stack.close)
         tmp = stack.enter_context(tempfile.TemporaryDirectory())
         stack.enter_context(patch.object(worker, "VOICE_DIR", Path(tmp)))
-        stack.enter_context(patch.object(worker, "fetch_wattwise_context", return_value=None))
         stack.enter_context(patch.object(worker, "require_telegram_delivery_authorization"))
         stack.enter_context(patch.object(worker, "start_telegram_processing_indicator", return_value=None))
         self.out = stack.enter_context(redirect_stdout(io.StringIO()))

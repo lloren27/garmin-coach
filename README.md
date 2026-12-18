@@ -322,83 +322,25 @@ Run the worker manually:
 scripts/run_ai_worker.sh
 ```
 
-## 7. Local wattwise-core analytics
+## 7. Training load (TSS, CTL, ATL, TSB)
 
-`wattwise-core` runs as a separate local Docker service. It is not deployed to
-Railway. Garmin Coach will use it from the Mac for cycling analytics once the
-integration layer is enabled.
+Training-load metrics are per user and need no extra service:
 
-Install and start it:
+- When intervals.icu is connected it is the preferred source: its activity
+  training load (TSS scale), intensity and CTL/ATL/TSB are used as they come.
+- Otherwise the sync computes them itself (`garmin_sync/training_load.py`):
+  power-based TSS and IF from normalized power and FTP for cycling, hrTSS from
+  average heart rate and lactate-threshold HR when there is no usable power,
+  the variability index (NP / average power), and CTL (42 d), ATL (7 d) and
+  TSB from the daily TSS. FTP comes from the profile (`ftp`) or Garmin; the
+  threshold HR from the profile (`lactate_hr` / `vt2_hr`), Garmin, or 89 % of
+  `max_hr` as a last resort.
 
-```bash
-./install_wattwise_core.command
-```
-
-Defaults:
-
-```text
-WATTWISE_API_URL=http://127.0.0.1:8010
-WATTWISE_DOCKER_CONTAINER=garmin-coach-wattwise
-WATTWISE_DOCKER_VOLUME=garmin_coach_wattwise_data
-```
-
-The installer clones the official source into `data/wattwise-core`, builds a
-local Docker image, generates local secrets, starts the API, waits for
-`/readyz`, mints an access token, and stores the values in `.env`.
-
-Useful checks:
-
-```bash
-curl http://127.0.0.1:8010/readyz
-docker logs garmin-coach-wattwise
-docker stop garmin-coach-wattwise
-docker start garmin-coach-wattwise
-```
-
-Import recent Garmin activities into wattwise-core:
-
-```bash
-scripts/run_wattwise_bridge.sh
-```
-
-Bridge defaults:
-
-```text
-WATTWISE_BRIDGE_DAYS=60
-WATTWISE_BRIDGE_LIMIT=12
-WATTWISE_BRIDGE_SPORTS=running,cycling
-WATTWISE_BRIDGE_RUNNING_FORMAT=tcx
-WATTWISE_BRIDGE_CYCLING_FORMAT=original
-WATTWISE_BRIDGE_AFTER_SYNC=1
-WATTWISE_AI_CONTEXT=1
-WATTWISE_AI_LOOKBACK_DAYS=28
-```
-
-The bridge can import both running and cycling into wattwise-core. Running uses
-TCX by default because some Garmin FIT exports contain invalid speed sentinel
-values that wattwise-core correctly quarantines. Cycling keeps the original FIT
-by default because that usually preserves power data for NP, IF, TSS, CP/W',
-and W'bal. Garmin Coach's own sync remains the primary source for running pace,
-distance, heart rate, and marathon coaching while Wattwise adds deeper cycling
-load context.
-
-When `WATTWISE_BRIDGE_AFTER_SYNC=1`, every successful local Garmin sync also
-tries to push new eligible activities into wattwise-core. If wattwise-core is
-not running, the normal Garmin-to-Railway sync still completes.
-
-When `WATTWISE_AI_CONTEXT=1`, the local Ollama worker adds a compact
-wattwise-core summary to natural-language coaching jobs. That gives `/coach`
-and free-text Telegram questions access to cycling TSS, IF, VI, and load while
-keeping Railway isolated from the local Wattwise service.
-
-After each bridge run, the Mac also publishes a compact Wattwise snapshot to
-Railway. The snapshot contains calculated metrics, never Wattwise credentials
-or activity files, and remains available while the Mac is asleep. Telegram uses
-it in `/bici`, `/feedback`, `/carga`, `/fatiga`, and `/potencia` (`/wattwise` is
-an alias). TSS is shown as cycling load, IF as relative intensity, VI as effort
-variability, and fitness/fatigue/form as planning context.
-The local bridge renews Wattwise's short-lived access token automatically using
-`WATTWISE_OWNER_SECRET`; no periodic manual token replacement is needed.
+The order is `LOAD_METRICS_PROVIDERS` (default `intervals,trainer,zepp`;
+`trainer` is the own computation). The values used are stored on each activity
+(`tss`, `tss_method`, `intensity_factor`, `variability_index`) and in the
+payload (`training_load`), and Telegram shows them in `/bici`, `/feedback`,
+`/carga`, `/fatiga` and `/potencia`.
 
 ## Telegram commands
 
@@ -428,7 +370,7 @@ The local bridge renews Wattwise's short-lived access token automatically using
 - `/checkin`
 - `/ajustar`
 - `/bici`
-- `/potencia` (alias `/wattwise`)
+- `/potencia`
 - `/fuerza`
 - `/status`
 - `/malaga`
@@ -473,7 +415,7 @@ scores are ignored by coaching decisions.
 
 The following descriptions refer to the existing local sports-command routes.
 `/feedback` aggregates every activity from the latest training day and produces a
-combined conclusion using running load, cycling/Wattwise, strength, weekly load,
+combined conclusion using running load, cycling TSS, strength, weekly load,
 and Garmin recovery. `/semana` combines the completed-week balance with an
 adaptive seven-day plan; `/plan_semana` shows the plan directly. `/fuerza`
 provides full-body A/B sessions and can register the active circuit, weights,
@@ -508,7 +450,7 @@ In the legacy Ollama path, the model receives calculated readings plus every
 activity in the latest sync
 (currently up to 25), weekly aggregates, up to 28 history snapshots including
 recovery (keeping the latest snapshot per day to avoid repetition), the athlete profile, applied lab tests, injury check-ins, manual
-strength load, and cached and live Wattwise data with source dates. These are
+strength load and computed training load (TSS, CTL/ATL/TSB) with source dates. These are
 the available summaries, not the full Garmin archive. It is instructed to cross
 check evidence, distinguish stale or missing data, and explain a concrete
 training recommendation without inventing medical diagnoses. The worker also

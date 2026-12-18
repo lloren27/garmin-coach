@@ -16,6 +16,7 @@ from garminconnect import Garmin
 
 from .activity_merge import merge_activities, merge_by_order
 from .intervals_icu_provider import IntervalsIcuProvider
+from . import training_load
 from .provider_registry import activity_order, capabilities, load_order, wellness_order, wellness_policy
 from .running_analytics import enrich_running_load
 from .strava_activity_provider import StravaActivityProvider, StravaTokenStore
@@ -489,6 +490,7 @@ def collect_wellness_history(
     zepp_provider: ZeppProvider,
     timezone_name: str,
     intervals_provider: IntervalsIcuProvider | None = None,
+    computed_load: dict[date, dict[str, float]] | None = None,
 ) -> dict[str, Any]:
     ordered_dates = sorted(dates)
     garmin_days = {
@@ -511,22 +513,28 @@ def collect_wellness_history(
             intervals_days, intervals_status = intervals_provider.fetch_wellness(sorted(extra_dates + ordered_dates))
         except Exception:
             intervals_days, intervals_status = {}, {"status": "api_error"}
+    trainer_days = training_load.wellness_days(computed_load or {}, extra_dates + ordered_dates)
     policy = wellness_policy(wellness_order(), load_order())
     history = {
         day_text: {
             "effective": resolve_wellness(garmin_days[day_text], zepp_days[day_text], day_text,
-                                          others={"intervals": intervals_days.get(day_text)}, policy=policy),
+                                          others={"intervals": intervals_days.get(day_text),
+                                                  "trainer": trainer_days.get(day_text)}, policy=policy),
         }
         for day_text in garmin_days
     }
-    # One intervals.icu call covers weeks of wellness: older days enter the history from it alone,
-    # so the coach gets a personal baseline without asking Garmin or Zepp day by day.
+    # One intervals.icu call covers weeks of wellness, and our own load series covers the same
+    # window: older days enter the history from them alone, so the coach and the web get a
+    # baseline (and CTL a week ago) without asking Garmin or Zepp day by day.
     for day in extra_dates:
         day_text = day.isoformat()
-        if day_text in intervals_days and day_text not in history:
-            history[day_text] = {"effective": resolve_wellness({}, {}, day_text,
-                                                               others={"intervals": intervals_days[day_text]},
-                                                               policy=policy)}
+        if (day_text in intervals_days or day_text in trainer_days) and day_text not in history:
+            effective = resolve_wellness({}, {}, day_text,
+                                         others={"intervals": intervals_days.get(day_text),
+                                                 "trainer": trainer_days.get(day_text)},
+                                         policy=policy)
+            if len(effective) > 1:
+                history[day_text] = {"effective": effective}
     history = dict(sorted(history.items()))
     today = ordered_dates[-1].isoformat()
     garmin_errors = {day: value.pop('_fetch_errors') for day, value in garmin_days.items() if '_fetch_errors' in value}
@@ -1049,6 +1057,12 @@ def _build_payload() -> dict[str, Any]:
          "intervals": intervals_activities},
         activity_order(),
     )
+    physiology = compact_physiology(client)
+    # Our own TSS / CTL / ATL / TSB from this user's activities and thresholds: the fallback load
+    # provider ("trainer") for users without intervals.icu.
+    load_limits = training_load.thresholds(profile, physiology)
+    activities = training_load.enrich_activities(activities, load_limits)
+    load_series = training_load.fitness_series(training_load.daily_tss(activities), _today())
     summary = summarize_normalized(activities, profile)
     wellness_dates = _wellness_dates()
     zepp_provider = ZeppProvider(
@@ -1070,8 +1084,9 @@ def _build_payload() -> dict[str, Any]:
         "providers": {"activity_order": list(activity_order()), "wellness_order": list(wellness_order()),
                       "capabilities": capabilities(tuple(dict.fromkeys(activity_order() + wellness_order())))},
         "wellness": collect_wellness_history(client, wellness_dates, zepp_provider, timezone_name,
-                                             intervals_provider),
-        "physiology": compact_physiology(client),
+                                             intervals_provider, computed_load=load_series),
+        "training_load": training_load.summary(activities, load_limits, load_series, _today()),
+        "physiology": physiology,
         "plan_level": choose_plan_level(summary),
         "race": {
             "name": "Maraton de Malaga",
@@ -1156,7 +1171,6 @@ def main() -> int:
     response.raise_for_status()
     print(json.dumps(response.json(), indent=2))
     maybe_run_goals_sync(headers)
-    maybe_run_wattwise_bridge()
     return 0
 
 
@@ -1171,22 +1185,6 @@ def maybe_run_goals_sync(headers: dict[str, str]) -> None:
         print(json.dumps({"goals_sync": goals_sync.run_goals_sync(provider, API_URL, headers)}))
     except Exception as exc:  # never break the main sync
         print(json.dumps({"goals_sync": "skipped", "error": type(exc).__name__}))
-
-
-def maybe_run_wattwise_bridge() -> None:
-    enabled = os.getenv("WATTWISE_BRIDGE_AFTER_SYNC", "1").strip().lower()
-    if enabled in {"0", "false", "no", "off"}:
-        return
-    if not os.getenv("WATTWISE_ACCESS_TOKEN") and not os.getenv("WATTWISE_OWNER_SECRET"):
-        return
-    try:
-        from .wattwise_bridge import main as run_wattwise_bridge
-
-        exit_code = run_wattwise_bridge()
-        if exit_code:
-            print(json.dumps({"wattwise_bridge": "partial", "exit_code": exit_code}))
-    except Exception as exc:
-        print(json.dumps({"wattwise_bridge": "skipped", "error": str(exc)[:300]}))
 
 
 if __name__ == "__main__":

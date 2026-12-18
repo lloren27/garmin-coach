@@ -20,6 +20,8 @@ DETAIL_NUMBERS = (
     ("normalized_power", "normalized_power_w"),
     ("max_power", "max_power_w"),
     ("training_load", "training_load"),
+    ("tss", "tss"),
+    ("variability_index", "variability_index"),
     ("elevation_gain_m", "elevation_gain_m"),
     ("calories", "calories"),
     ("training_effect", "aerobic_te"),
@@ -93,7 +95,7 @@ def detail_metrics(document: dict[str, Any], sport: str) -> dict[str, Any]:
         value = number(document.get(source)) if output == "decoupling_pct" else _positive(document.get(source))
         if value is None:
             continue
-        digits = 2 if output in {"intensity_factor", "efficiency_factor"} else 1 \
+        digits = 2 if output in {"intensity_factor", "efficiency_factor", "variability_index"} else 1 \
             if output in {"avg_speed_kmh", "aerobic_te", "anaerobic_te", "decoupling_pct"} else 0
         result[output] = _round(value, digits)
     if (factor := intensity_factor(document)) is not None:

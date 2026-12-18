@@ -22,7 +22,6 @@ from pydantic import ValidationError
 
 from .lab_tests import parse_lab_test
 from .sync import API_URL, SYNC_SECRET
-from .wattwise_context import fetch_wattwise_context
 from .ai_contracts import CoachDecision, CoachStructuredResponse
 from .coach_validation import CoachValidationError
 from .coach_job_time import job_created_at
@@ -129,7 +128,6 @@ class CoachRunResult:
 
 
 TTS_TERM_REPLACEMENTS = (
-    (r"\bWattwise\b", "guat guais"),
     (r"\bGarmin\b", "garmin"),
     (r"\bpace\b", "ritmo"),
     (r"\beasy run\b", "rodaje facil"),
@@ -374,7 +372,6 @@ def enrich_context_for_question(question: str, context: dict[str, Any]) -> dict[
         enriched.get("profile"),
         enriched.get("checkins"),
         enriched.get("history"),
-        enriched.get("wattwise"),
         enriched.get("strength_state"),
         enriched.get("strength_owner_id"),
         enriched.get("training_plan"), 
@@ -1081,13 +1078,6 @@ def _available_evidence_sources(compact: dict[str, Any]) -> set[str]:
         available.add("checkin")
     if extra.get("strength_manual") or extra.get("strength_manual_current"):
         available.add("strength")
-    if extra.get("wattwise_snapshot"):
-        available.add("wattwise")
-
-    wattwise_live = extra.get("wattwise_live") or {}
-    if wattwise_live and wattwise_live.get("status") != "unavailable":
-        available.add("wattwise")
-
     return available
 
 
@@ -1115,7 +1105,6 @@ def deterministic_answer(question: str, context: dict[str, Any]) -> str | None:
         context.get("profile"),
         context.get("checkins"),
         context.get("history"),
-        context.get("wattwise"),
         context.get("strength_state"),
         context.get("strength_owner_id"),
         context.get("training_plan"),
@@ -1259,6 +1248,8 @@ def compact_context(context: dict[str, Any], *, now: datetime | None = None) -> 
             "running_load": summary.get("running_load"),
             "next_workout": summary.get("next_workout"),
         },
+        # TSS / CTL / ATL / TSB computed by trAIner from the user's own activities and thresholds.
+        "training_load": payload.get("training_load"),
         "recent_activities": activities,
         "wellness": wellness,
         "physiology": physiology,
@@ -1266,8 +1257,6 @@ def compact_context(context: dict[str, Any], *, now: datetime | None = None) -> 
         "history": compact_history(context.get("history") or []),
         "history_note": "Último registro de cada día disponible; la sincronización puede tener varios registros diarios.",
         "applied_lab_tests": [item for item in (context.get("lab_tests") or []) if item.get("status") == "applied"],
-        "wattwise_snapshot": context.get("wattwise"),
-        "wattwise_live": context.get("wattwise_live"),
     }
     coach_brief = context.get("coach_brief") or {}
     extra_context["strength_manual"] = coach_brief.get("strength_load")
@@ -1292,7 +1281,7 @@ def _compact_activities(activities: list[Any]) -> list[dict[str, Any]]:
         "km", "duration_s", "hours", "pace", "avg_speed_kmh", "avg_hr", "max_hr",
         "training_effect", "anaerobic_training_effect", "training_load", "provider_exercise_load",
         "calories", "elevation_gain_m", "avg_power", "normalized_power", "max_power", "running_load",
-        "running_load_source", "hr_reserve_pct", "intensity_factor", "rolling_ftp", "ftp_at_activity",
+        "running_load_source", "hr_reserve_pct", "intensity_factor", "tss", "tss_method", "variability_index", "hr_intensity", "rolling_ftp", "ftp_at_activity",
         "decoupling_pct", "efficiency_factor", "lap_count", "race", "indoor", "enriched_from",
     }
     return [
@@ -1727,7 +1716,6 @@ def process_job(job: dict[str, Any], context: dict[str, Any]) -> None:
 
         context = enrich_context_for_question(question, context)
         context = dict(context)
-        context["wattwise_live"] = fetch_wattwise_context()
         enqueued_at = job_created_at(job)
         if COACH_ANALYSIS_V3_ENABLED:
             context = add_week_assessment_context(question, job, context, now=enqueued_at)

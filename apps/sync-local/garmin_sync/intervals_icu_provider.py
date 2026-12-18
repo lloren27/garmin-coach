@@ -15,6 +15,7 @@ import requests
 from .strava_activity_provider import _pace, _sport
 
 INTERVALS_API_URL = "https://intervals.icu/api/v1"
+_HEADERS = {"Accept": "application/json"}
 
 
 class _IntervalsError(Exception):
@@ -48,13 +49,15 @@ class IntervalsIcuProvider:
     def __init__(self, api_key: str, athlete_id: str = "0", timezone_name: str = "Europe/Madrid",
                  api_url: str = INTERVALS_API_URL,
                  http_get: Callable[..., Any] | None = None,
-                 http_post: Callable[..., Any] | None = None) -> None:
+                 http_post: Callable[..., Any] | None = None,
+                 http_put: Callable[..., Any] | None = None) -> None:
         self._api_key = (api_key or "").strip()
         self._athlete = (athlete_id or "0").strip() or "0"
         self._timezone = ZoneInfo(timezone_name)
         self._api_url = api_url.rstrip("/")
         self._get = http_get or requests.get
         self._post = http_post or requests.post
+        self._put = http_put or requests.put
 
     @property
     def enabled(self) -> bool:
@@ -177,6 +180,48 @@ class IntervalsIcuProvider:
         except (ValueError, AttributeError):
             return None, "invalid_data"
         return (str(event_id), "ok") if event_id is not None else (None, "invalid_data")
+
+
+    def upsert_workouts(self, events: list[dict[str, Any]]) -> tuple[dict[str, str], str]:
+        """Create or update planned workouts, matched by ``external_id``. Returns external_id -> event id."""
+        if not self.enabled:
+            return {}, "disabled"
+        if not events:
+            return {}, "ok"
+        try:
+            response = self._post(f"{self._api_url}/athlete/{self._athlete}/events/bulk",
+                                  params={"upsert": "true"}, json=events, auth=("API_KEY", self._api_key),
+                                  headers=_HEADERS, timeout=60)
+        except requests.RequestException:
+            return {}, "network_error"
+        if response.status_code in {401, 403}:
+            return {}, "auth_error"
+        if response.status_code not in {200, 201}:
+            return {}, "api_error"
+        try:
+            records = response.json()
+        except ValueError:
+            return {}, "invalid_data"
+        if not isinstance(records, list):
+            return {}, "invalid_data"
+        ids = {str(r["external_id"]): str(r["id"]) for r in records
+               if isinstance(r, dict) and r.get("external_id") and r.get("id") is not None}
+        return ids, "ok"
+
+    def delete_events(self, event_ids: list[str]) -> str:
+        if not self.enabled:
+            return "disabled"
+        if not event_ids:
+            return "ok"
+        try:
+            response = self._put(f"{self._api_url}/athlete/{self._athlete}/events/bulk-delete",
+                                 json=[{"id": int(i) if str(i).isdigit() else i} for i in event_ids],
+                                 auth=("API_KEY", self._api_key), headers=_HEADERS, timeout=60)
+        except requests.RequestException:
+            return "network_error"
+        if response.status_code in {401, 403}:
+            return "auth_error"
+        return "ok" if response.status_code in {200, 204} else "api_error"
 
 
 RACE_CATEGORIES = ("RACE_A", "RACE_B", "RACE_C")

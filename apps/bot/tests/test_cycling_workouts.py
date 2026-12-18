@@ -186,3 +186,27 @@ class ProjectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IntervalsStateTests(unittest.TestCase):
+    def test_marker_follows_the_stored_hash(self):
+        from app import intervals_workouts
+        s = session()
+        self.assertIsNone(web_training_plans._intervals_state(s))
+        digest = intervals_workouts.body_hash(intervals_workouts.event_body(s))
+        self.assertEqual(web_training_plans._intervals_state({**s, "intervals_event_id": "9", "intervals_hash": digest}), "sent")
+        indoor = workouts.apply_environment({**s, "intervals_event_id": "9", "intervals_hash": digest}, "indoor")
+        self.assertEqual(web_training_plans._intervals_state(indoor), "updating")
+        plan = {"id": "p", "start_date": "2027-01-11", "end_date": "2027-01-17",
+                "sessions": [{**s, "intervals_event_id": "9", "intervals_hash": digest}]}
+        self.assertEqual(web_training_plans._project_plan(plan)["plan"]["sessions"][0]["workout"]["intervals"], "sent")
+
+
+class FtpSourceTests(unittest.TestCase):
+    def test_source_is_shown_and_old_plans_are_flagged(self):
+        base = {"id": "p", "start_date": "2027-01-11", "end_date": "2027-01-17", "sessions": [session()]}
+        new = web_training_plans._project_plan({**base, "goal_plan": {"ftp": 253, "cycling": {"ftp": 253, "ftp_source": "best_20min"}}})
+        self.assertEqual(new["plan"]["sessions"][0]["workout"]["ftp_source"], "mejor 20 min × 0,95")
+        old = web_training_plans._project_plan({**base, "goal_plan": {"ftp": 308}})
+        workout = old["plan"]["sessions"][0]["workout"]
+        self.assertEqual((workout["ftp"], workout["ftp_source"]), (308, "del perfil (plan anterior a las reglas de ciclismo)"))

@@ -5,6 +5,7 @@ const props = defineProps({
   profile: { type: Array, default: () => [] },
   totalS: { type: Number, default: 0 },
   ftp: { type: Number, default: null },
+  ftpSource: { type: String, default: '' },
 })
 
 const WIDTH = 320
@@ -68,7 +69,7 @@ const summary = computed(() => {
     </svg>
     <figcaption>
       <span v-if="hovered !== null" class="workout-hover" aria-live="polite">{{ bars[hovered]?.text }}</span>
-      <span v-else class="workout-axis"><span>0</span><span>FTP {{ ftp ? `${ftp} W` : '100 %' }} - - -</span><span>{{ minutes(totalS) }}</span></span>
+      <span v-else class="workout-axis"><span>0</span><span>FTP {{ ftp ? `${ftp} W` : '100 %' }}<template v-if="ftpSource"> ({{ ftpSource }})</template> - - -</span><span>{{ minutes(totalS) }}</span></span>
     </figcaption>
   </figure>
 </template>

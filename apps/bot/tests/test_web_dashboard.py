@@ -211,3 +211,17 @@ class DashboardRouteTests(unittest.TestCase):
             asset = self.client.get("/assets/" + assets[0].name)
             self.assertEqual(asset.status_code, 200)
             self.assertIn("immutable", asset.headers["cache-control"])
+
+    def test_web_app_manifest_and_icons_are_served(self):
+        with patch.object(main, "WEB_DIST", Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"):
+            manifest = self.client.get("/manifest.webmanifest")
+            self.assertEqual(manifest.status_code, 200)
+            self.assertIn("application/manifest+json", manifest.headers["content-type"])
+            self.assertEqual(manifest.json()["display"], "standalone")
+            for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"):
+                icon = self.client.get("/" + name)
+                self.assertEqual(icon.status_code, 200, name)
+                self.assertEqual(icon.headers["content-type"], "image/png")
+            index = self.client.get("/")
+            self.assertIn("manifest-src 'self'", index.headers["content-security-policy"])
+            self.assertIn('rel="manifest"', index.text)

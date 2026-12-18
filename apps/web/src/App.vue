@@ -315,29 +315,29 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'has-tabbar': account }">
     <header class="site-header">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>trAIner</span>
       </div>
       <div class="header-right" v-if="account">
         <nav class="app-nav" aria-label="Navegación principal">
           <a href="/" :aria-current="route.name === 'dashboard' ? 'page' : null"
-            @click.prevent="navigateTo('/')">Resumen</a>
+            @click.prevent="navigateTo('/')"><AppIcon name="gauge" :size="20" /><span class="nav-label">Resumen</span></a>
           <a :href="historyNavigation()"
             :aria-current="route.name === 'history' || (route.name === 'detail' && route.fromHistory) ? 'page' : null"
-            @click.prevent="navigateTo(historyNavigation())">Histórico</a>
+            @click.prevent="navigateTo(historyNavigation())"><AppIcon name="clock" :size="20" /><span class="nav-label">Histórico</span></a>
           <a v-if="account.wellness_enabled" href="/wellness" :aria-current="route.name === 'wellness' ? 'page' : null"
-            @click.prevent="navigateTo('/wellness')">Bienestar</a>
+            @click.prevent="navigateTo('/wellness')"><AppIcon name="heart" :size="20" /><span class="nav-label">Bienestar</span></a>
           <a href="/chat" :aria-current="route.name === 'chat' ? 'page' : null"
-            @click.prevent="navigateTo('/chat')">Coach<span v-if="chatState === 'pending'" class="nav-spinner" role="status"
+            @click.prevent="navigateTo('/chat')"><AppIcon name="chat" :size="20" /><span class="nav-label">Coach</span><span v-if="chatState === 'pending'" class="nav-spinner" role="status"
               aria-label="El coach está pensando tu consulta"></span><span v-else-if="chatState === 'unread'"
               class="nav-dot" role="status" aria-label="Nueva respuesta del coach"></span></a>
           <a href="/plan" :aria-current="route.name === 'plan' ? 'page' : null"
-            @click.prevent="navigateTo('/plan')">Plan</a>
+            @click.prevent="navigateTo('/plan')"><AppIcon name="calendar" :size="20" /><span class="nav-label">Plan</span></a>
           <a v-if="account.goals_enabled" href="/objetivos" :aria-current="route.name === 'goals' ? 'page' : null"
-            @click.prevent="navigateTo('/objetivos')">Objetivos</a>
+            @click.prevent="navigateTo('/objetivos')"><AppIcon name="flag" :size="20" /><span class="nav-label">Objetivos</span></a>
           <a href="/perfil" class="nav-profile" :aria-current="route.name === 'profile' ? 'page' : null"
-            @click.prevent="navigateTo('/perfil')"><AppIcon name="user" :size="16" />Perfil</a>
+            @click.prevent="navigateTo('/perfil')"><AppIcon name="user" :size="20" /><span class="nav-label">Perfil</span></a>
         </nav>
         <button class="text-button" @click="logout">Cerrar sesión</button>
       </div>

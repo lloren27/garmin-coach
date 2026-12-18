@@ -112,6 +112,14 @@ defineProps({
     <template v-else-if="name === 'heart'">
       <path d="M12 20.2s-7.8-4.4-7.8-10.2A4.4 4.4 0 0 1 12 7.4 4.4 4.4 0 0 1 19.8 10c0 5.8-7.8 10.2-7.8 10.2Z" fill="currentColor" fill-opacity=".22" />
     </template>
+    <template v-else-if="name === 'chat'">
+      <path d="M4.2 11.2c0-4 3.5-7 7.8-7s7.8 3 7.8 7-3.5 7-7.8 7c-1 0-2-.2-2.9-.5L4.6 19.6l1.2-3.6a6.6 6.6 0 0 1-1.6-4.8Z" fill="currentColor" fill-opacity=".18" />
+      <path d="M8.6 11.2h.01M12 11.2h.01M15.4 11.2h.01" stroke-width="2.4" />
+    </template>
+    <template v-else-if="name === 'flag'">
+      <path d="M5.6 21V4" />
+      <path d="M5.6 4.6c4.6-2 7.2 2 12.8 0v8.6c-5.6 2-8.2-2-12.8 0Z" fill="currentColor" fill-opacity=".25" />
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="7.6" />
       <path d="m9.4 14.6 1.6-4.8 4.8-1.6-1.6 4.8-4.8 1.6Z" fill="currentColor" fill-opacity=".3" />

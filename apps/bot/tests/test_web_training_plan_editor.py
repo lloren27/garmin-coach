@@ -228,6 +228,71 @@ class EditorTests(unittest.TestCase):
             store.save_training_plan({'start_date': '2026-12-03', 'end_date': '2026-12-10', 'sessions': []}, 'owner-a')
         self.assertEqual(self.fetchall("SELECT status, revision FROM training_plans WHERE id='p'"), [('active', 1)])
 
+    def add_bike_session(self, session_id='bike', status='planned'):
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("""INSERT INTO planned_sessions (id, training_plan_id, owner_id, session_date, sequence, sport,
+                session_type, status, optional, document) VALUES (%s, 'p', 'owner-a', '2026-12-03', 0, 'cycling',
+                'easy', %s, false, %s)""", (session_id, status, Jsonb({'title': 'Rodaje suave', 'description': 'Zona 1–2.',
+                                                                       'duration_min': 90, 'estimated_load': 58})))
+            if conn.execute("SELECT to_regclass('planned_session_components')").fetchone()[0] is not None:
+                conn.execute("INSERT INTO planned_session_components(owner_id,session_id,position,sport) VALUES ('owner-a',%s,0,'cycling')", (session_id,))
+
+    def test_indoor_outdoor_choice_and_workout_files(self):
+        self.prepare()
+        self.add_bike_session()
+        with psycopg.connect(self.database_url) as conn:
+            conn.execute("UPDATE training_plans SET status='active' WHERE id='p'")
+        self.enterContext(patch.object(main, 'settings', replace(main.settings, web_enabled=True, web_public_origin='https://coach.test', web_sync_owner_id='owner-a', training_plan_activity_links_enabled=True, training_plan_activity_writes_enabled=False)))
+        self.enterContext(patch.object(config, 'settings', replace(config.settings, training_plan_activity_links_enabled=True, training_plan_activity_writes_enabled=False)))
+        self.enterContext(patch.object(web_auth, 'DATABASE_URL', self.database_url))
+        account = {'account_id': 'a', 'owner_id': 'owner-a', 'csrf_token': 'token'}
+        read = self.enterContext(patch.object(web_auth, 'read_web_session', return_value=account))
+        client = TestClient(main.app, base_url='https://coach.test')
+        self.addCleanup(client.close)
+        headers = {'origin': 'https://coach.test', 'x-csrf-token': 'token'}
+        base = '/api/web/training-plan/p/sessions/bike'
+        bike = next(s for s in client.get('/api/web/training-plan/p').json()['plan']['sessions'] if s['id'] == 'bike')
+        self.assertEqual(bike['workout']['environment'], 'outdoor')
+        self.assertEqual(bike['workout']['variants']['indoor']['duration_min'], 72)
+        running = next(s for s in client.get('/api/web/training-plan/p').json()['plan']['sessions'] if s['id'] == 's')
+        self.assertNotIn('workout', running)
+
+        self.assertEqual(client.patch(base + '/environment', json={'expected_revision': 1, 'environment': 'indoor'}).status_code, 403)
+        self.assertEqual(client.patch(base + '/environment', headers=headers, json={'expected_revision': 1, 'environment': 'zwift'}).status_code, 422)
+        self.assertEqual(client.patch(base + '/environment', headers=headers, json={'expected_revision': 1, 'environment': 'indoor', 'x': 1}).status_code, 422)
+        self.assertEqual(client.patch('/api/web/training-plan/p/sessions/s/environment', headers=headers, json={'expected_revision': 1, 'environment': 'indoor'}).status_code, 422)
+        self.assertEqual(client.patch(base + '/environment', headers=headers, json={'expected_revision': 1, 'environment': 'outdoor'}).json(), {'revision': 1})
+        changed = client.patch(base + '/environment', headers=headers, json={'expected_revision': 1, 'environment': 'indoor'})
+        self.assertEqual(changed.json(), {'revision': 2, 'environment': 'indoor', 'duration_min': 72})
+        self.assertEqual(client.patch(base + '/environment', headers=headers, json={'expected_revision': 1, 'environment': 'outdoor'}).status_code, 409)
+        doc = self.fetchall("SELECT document FROM planned_sessions WHERE id='bike'")[0][0]
+        self.assertEqual((doc['environment'], doc['duration_min'], doc['outdoor_duration_min'], doc['estimated_load']), ('indoor', 72, 90, 58))
+        self.assertEqual(self.fetchall("SELECT count(*) FROM training_plan_revisions")[0][0], 1)
+        bike = next(s for s in client.get('/api/web/training-plan/p').json()['plan']['sessions'] if s['id'] == 'bike')
+        self.assertEqual((bike['duration_min'], bike['workout']['total_s']), (72, 72 * 60))
+
+        zwo = client.get(base + '/workout.zwo')
+        self.assertEqual(zwo.status_code, 200)
+        self.assertIn('attachment; filename="2026-12-03-rodaje-suave.zwo"', zwo.headers['content-disposition'])
+        self.assertIn(b'Rodaje suave (rodillo)', zwo.content)
+        self.assertIn(b'Rodaje suave (exterior)', client.get(base + '/workout.zwo?environment=outdoor').content)
+        self.assertEqual(client.get(base + '/workout.fit').content[8:12], b'.FIT')
+        self.assertIn(b'MINUTES PERCENT', client.get(base + '/workout.mrc').content)
+        self.assertEqual(client.get(base + '/workout.gpx').status_code, 422)
+        self.assertEqual(client.get(base + '/workout.zwo?environment=zwift').status_code, 422)
+        self.assertEqual(client.get('/api/web/training-plan/p/sessions/s/workout.zwo').status_code, 422)
+        self.assertEqual(client.get('/api/web/training-plan/p/sessions/nope/workout.zwo').status_code, 404)
+        self.assertEqual(client.patch(base + '/environment', headers=headers, json={'expected_revision': 2, 'environment': 'outdoor'}).json()['duration_min'], 90)
+        read.return_value = {'account_id': 'b', 'owner_id': 'owner-b', 'csrf_token': 'token'}
+        self.assertEqual(client.get(base + '/workout.zwo').status_code, 404)
+
+    def test_indoor_ride_links_to_outdoor_planned_session(self):
+        self.prepare()
+        self.add_bike_session()
+        indoor = uuid.uuid4()
+        self.add_activity(indoor, sport='virtual_ride')
+        self.assertEqual(self.mutate(1, 'linked', str(indoor), session='bike'), {'revision': 2})
+
     def test_api_security_capability_and_contracts(self):
         self.prepare()
         with psycopg.connect(self.database_url) as conn:

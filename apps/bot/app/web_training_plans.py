@@ -5,6 +5,7 @@ from datetime import date, datetime
 from numbers import Real
 from zoneinfo import ZoneInfo
 
+from .planning import workouts
 from .store import load_active_training_plan_postgres
 
 MADRID = ZoneInfo("Europe/Madrid")
@@ -47,7 +48,7 @@ def _project_phases(value: object) -> list[dict[str, str]] | None:
     return phases
 
 
-def _project_session(value: object) -> dict | None:
+def _project_session(value: object, ftp: float | None = None) -> dict | None:
     if not isinstance(value, dict):
         return None
     session_id = value.get("id")
@@ -79,7 +80,20 @@ def _project_session(value: object) -> dict | None:
         item = value.get(key)
         if isinstance(item, Real) and not isinstance(item, bool) and math.isfinite(item):
             projected[key] = item
+    try:
+        workout = workouts.view(value, ftp)
+    except Exception:  # an odd legacy session must not break the plan page
+        workout = None
+    if workout is not None:
+        projected["workout"] = workout
     return projected
+
+
+def _plan_ftp(plan: dict) -> float | None:
+    goal_plan = plan.get("goal_plan") if isinstance(plan.get("goal_plan"), dict) else {}
+    cycling = goal_plan.get("cycling") if isinstance(goal_plan.get("cycling"), dict) else {}
+    ftp = cycling.get("ftp", goal_plan.get("ftp"))
+    return ftp if isinstance(ftp, Real) and not isinstance(ftp, bool) and math.isfinite(ftp) and ftp > 0 else None
 
 
 def _project_plan(plan: dict | None, now: datetime | None = None) -> dict:
@@ -97,7 +111,8 @@ def _project_plan(plan: dict | None, now: datetime | None = None) -> dict:
     today = reference.astimezone(MADRID).date()
     state = "not_started" if today < start else "finished" if today > end else "current"
 
-    sessions = [_project_session(item) for item in plan.get("sessions", [])]
+    ftp = _plan_ftp(plan)
+    sessions = [_project_session(item, ftp) for item in plan.get("sessions", [])]
     sessions = [item for item in sessions if item is not None]
     sessions.sort(key=lambda item: (item["date"], item["sequence"]))
 

@@ -1173,6 +1173,7 @@ def main() -> int:
     response.raise_for_status()
     print(json.dumps(response.json(), indent=2))
     maybe_run_goals_sync(headers)
+    maybe_run_workouts_sync(headers)
     return 0
 
 
@@ -1188,6 +1189,19 @@ def maybe_run_goals_sync(headers: dict[str, str]) -> None:
     except Exception as exc:  # never break the main sync
         print(json.dumps({"goals_sync": "skipped", "error": type(exc).__name__}))
 
+
+
+def maybe_run_workouts_sync(headers: dict[str, str]) -> None:
+    from . import workouts_sync
+
+    if not workouts_sync.enabled():
+        return
+    provider = IntervalsIcuProvider(os.getenv("INTERVALS_ICU_API_KEY", ""),
+                                    athlete_id=os.getenv("INTERVALS_ICU_ATHLETE_ID", "0"))
+    try:
+        print(json.dumps({"workouts_sync": workouts_sync.run_workouts_sync(provider, API_URL, headers)}))
+    except Exception as exc:  # never break the main sync
+        print(json.dumps({"workouts_sync": "skipped", "error": type(exc).__name__}))
 
 if __name__ == "__main__":
     raise SystemExit(main())

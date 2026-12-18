@@ -1081,6 +1081,26 @@ def sync_record_goal_export(goal_id: str, payload: dict, x_sync_secret: str | No
     )
 
 
+@app.get("/training-plan/intervals-workouts")
+def sync_intervals_workouts(x_sync_secret: str | None = Header(default=None)) -> dict:
+    """Cycling workouts the Mac sync should write to (or remove from) the intervals.icu calendar."""
+    require_sync_secret(x_sync_secret)
+    from . import intervals_workouts
+    today = datetime.now(ZoneInfo("Europe/Madrid")).date()
+    return intervals_workouts.pending(_sync_goal_owner(), today)
+
+
+@app.post("/training-plan/intervals-workouts")
+def sync_record_intervals_workouts(payload: dict, x_sync_secret: str | None = Header(default=None)) -> dict:
+    require_sync_secret(x_sync_secret)
+    from . import intervals_workouts
+    pushed, deleted = payload.get("pushed", []), payload.get("deleted", [])
+    if not isinstance(pushed, list) or not isinstance(deleted, list) or len(pushed) > 200 or len(deleted) > 200 \
+            or not all(isinstance(item, dict) for item in pushed):
+        raise HTTPException(status_code=422, detail="pushed and deleted must be lists of at most 200")
+    return intervals_workouts.record(_sync_goal_owner(), pushed, deleted)
+
+
 @app.post("/goals/import-intervals")
 def sync_import_intervals_races(payload: dict, x_sync_secret: str | None = Header(default=None)) -> dict:
     require_sync_secret(x_sync_secret)

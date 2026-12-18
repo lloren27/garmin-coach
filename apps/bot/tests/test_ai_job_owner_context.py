@@ -73,6 +73,27 @@ class AiJobOwnerContextTests(unittest.TestCase):
         self.assertIsNone(result["job"]["chat_id"])
         self.assertEqual(brief.call_args.args[7], "owner-a")
 
+    def test_web_job_without_bound_plan_gets_active_goal_plan(self):
+        job = {"id": "web-job", "delivery_channel": "web", "owner_id": "owner-a",
+               "chat_id": None, "text": "cumplo el plan?", "status": "running"}
+        active = {"id": "p1", "goal_plan": {"macro": []}, "sessions": [{"date": "2026-12-18", "title": "Carrera suave"}]}
+        with patch.object(main, "require_sync_secret"), patch.object(main, "settings", replace(main.settings, web_sync_owner_id="owner-a")), \
+             patch.object(main, "claim_next_ai_job", return_value=job), \
+             patch.object(main, "load_sync", return_value={"payload": {"summary": {"activities": []}}}), \
+             patch.object(main, "load_profile", return_value=None), \
+             patch.object(main, "load_checkins", return_value=[]), \
+             patch.object(main, "load_sync_history", return_value=[]), \
+             patch.object(main, "load_wattwise", return_value=None), \
+             patch.object(main, "load_strength_state", return_value=None), \
+             patch.object(main, "load_lab_tests", return_value=[]), \
+             patch.object(main, "prepare_proposal_context", return_value={"training_plan": None, "change_proposal_allowed_now": False}), \
+             patch.object(main, "load_active_training_plan", return_value=active) as load_plan, \
+             patch.object(main, "build_ai_brief", return_value="brief"):
+            result = main.next_ai_job()
+        load_plan.assert_called_once_with("owner-a")
+        self.assertEqual(result["context"]["training_plan"], active)
+        self.assertFalse(result["context"]["change_proposal_allowed_now"])
+
     def test_web_job_of_other_owner_is_rejected_before_global_reads(self):
         job = {"id": "other-web", "delivery_channel": "web", "owner_id": "owner-b",
                "chat_id": None, "text": "PRIVATE", "status": "running"}

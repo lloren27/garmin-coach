@@ -1121,6 +1121,13 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
         sources.add('lab_test')
     proposal_context = prepare_proposal_context(job, sources)
     training_plan = proposal_context['training_plan']
+    if training_plan is None and not job.get('plan_id'):
+        # Web chat jobs are not bound to a plan when queued: read the active plan (read-only context).
+        try:
+            training_plan = load_active_training_plan(owner_id)
+        except Exception:
+            logger.exception("Could not load the active training plan for the coach context")
+            training_plan = None
 
     return {
         "job": {key: value for key, value in job.items() if key not in {

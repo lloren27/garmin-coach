@@ -88,8 +88,9 @@ class RegistryAndMergeTest(unittest.TestCase):
             self.assertEqual(policy[metric][:len(sources)], sources, metric)
 
     def test_load_metrics_prefer_intervals_when_configured(self):
-        self.assertEqual(wellness_policy(("zepp", "garmin", "intervals"))["ctl"], ("intervals", "zepp"))
-        self.assertEqual(wellness_policy(("zepp", "garmin"))["ctl"], ("zepp",))
+        # trAIner's own computation is always available (nothing to connect) and sits between.
+        self.assertEqual(wellness_policy(("zepp", "garmin", "intervals"))["ctl"], ("intervals", "trainer", "zepp"))
+        self.assertEqual(wellness_policy(("zepp", "garmin"))["ctl"], ("trainer", "zepp"))
         self.assertEqual(wellness_policy(("zepp", "intervals"), ("zepp", "intervals"))["tsb"], ("zepp", "intervals"))
 
     def test_user_order_changes_priority(self):

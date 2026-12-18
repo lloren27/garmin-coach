@@ -273,7 +273,7 @@ def build_snapshot(question: str, compact: dict, *, now: datetime) -> ContextSna
                                and (_date(row.get('local_date')) or _date(row.get('date'))))
         if not facts and not dated_week_activity: return
         origin = row.get('source', source)
-        if origin not in {'garmin', 'zepp', 'strava', 'unknown', 'backend', 'profile', 'training_plan', 'checkin', 'strength', 'wattwise', 'lab_test'}:
+        if origin not in {'garmin', 'zepp', 'strava', 'unknown', 'backend', 'profile', 'training_plan', 'checkin', 'strength', 'trainer', 'lab_test'}:
             origin = 'unknown'
         key = f'{kind}:{row.get("id") or index}'
         # IDs repeated by separate sources must not silently replace a fact.
@@ -309,8 +309,8 @@ def build_snapshot(question: str, compact: dict, *, now: datetime) -> ContextSna
             elif isinstance(row, (int, float)): add('wellness', {key: row}, key, 'garmin')
     for kind, field, source in [('profile', 'profile', 'profile'), ('checkin', 'checkins', 'checkin'),
         ('lab_test', 'applied_lab_tests', 'lab_test'), ('strength', 'strength_manual', 'strength'),
-        ('strength', 'strength_manual_current', 'strength'), ('wattwise', 'wattwise_snapshot', 'wattwise'),
-        ('wattwise', 'wattwise_live', 'wattwise'), ('backend', 'summary', 'backend'), ('history', 'history', 'garmin'), ('physiology', 'physiology', 'garmin')]:
+        ('strength', 'strength_manual_current', 'strength'),
+        ('backend', 'summary', 'backend'), ('history', 'history', 'garmin'), ('physiology', 'physiology', 'garmin')]:
         rows = extra.get(field) or []
         if isinstance(rows, Mapping): rows = [rows]
         def walk(row, index, stamp=None, depth=0):

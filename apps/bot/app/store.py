@@ -23,7 +23,6 @@ PROFILE_FILE = DATA_DIR / "athlete_profile.json"
 SYNC_REQUEST_FILE = DATA_DIR / "sync_request.json"
 AI_JOBS_FILE = DATA_DIR / "ai_jobs.json"
 LAB_TESTS_FILE = DATA_DIR / "lab_tests.json"
-WATTWISE_FILE = DATA_DIR / "wattwise_snapshot.json"
 WELLNESS_HISTORY_FILE = DATA_DIR / "wellness_history.json"
 TRAINING_PLAN_STATE_FILE = DATA_DIR / "training_plan_state.json"
 
@@ -223,29 +222,6 @@ def _load_wellness_history_file() -> dict[str, Any]:
         return {}
     value = json.loads(WELLNESS_HISTORY_FILE.read_text(encoding="utf-8"))
     return value if isinstance(value, dict) else {}
-
-
-def save_wattwise(payload: dict[str, Any]) -> dict[str, Any]:
-    document = {
-        "received_at": datetime.now(timezone.utc).isoformat(),
-        "payload": payload,
-    }
-    if DATABASE_URL:
-        save_state_postgres("wattwise_snapshot", document)
-        return document
-
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    WATTWISE_FILE.write_text(json.dumps(document, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
-    return document
-
-
-def load_wattwise() -> dict[str, Any] | None:
-    if DATABASE_URL:
-        return load_state_postgres("wattwise_snapshot")
-    if not WATTWISE_FILE.exists():
-        return None
-    document = json.loads(WATTWISE_FILE.read_text(encoding="utf-8"))
-    return document if isinstance(document, dict) else None
 
 
 def save_strength_state(document: dict[str, Any]) -> dict[str, Any]:

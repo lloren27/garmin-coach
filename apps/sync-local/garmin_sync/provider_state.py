@@ -50,7 +50,4 @@ def context_provider_states(extra, now):
                 continue  # only report intervals.icu once it is configured
             result[f'{provider}.{scope}'] = state_record(statuses.get(provider), scope=scope,
                                                        now=now, collected_at=collected)
-    raw = extra.get('wattwise_live')
-    result['wattwise'] = state_record(raw, scope='analysis', now=now,
-                                      collected_at=(raw or {}).get('observed_at'))
     return result

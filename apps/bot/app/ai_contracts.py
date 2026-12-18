@@ -142,7 +142,7 @@ class CoachEvidence(BaseModel):
         "intervals",
         "zepp",
         "unknown",
-        "wattwise",
+        "wattwise",  # legacy: WattWise is gone, but stored responses that cite it must still load
         "training_plan",
         "profile",
         "lab_test",

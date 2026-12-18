@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 
-ENRICH_FIELDS = ('training_load', 'normalized_power', 'avg_power', 'max_power', 'intensity_factor',
+ENRICH_FIELDS = ('training_load', 'tss', 'normalized_power', 'avg_power', 'max_power', 'intensity_factor',
                  'rolling_ftp', 'ftp_at_activity', 'decoupling_pct', 'efficiency_factor', 'lap_count',
                  'avg_hr', 'max_hr', 'elevation_gain_m', 'race')
 

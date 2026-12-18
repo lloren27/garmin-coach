@@ -176,7 +176,7 @@ class ZeppSyncPayloadTests(unittest.TestCase):
         with (
             patch.object(sync, "Garmin", return_value=fake_client),
             patch.object(sync, "get_activities", return_value=[]),
-            patch.object(sync, "load_remote_profile", return_value={}),
+            patch.object(sync, "load_remote_profile", return_value={"profile": {"lactate_hr": 160}}),
             patch.object(sync, "compact_physiology", return_value={}),
             patch.object(sync, "ZeppProvider", return_value=FakeZeppProvider()),
             patch.object(sync, "ZeppActivityProvider", return_value=FakeZeppActivityProvider([ZEPPRUN])),
@@ -187,6 +187,12 @@ class ZeppSyncPayloadTests(unittest.TestCase):
 
         self.assertEqual(payload["summary"]["activities"][-1]["source"], "zepp")
         self.assertEqual(payload["activity_provider_status"]["zepp"]["status"], "ok")
+        # trAIner's own load: hrTSS for the run, and CTL/ATL/TSB as the fallback load provider.
+        run = payload["summary"]["activities"][-1]
+        self.assertEqual(run["tss_method"], "hr")
+        self.assertGreater(run["tss"], 0)
+        self.assertEqual(payload["training_load"]["lthr_source"], "profile")
+        self.assertEqual(payload["wellness"]["effective"]["ctl"]["source"], "trainer")
 
     def test_build_payload_keeps_only_garmin_activities_when_zepp_has_motion(self) -> None:
         fake_client = FakeGarmin()

@@ -55,7 +55,7 @@ class CoachRoutingTests(unittest.TestCase):
     def setUp(self) -> None:
         stack = ExitStack()
         self.addCleanup(stack.close)
-        for name in ("load_sync", "load_profile", "load_wattwise", "load_strength_state"):
+        for name in ("load_sync", "load_profile", "load_strength_state"):
             stack.enter_context(patch.object(main, name, return_value={}))
         self.queue = stack.enter_context(patch.object(main, "create_ai_job", return_value={"id": "job"}))
         stack.enter_context(patch.object(main.telegram_links, "resolve_telegram_owner", return_value="chat"))
@@ -153,7 +153,7 @@ class CoachRoutingTests(unittest.TestCase):
         direct_commands = (
             "/hoy", "/semana", "/ultima", "/proximo", "/fatiga", "/salud",
             "/carga", "/running", "/correr", "/carga_running", "/tendencia",
-            "/feedback", "/bici", "/potencia", "/wattwise", "/malaga",
+            "/feedback", "/bici", "/potencia", "/malaga",
             "/fuerza",
         )
         with patch.object(main, "load_sync", return_value=sync), patch.object(main, "load_checkins", return_value=[]), patch.object(main, "load_sync_history", return_value=[]):

@@ -19,6 +19,8 @@ const EXTRA_METRICS = [
   { key: 'max_power_w', label: 'Potencia máxima', suffix: ' W' },
   { key: 'intensity_factor', label: 'Factor de intensidad (IF)', suffix: '' },
   { key: 'training_load', label: 'Carga de entrenamiento', suffix: '' },
+  { key: 'tss', label: 'TSS', suffix: '', hint: 'Carga de la sesión en escala TSS: una hora a tu umbral son 100. Viene de intervals.icu o se calcula con tu potencia y FTP, o con tu pulso y umbral.' },
+  { key: 'variability_index', label: 'Índice de variabilidad (VI)', suffix: '', hint: 'Potencia normalizada entre potencia media. Cerca de 1,00 es un esfuerzo uniforme; por encima de 1,15, muy variable.' },
   { key: 'aerobic_te', label: 'Efecto aeróbico', suffix: ' / 5' },
   { key: 'anaerobic_te', label: 'Efecto anaeróbico', suffix: ' / 5' },
   { key: 'elevation_gain_m', label: 'Desnivel positivo', suffix: ' m' },

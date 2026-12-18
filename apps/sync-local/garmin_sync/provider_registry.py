@@ -26,6 +26,8 @@ class ProviderSpec:
     # Data that passed through this provider from Strava cannot be used for analysis by
     # third parties (Strava API agreement), so it is never imported from here.
     blocks_strava_sourced: bool = False
+    # Computed by trAIner itself from the user's activities: always available, nothing to connect.
+    computed: bool = False
     notes: str = ""
 
 
@@ -41,6 +43,9 @@ CATALOG: dict[str, ProviderSpec] = {
         "intervals", "intervals.icu", activities=True,
         wellness=frozenset({"sleep", "resting_hr", "hrv", "steps", "atl", "ctl", "tsb", "vo2max"}),
         laps=True, power_streams=True, blocks_strava_sourced=True),
+    "trainer": ProviderSpec(
+        "trainer", "trAIner (cálculo propio)", wellness=frozenset({"atl", "ctl", "tsb"}), computed=True,
+        notes="TSS por potencia y FTP o hrTSS por FC; CTL/ATL/TSB calculados con las actividades."),
     "strava": ProviderSpec(
         "strava", "Strava", activities=True,
         notes="Solo resumen de actividad; sus términos limitan el análisis con IA."),
@@ -53,7 +58,9 @@ DEFAULT_WELLNESS_ORDER = ("zepp", "garmin", "intervals")
 # scales (intervals.icu computes CTL from every activity; Zepp from what the strap sees), so the
 # first available provider is used for all three and they are never mixed.
 LOAD_METRICS = ("atl", "ctl", "tsb")
-DEFAULT_LOAD_ORDER = ("intervals", "zepp")
+# trAIner's own computation sits between: same TSS scale as intervals.icu, so it is the fallback
+# for users without intervals.icu, and Zepp's own scale is only used if nothing else works.
+DEFAULT_LOAD_ORDER = ("intervals", "trainer", "zepp")
 
 
 def _order(raw: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -91,7 +98,7 @@ def wellness_policy(order: tuple[str, ...], loads: tuple[str, ...] | None = None
     for metric in WELLNESS_METRICS:
         candidates = (loads if loads is not None else DEFAULT_LOAD_ORDER) if metric in LOAD_METRICS else order
         sources = tuple(name for name in candidates if metric in CATALOG[name].wellness
-                        and (metric not in LOAD_METRICS or name in order))
+                        and (metric not in LOAD_METRICS or name in order or CATALOG[name].computed))
         if sources:
             policy[metric] = sources
     return policy

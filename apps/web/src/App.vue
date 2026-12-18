@@ -84,7 +84,7 @@ const formStates = {
   fresh: { title: 'Fresco', text: 'Buen momento para una sesión exigente o para competir.' },
   detraining: { title: 'Muy descansado', text: 'Si esto se alarga, empezarás a perder forma.' },
 }
-const sourceNames = { intervals: 'intervals.icu', zepp: 'Zepp', garmin: 'Garmin' }
+const sourceNames = { intervals: 'intervals.icu', trainer: 'cálculo propio de trAIner', zepp: 'Zepp', garmin: 'Garmin' }
 function signed(value, suffix = '') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return ''
   const rounded = Math.round(value * 10) / 10

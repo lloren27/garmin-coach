@@ -35,6 +35,10 @@ class DetailMetricsTests(unittest.TestCase):
         self.assertEqual(result["elevation_gain_m"], 1200)
         self.assertTrue(result["indoor"])
 
+    def test_tss_and_variability_index(self):
+        result = detail_metrics({"tss": 98.4, "variability_index": 1.134, "tss_method": "power"}, "cycling")
+        self.assertEqual(result, {"tss": 98, "variability_index": 1.13})
+
     def test_bad_values_are_dropped(self):
         self.assertEqual(detail_metrics({"pace": "<b>", "avg_power": float("nan"), "max_power": -3}, "running"), {})
 

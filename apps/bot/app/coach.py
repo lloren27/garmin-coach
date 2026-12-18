@@ -51,8 +51,7 @@ COACH_QUESTIONS = {
     "/feedback": "Dame feedback de todas las actividades del último día de entrenamiento.",
     "/ajustar": "Ajusta mi próximo entrenamiento según la carga, recuperación y molestias indicadas.",
     "/bici": "Evalúa mi ciclismo y su impacto en la carga total y la preparación de carrera.",
-    "/potencia": "Evalúa mi potencia en bici con Wattwise, FTP, TSS, IF y VI disponibles.",
-    "/wattwise": "Evalúa mi potencia en bici con Wattwise, FTP, TSS, IF y VI disponibles.",
+    "/potencia": "Evalúa mi potencia en bici con FTP, TSS, IF y VI disponibles.",
     "/malaga": "Evalúa mi preparación para la maratón de Málaga y las prioridades de entrenamiento.",
 }
 
@@ -359,7 +358,6 @@ def build_ai_brief(
     profile: dict[str, Any] | None = None,
     checkins: list[dict[str, Any]] | None = None,
     history: list[dict[str, Any]] | None = None,
-    wattwise: dict[str, Any] | None = None,
     strength_state: dict[str, Any] | None = None,
     strength_owner_id: str | None = None,
     training_plan: dict[str, Any] | None = None,
@@ -390,7 +388,6 @@ def build_ai_brief(
                         profile,
                         dated_activity,
                         "Feedback actividad solicitada",
-                        wattwise,
                         strength_context_for_date(strength_state, owner_id, _activity_date(dated_activity) or strength_reference) if strength_state else None,
                         strength_load,
                     ),
@@ -407,7 +404,6 @@ def build_ai_brief(
                     sync,
                     checkins,
                     profile,
-                    wattwise=wattwise,
                     strength_context=strength_context_for_date(strength_state, owner_id, _activity_date(latest) or strength_reference) if strength_state else None,
                     strength_load=strength_load,
                 ),
@@ -418,11 +414,11 @@ def build_ai_brief(
     if "health" in intents:
         sections.append(("salud", format_health(sync)))
     if "load" in intents:
-        sections.append(("carga", format_load(sync, profile, wattwise, strength_load)))
-        sections.append(("fatiga", format_fatigue(sync, wattwise)))
+        sections.append(("carga", format_load(sync, profile, strength_load)))
+        sections.append(("fatiga", format_fatigue(sync)))
         sections.append(("tendencia", format_trend(sync, history)))
     if "bike" in intents:
-        sections.append(("bici", format_bike(sync, profile, wattwise)))
+        sections.append(("bici", format_bike(sync, profile)))
     if "strength" in intents:
         sections.append(("fuerza", format_strength(sync)))
 
@@ -437,7 +433,6 @@ def build_ai_brief(
                     sync,
                     checkins,
                     profile,
-                    wattwise=wattwise,
                     strength_context=strength_context_for_date(strength_state, owner_id, _activity_date(_latest_activity(sync)) or strength_reference) if strength_state else None,
                     strength_load=strength_load,
                 ),
@@ -447,7 +442,7 @@ def build_ai_brief(
     # Every question receives the same cross-sport evidence, after its specific reading.
     sections.extend([
         ("salud", format_health(sync)),
-        ("carga", format_load(sync, profile, wattwise, strength_load)),
+        ("carga", format_load(sync, profile, strength_load)),
         ("running", format_running(sync)),
         ("tendencia", format_trend(sync, history)),
     ])
@@ -485,12 +480,11 @@ def format_natural_coach(
     profile: dict[str, Any] | None = None,
     checkins: list[dict[str, Any]] | None = None,
     history: list[dict[str, Any]] | None = None,
-    wattwise: dict[str, Any] | None = None,
     strength_state: dict[str, Any] | None = None,
     strength_owner_id: str | None = None,
     training_plan: dict[str, Any] | None = None,
 ) -> str | None:
-    brief = build_ai_brief(question, sync, profile, checkins, history, wattwise, strength_state, strength_owner_id, training_plan)
+    brief = build_ai_brief(question, sync, profile, checkins, history, strength_state, strength_owner_id, training_plan)
     intents = brief.get("intents") or []
     if not intents:
         return None
@@ -1187,7 +1181,6 @@ def format_feedback(
     profile: dict[str, Any] | None = None,
     activity: dict[str, Any] | None = None,
     title: str = "Feedback ultima actividad",
-    wattwise: dict[str, Any] | None = None,
     strength_context: dict[str, Any] | None = None,
     strength_load: dict[str, Any] | None = None,
 ) -> str:
@@ -1212,14 +1205,14 @@ def format_feedback(
     is_current_day = target_date == reference.isoformat()
     wellness = payload.get("wellness", {}) if is_current_day else {}
     injury = _injury_context(_latest_checkin(checkins))
-    load_level = _daily_load_level(day_activities, wattwise, strength_context)
+    load_level = _daily_load_level(day_activities, strength_context)
     total_seconds = sum(_safe_float(item.get("duration_s")) for item in day_activities)
     session_label = "sesion" if len(day_activities) == 1 else "sesiones"
     lines = [
         title.replace("ultima actividad", "del dia"),
         f"{_format_date_es(target_date)}: {len(day_activities)} {session_label}, {_format_duration(total_seconds)} en total.",
         "Sesiones: " + " + ".join(_daily_activity_line(item) for item in day_activities),
-        f"Conclusion: {_daily_training_conclusion(day_activities, load_level, wattwise, strength_context)}",
+        f"Conclusion: {_daily_training_conclusion(day_activities, load_level, strength_context)}",
     ]
     strength_line = _manual_strength_day_line(strength_context)
     if strength_line:
@@ -1492,7 +1485,7 @@ def format_adjust(
     return "\n".join(lines)
 
 
-def format_fatigue(sync: dict[str, Any] | None, wattwise: dict[str, Any] | None = None) -> str:
+def format_fatigue(sync: dict[str, Any] | None) -> str:
     if not sync:
         return "Todavia no tengo datos sincronizados desde Garmin."
 
@@ -1514,9 +1507,9 @@ def format_fatigue(sync: dict[str, Any] | None, wattwise: dict[str, Any] | None 
         f"Sesiones duras 7 dias: {fatigue.get('hard_sessions_7d', 'n/a')}",
         f"Dias seguidos con actividad: {fatigue.get('days_since_rest', 'n/a')}",
     ]
-    wattwise_load = _wattwise_latest_load(wattwise)
-    if wattwise_load:
-        lines.append(f"Wattwise bici: {_wattwise_load_summary(wattwise_load, include_reading=True)}")
+    fitness = _latest_fitness(sync)
+    if fitness:
+        lines.append(f"Estado de carga: {_fitness_summary(fitness, include_reading=True)}")
     running_load = sync.get("payload", {}).get("summary", {}).get("running_load") or {}
     if running_load.get("available"):
         lines.append(
@@ -1534,7 +1527,6 @@ def format_fatigue(sync: dict[str, Any] | None, wattwise: dict[str, Any] | None 
 def format_load(
     sync: dict[str, Any] | None,
     profile: dict[str, Any] | None = None,
-    wattwise: dict[str, Any] | None = None,
     strength_load: dict[str, Any] | None = None,
 ) -> str:
     if not sync:
@@ -1574,13 +1566,12 @@ def format_load(
     athlete = _profile_payload(profile)
     if athlete.get("weight_kg") or athlete.get("ftp"):
         lines.append(f"Contexto perfil: peso {athlete.get('weight_kg', 'n/a')} kg, FTP {athlete.get('ftp', 'n/a')} W")
-    wattwise_metrics = _wattwise_metrics(wattwise)
-    if wattwise_metrics:
-        tss_7d = _wattwise_tss_for_days(wattwise_metrics, 7, _reference_date(sync))
-        lines.append(f"Wattwise bici 7d: {len(tss_7d[1])} sesiones con potencia, TSS total {_format_compact_number(tss_7d[0], 1)}")
-    wattwise_load = _wattwise_latest_load(wattwise)
-    if wattwise_load:
-        lines.append(f"Estado Wattwise: {_wattwise_load_summary(wattwise_load, include_reading=True)}")
+    tss_7d, sessions_7d = _tss_for_days(_load_metrics(sync), 7, _reference_date(sync))
+    if sessions_7d:
+        lines.append(f"TSS 7d (todos los deportes): {_format_compact_number(tss_7d, 1)} en {len(sessions_7d)} sesiones")
+    fitness = _latest_fitness(sync)
+    if fitness:
+        lines.append(f"Estado de carga: {_fitness_summary(fitness, include_reading=True)}")
     running_load = summary.get("running_load") or {}
     if running_load.get("available"):
         running_unit = running_load.get("unit") or "carga"
@@ -1638,7 +1629,6 @@ def format_trend(sync: dict[str, Any] | None, history: list[dict[str, Any]] | No
 def format_bike(
     sync: dict[str, Any] | None,
     profile: dict[str, Any] | None = None,
-    wattwise: dict[str, Any] | None = None,
 ) -> str:
     if not sync:
         return "Todavia no tengo datos sincronizados desde Garmin."
@@ -1661,49 +1651,46 @@ def format_bike(
         power_context = _power_context_line(latest, profile)
         if power_context:
             lines.append(power_context)
-    wattwise_metric = _wattwise_metric_for_activity(latest, wattwise) or _wattwise_latest_metric(wattwise)
-    if wattwise_metric:
-        lines.append(f"Wattwise ultima: {_wattwise_power_summary(wattwise_metric, include_reading=True)}")
-        tss_7d, sessions_7d = _wattwise_tss_for_days(_wattwise_metrics(wattwise), 7, _reference_date(sync))
-        lines.append(f"Wattwise 7d: {len(sessions_7d)} sesiones con potencia, TSS total {_format_compact_number(tss_7d, 1)}")
-    wattwise_ftp = _wattwise_ftp_summary(wattwise, profile)
-    if wattwise_ftp:
-        lines.append(wattwise_ftp)
-    wattwise_load = _wattwise_latest_load(wattwise)
-    if wattwise_load:
-        lines.append(f"Estado Wattwise: {_wattwise_load_summary(wattwise_load, include_reading=True)}")
+    power_metric = _load_metric_for_activity(latest) or _latest_power_metric(sync)
+    if power_metric:
+        lines.append(f"Carga ultima bici: {_power_summary(power_metric, include_reading=True)}")
+        tss_7d, sessions_7d = _tss_for_days(_power_metrics(sync), 7, _reference_date(sync))
+        lines.append(f"Bici 7d: {len(sessions_7d)} sesiones con TSS, total {_format_compact_number(tss_7d, 1)}")
+    ftp_line = _ftp_summary(sync, profile)
+    if ftp_line:
+        lines.append(ftp_line)
+    fitness = _latest_fitness(sync)
+    if fitness:
+        lines.append(f"Estado de carga: {_fitness_summary(fitness, include_reading=True)}")
     lines.append("Lectura: la bici suma base aerobica con menos impacto, pero las salidas intensas cuentan como carga dura para las series de running.")
     return "\n".join(lines)
 
 
-def format_wattwise(
-    wattwise: dict[str, Any] | None,
-    sync: dict[str, Any] | None = None,
+def format_power(
+    sync: dict[str, Any] | None,
     profile: dict[str, Any] | None = None,
 ) -> str:
-    payload = _wattwise_payload(wattwise)
-    metrics = _wattwise_metrics(wattwise)
-    if not payload or payload.get("status") != "ok":
-        return "Todavia no tengo un analisis Wattwise publicado. Ejecuta /sync con el TrAIner despierto."
+    if not sync:
+        return "Todavia no tengo datos sincronizados."
+    metrics = _power_metrics(sync)
     if not metrics:
-        return "Wattwise esta conectado, pero aun no hay actividades ciclistas con potencia suficiente para calcular TSS e IF."
-
-    latest_metric = _wattwise_latest_metric(wattwise) or {}
-    reference = _reference_date(sync) if sync else datetime.now(MADRID_TZ).date()
-    tss_7d, sessions_7d = _wattwise_tss_for_days(metrics, 7, reference)
+        return ("Aun no hay salidas en bici con potencia o pulso suficiente para calcular TSS e IF. "
+                "Revisa el FTP y el umbral de pulso en tu perfil y sincroniza de nuevo.")
+    latest_metric = metrics[-1]
+    reference = _reference_date(sync)
+    tss_7d, sessions_7d = _tss_for_days(metrics, 7, reference)
     lines = [
-        "Analisis Wattwise",
-        f"Actualizado: {_format_datetime_es(payload.get('generated_at') or wattwise.get('received_at'))} hora Espana",
-        f"Ultima carga: {_format_date_es(latest_metric.get('date'))}, {_wattwise_power_summary(latest_metric, include_reading=True)}",
-        f"Ultimos 7 dias: {len(sessions_7d)} sesiones con potencia, TSS total {_format_compact_number(tss_7d, 1)}",
+        "Analisis de potencia y carga",
+        f"Ultima bici: {_format_date_es(latest_metric.get('date'))}, {_power_summary(latest_metric, include_reading=True)}",
+        f"Ultimos 7 dias en bici: {len(sessions_7d)} sesiones con TSS, total {_format_compact_number(tss_7d, 1)}",
     ]
-    wattwise_ftp = _wattwise_ftp_summary(wattwise, profile)
-    if wattwise_ftp:
-        lines.append(wattwise_ftp)
-    wattwise_load = _wattwise_latest_load(wattwise)
-    if wattwise_load:
-        lines.append(f"Estado de carga: {_wattwise_load_summary(wattwise_load, include_reading=True)}")
-    lines.append("Uso en el plan: esta carga ciclista cuenta al decidir descanso, series y tirada larga; Garmin sigue siendo la fuente principal para running.")
+    ftp_line = _ftp_summary(sync, profile)
+    if ftp_line:
+        lines.append(ftp_line)
+    fitness = _latest_fitness(sync)
+    if fitness:
+        lines.append(f"Estado de carga: {_fitness_summary(fitness, include_reading=True)}")
+    lines.append("Uso en el plan: esta carga cuenta al decidir descanso, series y tirada larga.")
     return "\n".join(lines)
 
 
@@ -1996,64 +1983,83 @@ def _sport_summary(sync: dict[str, Any], sport: str) -> dict[str, Any]:
     return sync.get("payload", {}).get("summary", {}).get("sports", {}).get(sport, {})
 
 
-def _wattwise_payload(wattwise: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(wattwise, dict):
-        return {}
-    payload = wattwise.get("payload", wattwise)
-    return payload if isinstance(payload, dict) else {}
+def _activity_rows(sync: dict[str, Any] | None) -> list[dict[str, Any]]:
+    rows = ((sync or {}).get("payload") or {}).get("summary", {}).get("activities") or []
+    return [row for row in rows if isinstance(row, dict)]
 
 
-def _wattwise_metrics(wattwise: dict[str, Any] | None) -> list[dict[str, Any]]:
-    metrics = _wattwise_payload(wattwise).get("cycling_power_metrics") or []
-    if not isinstance(metrics, list):
-        return []
-    return sorted(
-        [item for item in metrics if isinstance(item, dict) and item.get("date")],
-        key=lambda item: str(item.get("date")),
-    )
+def _intensity_factor(activity: dict[str, Any]) -> float | None:
+    value = _safe_float(activity.get("intensity_factor"))
+    if not value:
+        return None
+    return value / 100 if value > 3 else value  # some providers send a percentage
 
 
-def _wattwise_latest_metric(wattwise: dict[str, Any] | None) -> dict[str, Any] | None:
-    metrics = _wattwise_metrics(wattwise)
+def _load_metric_for_activity(activity: dict[str, Any] | None) -> dict[str, Any] | None:
+    """TSS, IF and VI of one activity, as the sync computed or imported them."""
+    if not isinstance(activity, dict):
+        return None
+    metric = {
+        "date": str(activity.get("local_date") or activity.get("date") or "")[:10],
+        "activity_id": activity.get("id"),
+        "sport": activity.get("sport"),
+        "tss": activity.get("tss"),
+        "tss_method": activity.get("tss_method"),
+        "intensity_factor": _intensity_factor(activity),
+        "variability_index": activity.get("variability_index"),
+    }
+    if not metric["date"] or not any(_has_value(metric[key]) for key in ("tss", "intensity_factor", "variability_index")):
+        return None
+    return metric
+
+
+def _load_metrics(sync: dict[str, Any] | None) -> list[dict[str, Any]]:
+    metrics = [metric for metric in map(_load_metric_for_activity, _activity_rows(sync)) if metric]
+    return sorted(metrics, key=lambda item: str(item.get("date")))
+
+
+def _power_metrics(sync: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [metric for metric in _load_metrics(sync) if metric.get("sport") == "cycling"]
+
+
+def _latest_power_metric(sync: dict[str, Any] | None) -> dict[str, Any] | None:
+    metrics = _power_metrics(sync)
     return metrics[-1] if metrics else None
 
 
-def _wattwise_metric_for_activity(
-    activity: dict[str, Any] | None,
-    wattwise: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if not activity or activity.get("sport") != "cycling":
+def _latest_fitness(sync: dict[str, Any] | None) -> dict[str, Any]:
+    """CTL / ATL / TSB of the latest synced day (intervals.icu, or trAIner's own computation)."""
+    effective = (((sync or {}).get("payload") or {}).get("wellness") or {}).get("effective") or {}
+    values: dict[str, Any] = {}
+    for metric, key in (("ctl", "fitness"), ("atl", "fatigue"), ("tsb", "form")):
+        item = effective.get(metric)
+        value = item.get("value") if isinstance(item, dict) else item
+        if _has_value(value):
+            values[key] = value
+            if isinstance(item, dict) and item.get("source"):
+                values.setdefault("source", item["source"])
+    if "form" not in values and "fitness" in values and "fatigue" in values:
+        values["form"] = round(_safe_float(values["fitness"]) - _safe_float(values["fatigue"]), 1)
+    return values if any(key in values for key in ("fitness", "fatigue", "form")) else {}
+
+
+_FTP_SOURCES = {"profile": "perfil", "garmin": "Garmin"}
+
+
+def _ftp_summary(sync: dict[str, Any] | None, profile: dict[str, Any] | None = None) -> str | None:
+    """The FTP and threshold HR used for TSS, and where they came from."""
+    computed = ((sync or {}).get("payload") or {}).get("training_load") or {}
+    ftp = _safe_float(computed.get("ftp_w")) or _safe_float(_profile_payload(profile).get("ftp"))
+    if not ftp:
         return None
-    target_date = _activity_date(activity)
-    if not target_date:
-        return None
-    matches = [item for item in _wattwise_metrics(wattwise) if str(item.get("date"))[:10] == target_date.isoformat()]
-    return matches[-1] if matches else None
-
-
-def _wattwise_latest_load(wattwise: dict[str, Any] | None) -> dict[str, Any]:
-    value = _wattwise_payload(wattwise).get("latest_load") or {}
-    return value if isinstance(value, dict) and any(_has_value(item) for item in value.values()) else {}
-
-
-def _wattwise_ftp_summary(
-    wattwise: dict[str, Any] | None,
-    profile: dict[str, Any] | None = None,
-) -> str | None:
-    signature = _wattwise_payload(wattwise).get("fitness_signature") or {}
-    if not isinstance(signature, dict) or not _has_value(signature.get("ftp_w")):
-        return None
-    wattwise_ftp = _safe_float(signature.get("ftp_w"))
-    line = f"FTP Wattwise: {_format_compact_number(wattwise_ftp)} W"
-    if signature.get("effective_date"):
-        line += f" desde {_format_date_es(signature.get('effective_date'))}"
-    coach_ftp = _safe_float(_profile_payload(profile).get("ftp"))
-    if coach_ftp and abs(coach_ftp - wattwise_ftp) >= 2:
-        line += f"; perfil coach {_format_compact_number(coach_ftp)} W, pendiente de unificar"
+    source = _FTP_SOURCES.get(computed.get("ftp_source"), "perfil" if not computed else computed.get("ftp_source"))
+    line = f"FTP usado para TSS: {_format_compact_number(ftp)} W ({source})"
+    if _has_value(computed.get("lthr_bpm")):
+        line += f"; umbral de pulso {_format_compact_number(computed.get('lthr_bpm'))} ppm"
     return line
 
 
-def _wattwise_tss_for_days(
+def _tss_for_days(
     metrics: list[dict[str, Any]],
     days: int,
     reference: date,
@@ -2062,29 +2068,30 @@ def _wattwise_tss_for_days(
     selected = []
     for item in metrics:
         parsed = _parse_datetime(item.get("date"))
-        if parsed and cutoff <= parsed.date() <= reference:
+        if parsed and cutoff <= parsed.date() <= reference and _has_value(item.get("tss")):
             selected.append(item)
     return round(sum(_safe_float(item.get("tss")) for item in selected), 1), selected
 
 
-def _wattwise_power_summary(metric: dict[str, Any], include_reading: bool = False) -> str:
+def _power_summary(metric: dict[str, Any], include_reading: bool = False) -> str:
     parts = []
     tss = metric.get("tss")
     intensity = metric.get("intensity_factor")
     variability = metric.get("variability_index")
     if _has_value(tss):
-        label = _wattwise_tss_label(_safe_float(tss)) if include_reading else None
-        parts.append(f"TSS {_format_compact_number(tss, 1)}" + (f" ({label})" if label else ""))
+        label = _tss_label(_safe_float(tss)) if include_reading else None
+        method = " por pulso" if metric.get("tss_method") == "hr" else ""
+        parts.append(f"TSS {_format_compact_number(tss, 1)}{method}" + (f" ({label})" if label else ""))
     if _has_value(intensity):
-        label = _wattwise_if_label(_safe_float(intensity)) if include_reading else None
+        label = _if_label(_safe_float(intensity)) if include_reading else None
         parts.append(f"IF {_format_compact_number(intensity, 2)}" + (f" ({label})" if label else ""))
     if _has_value(variability):
-        label = _wattwise_vi_label(_safe_float(variability)) if include_reading else None
+        label = _vi_label(_safe_float(variability)) if include_reading else None
         parts.append(f"VI {_format_compact_number(variability, 2)}" + (f" ({label})" if label else ""))
     return "; ".join(parts) or "sin metricas de potencia calculables"
 
 
-def _wattwise_tss_label(value: float) -> str:
+def _tss_label(value: float) -> str:
     if value < 40:
         return "carga ligera"
     if value < 80:
@@ -2094,7 +2101,7 @@ def _wattwise_tss_label(value: float) -> str:
     return "carga alta"
 
 
-def _wattwise_if_label(value: float) -> str:
+def _if_label(value: float) -> str:
     if value < 0.60:
         return "recuperacion"
     if value < 0.75:
@@ -2106,7 +2113,7 @@ def _wattwise_if_label(value: float) -> str:
     return "intensidad muy alta"
 
 
-def _wattwise_vi_label(value: float) -> str:
+def _vi_label(value: float) -> str:
     if value <= 1.05:
         return "esfuerzo uniforme"
     if value <= 1.15:
@@ -2114,25 +2121,25 @@ def _wattwise_vi_label(value: float) -> str:
     return "esfuerzo variable"
 
 
-def _wattwise_load_summary(values: dict[str, Any], include_reading: bool = False) -> str:
+def _fitness_summary(values: dict[str, Any], include_reading: bool = False) -> str:
     parts = []
-    labels = (("fitness", "fitness"), ("fatigue", "fatiga"), ("form", "forma"))
+    labels = (("fitness", "forma CTL"), ("fatigue", "fatiga ATL"), ("form", "balance TSB"))
     for key, label in labels:
         if _has_value(values.get(key)):
             parts.append(f"{label} {_format_compact_number(values.get(key), 1)}")
     if include_reading and _has_value(values.get("form")):
-        parts.append(_wattwise_form_reading(_safe_float(values.get("form"))))
+        parts.append(_form_reading(_safe_float(values.get("form"))))
     return ", ".join(parts) or "sin estado de carga calculable"
 
 
-def _wattwise_form_reading(value: float) -> str:
+def _form_reading(value: float) -> str:
     if value < -20:
-        return "carga ciclista reciente alta; prioriza asimilar"
+        return "carga reciente alta; prioriza asimilar"
     if value < -10:
-        return "fatiga ciclista acumulada; evita encadenar calidad"
+        return "fatiga acumulada; evita encadenar calidad"
     if value <= 5:
-        return "carga ciclista equilibrada"
-    return "buena frescura ciclista"
+        return "carga equilibrada"
+    return "buena frescura"
 
 
 def _running_load_source_label(value: Any) -> str:
@@ -2375,7 +2382,6 @@ def _manual_strength_day_line(strength_context: dict[str, Any] | None) -> str:
 
 def _daily_load_level(
     activities: list[dict[str, Any]],
-    wattwise: dict[str, Any] | None = None,
     strength_context: dict[str, Any] | None = None,
 ) -> str:
     total_minutes = sum(_safe_float(item.get("duration_s")) for item in activities) / 60
@@ -2384,12 +2390,8 @@ def _daily_load_level(
         default=0,
     )
     max_training_effect = max((_safe_float(item.get("training_effect")) for item in activities), default=0)
-    wattwise_tss = max(
-        (
-            _safe_float((_wattwise_metric_for_activity(item, wattwise) or {}).get("tss"))
-            for item in activities
-            if item.get("sport") == "cycling"
-        ),
+    bike_tss = max(
+        (_safe_float(item.get("tss")) for item in activities if item.get("sport") == "cycling"),
         default=0,
     )
     manual_strength = (strength_context or {}).get("day") or {}
@@ -2398,7 +2400,7 @@ def _daily_load_level(
     if (
         max_running_load >= 120
         or max_training_effect >= 3.5
-        or wattwise_tss >= 100
+        or bike_tss >= 100
         or manual_strength_score >= 18
         or manual_lower_sets >= 10
         or total_minutes >= 150
@@ -2408,7 +2410,7 @@ def _daily_load_level(
     if (
         max_running_load >= 80
         or max_training_effect >= 3
-        or wattwise_tss >= 60
+        or bike_tss >= 60
         or manual_strength_score >= 8
         or manual_lower_sets >= 5
         or total_minutes >= 90
@@ -2422,7 +2424,6 @@ def _daily_load_level(
 def _daily_training_conclusion(
     activities: list[dict[str, Any]],
     load_level: str,
-    wattwise: dict[str, Any] | None = None,
     strength_context: dict[str, Any] | None = None,
 ) -> str:
     running = [item for item in activities if item.get("sport") == "running"]
@@ -2449,7 +2450,7 @@ def _daily_training_conclusion(
     elif running and cycling:
         run_hard = any(_safe_float(item.get("running_load")) >= 120 for item in running)
         bike_hard = any(
-            _safe_float((_wattwise_metric_for_activity(item, wattwise) or {}).get("tss")) >= 100
+            _safe_float(item.get("tss")) >= 100
             or _safe_float(item.get("training_effect")) >= 3.5
             for item in cycling
         )
@@ -2467,9 +2468,9 @@ def _daily_training_conclusion(
         detail = "varias sesiones acumularon mas fatiga de la que refleja mirar solo la ultima actividad."
     else:
         detail = _activity_coach_reading(activities[-1], {})
-        metric = _wattwise_metric_for_activity(activities[-1], wattwise)
-        if metric and _safe_float(metric.get("tss")) >= 100:
-            detail = "Wattwise confirma una carga ciclista significativa; cuenta como sesion dura para planificar el running."
+        last = activities[-1]
+        if last.get("sport") == "cycling" and _safe_float(last.get("tss")) >= 100:
+            detail = "el TSS confirma una carga ciclista significativa; cuenta como sesion dura para planificar el running."
     return f"{prefix}: {detail}"
 
 

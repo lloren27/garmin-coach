@@ -52,7 +52,7 @@ from .coach import (
     format_today,
     format_trend,
     format_voice_queued,
-    format_wattwise,
+    format_power,
     format_week,
     format_training_plan,
     format_zones,
@@ -103,7 +103,6 @@ from .store import (
     load_sync_history,
     load_sync_request,
     load_strength_state,
-    load_wattwise,
     load_active_training_plan,
     load_week_plans_for_job,
     save_checkin,
@@ -112,7 +111,6 @@ from .store import (
     save_sync_request,
     save_sync,
     save_strength_state,
-    save_wattwise,
     save_training_plan,
     mark_lab_test_applied,
     update_lab_test,
@@ -819,19 +817,6 @@ def history(x_sync_secret: str | None = Header(default=None), limit: int = 10) -
     return {"history": load_sync_history(min(max(limit, 1), 50))}
 
 
-@app.post("/wattwise")
-async def wattwise_snapshot(payload: dict, x_sync_secret: str | None = Header(default=None)) -> dict:
-    require_sync_secret(x_sync_secret)
-    document = save_wattwise(payload)
-    return {"ok": True, "received_at": document["received_at"]}
-
-
-@app.get("/wattwise")
-def wattwise_status(x_sync_secret: str | None = Header(default=None)) -> dict:
-    require_sync_secret(x_sync_secret)
-    return {"wattwise": load_wattwise()}
-
-
 @app.get("/checkins")
 def checkins(x_sync_secret: str | None = Header(default=None), limit: int = 10) -> dict:
     require_sync_secret(x_sync_secret)
@@ -1107,11 +1092,10 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
     checkins = load_checkins(5)
     history = load_sync_history(28)
     wellness_days = _effective_wellness_days(owner_id)
-    wattwise = load_wattwise()
     strength_state = load_strength_state()
     sources = {'backend'}
     for name, value in [('garmin', sync), ('profile', profile), ('checkin', checkins),
-                        ('wattwise', wattwise), ('strength', strength_state)]:
+                        ('strength', strength_state)]:
         if value:
             sources.add(name)
     if job.get('plan_id'):
@@ -1122,6 +1106,7 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
         if origin in {'garmin', 'zepp', 'strava', 'intervals', 'unknown'}:
             sources.add(origin)
     wellness = payload.get('wellness') or {}
+    # 'trainer' (own CTL/ATL/TSB) is derived from the activities above, not a separate source.
     for metric in (wellness.get('effective') or {}).values():
         if isinstance(metric, dict) and metric.get('source') in {'garmin', 'zepp', 'intervals'}:
             sources.add(metric['source'])
@@ -1154,7 +1139,6 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
                 profile,
                 checkins,
                 history,
-                wattwise,
                 strength_state,
                 owner_id,
                 training_plan=training_plan,
@@ -1165,7 +1149,6 @@ def next_ai_job(x_sync_secret: str | None = Header(default=None)) -> dict:
             "history": history,
             "wellness_days": wellness_days,
             "lab_tests": lab_tests,
-            "wattwise": wattwise,
             "strength_state": strength_state,
             "strength_owner_id": owner_id,
             "training_plan": training_plan,
@@ -1577,24 +1560,24 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
     if command == "/proximo":
         return format_next(sync, load_checkins(5))
     if command == "/fatiga":
-        return format_fatigue(sync, load_wattwise())
+        return format_fatigue(sync)
     if command == "/salud":
         return format_health(sync)
     if command == "/carga":
-        return format_load(sync, profile, load_wattwise())
+        return format_load(sync, profile)
     if command in {"/running", "/correr", "/carga_running"}:
         return format_running(sync)
     if command == "/tendencia":
         return format_trend(sync, load_sync_history(28))
     if command == "/feedback":
-        return format_feedback(sync, load_checkins(5), profile, wattwise=load_wattwise())
+        return format_feedback(sync, load_checkins(5), profile)
     if command == "/ajustar":
         document = create_ai_job(chat_id=ai_chat_id, user_id=user_id, owner_id=owner_id, text=text)
         return format_ai_queued(document)
     if command == "/bici":
-        return format_bike(sync, profile, load_wattwise())
-    if command in {"/potencia", "/wattwise"}:
-        return format_wattwise(load_wattwise(), sync, profile)
+        return format_bike(sync, profile)
+    if command == "/potencia":
+        return format_power(sync, profile)
     if command == "/malaga":
         return format_malaga(sync, profile)
     if command == "/coach":

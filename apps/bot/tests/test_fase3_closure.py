@@ -85,7 +85,7 @@ class Phase3ClosureTests(unittest.TestCase):
             self.check_authorization()
 
     def test_e14_real_aliases_remain_local_for_all_flags(self):
-        for name in ('load_sync','load_profile','load_wattwise','load_strength_state'):
+        for name in ('load_sync','load_profile','load_strength_state'):
             self.enterContext(patch.object(main,name,return_value={}))
         self.enterContext(patch.object(main,'load_checkins',return_value=[]))
         with patch.object(main,'create_ai_job',side_effect=AssertionError('worker unavailable')):

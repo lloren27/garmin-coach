@@ -15,7 +15,6 @@ class ProposalBoundaryTests(unittest.TestCase):
              patch.object(worker, 'require_telegram_delivery_authorization'), \
              patch.object(worker, 'start_telegram_processing_indicator', return_value=None), \
              patch.object(worker, 'stop_telegram_processing_indicator'), \
-             patch.object(worker, 'fetch_wattwise_context', return_value=None), \
              patch.object(worker, 'call_ollama', return_value=worker.CoachRunResult('Respuesta de análisis completa.', None, 'deterministic_fallback')):
             with self.assertRaises(httpx.ReadTimeout):
                 worker.process_job({'id': 'job', 'text': 'Ajusta mañana', 'created_at': '2026-10-03T21:50:00+00:00'}, {})

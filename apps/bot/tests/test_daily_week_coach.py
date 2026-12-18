@@ -204,7 +204,7 @@ class DailyFeedbackTests(unittest.TestCase):
         self.assertIn("Salud y recuperacion Garmin", legacy_answer)
 
     def test_ai_brief_includes_source_labelled_effective_wellness(self) -> None:
-        brief = build_ai_brief("¿entreno hoy?", ZEPPCENTRIC_SYNC, {}, [], [], None, None, None, None)
+        brief = build_ai_brief("¿entreno hoy?", ZEPPCENTRIC_SYNC, {}, [], [], None, None, None)
         content = "\n".join(section["content"] for section in brief["sections"])
 
         self.assertIn("Sueno: total 7 h 28 min [Zepp]", content)

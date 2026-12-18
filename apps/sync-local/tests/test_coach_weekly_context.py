@@ -120,7 +120,6 @@ class WeeklyContextTests(unittest.TestCase):
         result = worker.CoachRunResult("Respuesta", None, "deterministic")
         with patch.object(worker, "COACH_ANALYSIS_V3_ENABLED", True), \
              patch.object(worker, "enrich_context_for_question", return_value={}), \
-             patch.object(worker, "fetch_wattwise_context", return_value=None), \
              patch.object(worker, "fetch_week_plans", return_value=week_payload()) as fetch, \
              patch.object(worker, "call_coach", return_value=result) as call, \
              patch.object(worker, "require_telegram_delivery_authorization"), \

@@ -863,10 +863,10 @@ class CompareDayTests(unittest.TestCase):
                            for r in relations if r.limitations))
 
     def test_wellness_provider_does_not_affect_coverage(self):
-        """Wellness and Wattwise providers should not affect coverage check.
+        """Wellness and other non-activity providers should not affect coverage check.
 
         Regression test: _provider_coverage_sufficient evaluated wellness and
-        Wattwise providers, returning insufficient_data even when activity
+        analysis-only providers, returning insufficient_data even when activity
         providers confirmed an empty day.
         """
         plan = _plan("p1", "2026-10-26", "2026-11-01", "2026-10-25T08:00:00", sessions=[
@@ -881,13 +881,13 @@ class CompareDayTests(unittest.TestCase):
                        "period_start": "2026-10-26", "period_end": "2026-11-01",
                        "last_success_at": "2026-10-28T11:00:00Z"},
             "wellness": {"status": "ok", "records_received": 0},
-            "wattwise": {"status": "unknown"},
+            "trainer": {"status": "unknown"},
         }
         relations = compare_day(
             date(2026, 10, 27), selection, sessions, activities, provider)
         # Activity providers cover the day — should be no_activity_recorded.
         self.assertTrue(any(r.status == "no_activity_recorded" for r in relations),
-                        "Wellness/Wattwise should not prevent verified absence")
+                        "Wellness providers should not prevent verified absence")
 
     def test_compound_provider_keys_accepted(self):
         """Provider keys like 'garmin.activities' must be accepted.

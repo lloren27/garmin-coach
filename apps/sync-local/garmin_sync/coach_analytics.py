@@ -246,6 +246,10 @@ def activity_facts(activity: dict[str, Any], ftp_w: float | None = None) -> dict
         "normalized_power_w": _round(_number(activity.get("normalized_power")), 0),
         "elevation_gain_m": _round(_number(activity.get("elevation_gain_m")), 0),
         "training_load": _round(_number(activity.get("training_load")), 0),
+        # TSS-scale load: from intervals.icu, or computed by trAIner (power + FTP, or HR + LTHR).
+        "tss": _round(_number(activity.get("tss")), 0),
+        "tss_method": activity.get("tss_method") or None,
+        "variability_index": _round(_number(activity.get("variability_index")), 2),
         "aerobic_te": _round(_number(activity.get("training_effect"))),
         "anaerobic_te": _round(_number(activity.get("anaerobic_training_effect"))),
         "decoupling_pct": _round(_number(activity.get("decoupling_pct"))),

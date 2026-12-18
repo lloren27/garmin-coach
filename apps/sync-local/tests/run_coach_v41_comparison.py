@@ -53,7 +53,6 @@ def run_case(case, data, *, v4_enabled, inject_failure=None):
     with ExitStack() as stack:
         for name, value in [('COACH_ANALYSIS_V3_ENABLED', True), ('COACH_V4_ENABLED', v4_enabled),
                             ('COACH_V4_NUM_CTX', 8192), ('datetime', Clock),
-                            ('fetch_wattwise_context', lambda: None),
                             ('_fetch_v4_activity_candidates', providers.fetch_activities),
                             ('COACH_V4_SPLITS_PROVIDER', providers),
                             ('complete_coach_job', lambda job_id, payload: completions.append(copy.deepcopy(payload))),

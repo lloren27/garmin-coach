@@ -153,16 +153,21 @@ class CoachContractsTests(unittest.TestCase):
         response = response_with(
             evidence=[
                 {
-                    "source": "wattwise",
-                    "fact": "La potencia media fue estable.",
+                    "source": "profile",
+                    "fact": "El FTP del perfil es 280 W.",
                 }
             ]
         )
 
         validate_coach_decisions(
             response,
-            compact_context({"wattwise": {"received_at": "2026-09-15"}}),
+            compact_context({"profile": {"ftp": 280}}),
         )
+
+    def test_wattwise_is_never_an_available_source_any_more(self) -> None:
+        response = response_with(evidence=[{"source": "wattwise", "fact": "TSS 80."}])
+        with self.assertRaisesRegex(ValueError, "wattwise"):
+            validate_coach_decisions(response, compact_context({"wattwise": {"received_at": "2026-09-15"}}))
 
     def test_context_normalizes_an_intensity_label_as_no_target_pace(self) -> None:
         compact = compact_context(

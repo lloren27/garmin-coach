@@ -48,7 +48,7 @@ def _project_phases(value: object) -> list[dict[str, str]] | None:
     return phases
 
 
-def _project_session(value: object, ftp: float | None = None) -> dict | None:
+def _project_session(value: object, ftp: float | None = None, ftp_source: str | None = None) -> dict | None:
     if not isinstance(value, dict):
         return None
     session_id = value.get("id")
@@ -85,8 +85,35 @@ def _project_session(value: object, ftp: float | None = None) -> dict | None:
     except Exception:  # an odd legacy session must not break the plan page
         workout = None
     if workout is not None:
+        workout["intervals"] = _intervals_state(value)
+        if ftp_source:
+            workout["ftp_source"] = ftp_source
         projected["workout"] = workout
     return projected
+
+
+def _intervals_state(session: dict) -> str | None:
+    """'sent' when the intervals.icu calendar has this version, 'updating' when the next sync will update it."""
+    if not session.get("intervals_event_id"):
+        return None
+    from .intervals_workouts import body_hash, event_body
+    try:
+        current = body_hash(event_body(session))
+    except Exception:
+        return None
+    return "sent" if current == session.get("intervals_hash") else "updating"
+
+
+FTP_SOURCES = {"request": "indicado al crear el plan", "profile": "del perfil", "intervals_eftp": "eFTP de intervals.icu",
+               "best_20min": "mejor 20 min × 0,95"}
+
+
+def _plan_ftp_source(plan: dict) -> str | None:
+    goal_plan = plan.get("goal_plan") if isinstance(plan.get("goal_plan"), dict) else {}
+    cycling = goal_plan.get("cycling") if isinstance(goal_plan.get("cycling"), dict) else {}
+    if not cycling:
+        return "del perfil (plan anterior a las reglas de ciclismo)" if _plan_ftp(plan) else None
+    return FTP_SOURCES.get(cycling.get("ftp_source"))
 
 
 def _plan_ftp(plan: dict) -> float | None:
@@ -112,7 +139,7 @@ def _project_plan(plan: dict | None, now: datetime | None = None) -> dict:
     state = "not_started" if today < start else "finished" if today > end else "current"
 
     ftp = _plan_ftp(plan)
-    sessions = [_project_session(item, ftp) for item in plan.get("sessions", [])]
+    sessions = [_project_session(item, ftp, _plan_ftp_source(plan)) for item in plan.get("sessions", [])]
     sessions = [item for item in sessions if item is not None]
     sessions.sort(key=lambda item: (item["date"], item["sequence"]))
 

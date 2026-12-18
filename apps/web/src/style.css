@@ -589,3 +589,5 @@ details[open]>summary .summary-chevron{transform:rotate(90deg)}
 }
 @media(max-width:400px){.app-nav{gap:0;padding-left:max(2px,env(safe-area-inset-left));padding-right:max(2px,env(safe-area-inset-right))}.app-nav a{font-size:.58rem}}
 @media(max-width:480px){.profile-section{padding:18px 14px}.profile-section .panel-heading{flex-wrap:wrap}.profile-section>*{min-width:0}.platform-grid{grid-template-columns:minmax(0,1fr)}}
+.training-workout-sync{display:inline-flex;align-items:center;gap:6px;margin:0;width:max-content;max-width:100%;padding:4px 9px;border-radius:999px;font-size:.8rem;font-weight:700;background:#16343a;color:#9fe0d3;border:1px solid #2c5a5c}
+.training-workout-sync[data-state="updating"]{background:#2d2a1c;color:#ffd58a;border-color:#5a4c25}

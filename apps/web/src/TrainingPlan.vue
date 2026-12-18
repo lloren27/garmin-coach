@@ -305,7 +305,7 @@ function resultOptions(session) {
 }
 
 const environmentLabels = { outdoor: 'Exterior', indoor: 'Rodillo' }
-const formatLabels = { zwo: 'ZWO · Zwift, MyWhoosh', fit: 'FIT · Garmin', mrc: 'MRC · intervals.icu y otras' }
+const formatLabels = { zwo: 'ZWO · Zwift, MyWhoosh', fit: 'FIT · Garmin', mrc: 'MRC · otras apps de rodillo' }
 
 function hours(minutesValue) {
   if (minutesValue == null) return '—'
@@ -415,7 +415,7 @@ onBeforeUnmount(() => controller?.abort())
               <span v-if="session.target_power_w != null"><AppIcon name="bolt" :size="15" />Potencia prevista: {{ session.target_power_w }} W</span>
             </div>
             <div v-if="session.workout" class="training-workout">
-              <WorkoutProfile :profile="session.workout.profile" :total-s="session.workout.total_s" :ftp="session.workout.ftp" />
+              <WorkoutProfile :profile="session.workout.profile" :total-s="session.workout.total_s" :ftp="session.workout.ftp" :ftp-source="session.workout.ftp_source || ''" />
               <div class="training-environment" role="group" :aria-label="`Dónde harás ${session.title || 'la sesión'}`">
                 <button v-for="env in ['outdoor', 'indoor']" :key="env" type="button" class="environment-option"
                   :aria-pressed="session.workout.environment === env" :disabled="busy || !capability || session.status !== 'planned'"
@@ -424,19 +424,23 @@ onBeforeUnmount(() => controller?.abort())
                   {{ environmentLabels[env] }} · {{ hours(session.workout.variants[env].duration_min) }}
                 </button>
               </div>
+              <p v-if="session.workout.intervals" class="training-workout-sync" :data-state="session.workout.intervals">
+                <AppIcon :name="session.workout.intervals === 'sent' ? 'check' : 'clock'" :size="14" />
+                {{ session.workout.intervals === 'sent' ? 'Enviado a intervals.icu' : 'Se actualizará en intervals.icu en la próxima sincronización' }}
+              </p>
               <p class="training-workout-load">
                 <template v-if="session.workout.variants.outdoor.estimated_load != null">Misma carga en las dos opciones: {{ session.workout.variants.outdoor.estimated_load }} TSS. </template>Cualquiera de las dos cuenta para el plan.
               </p>
               <p v-if="session.workout.environment === 'indoor'" class="training-workout-note">{{ session.workout.variants.indoor.note }}</p>
               <p v-if="session.workout.environment === 'indoor' && session.workout.variants.indoor.warning" class="training-workout-warning" role="note">{{ session.workout.variants.indoor.warning }}</p>
               <details v-if="capability" class="training-workout-export">
-                <summary><AppIcon name="download" :size="16" />Exportar entreno ({{ environmentLabels[session.workout.environment].toLowerCase() }})</summary>
+                <summary><AppIcon name="download" :size="16" />Descargar fichero ({{ environmentLabels[session.workout.environment].toLowerCase() }})</summary>
                 <ul>
                   <li v-for="format in session.workout.formats" :key="format">
                     <a :href="workoutUrl(session, format)" download class="secondary-button">{{ formatLabels[format] || format.toUpperCase() }}</a>
                   </li>
                 </ul>
-                <p class="training-workout-help">Zwift: copia el .zwo en Documentos/Zwift/Workouts. MyWhoosh e intervals.icu: súbelo en su biblioteca de entrenos. Garmin: súbelo a intervals.icu (lo envía a Garmin Connect) o cópialo en la carpeta NewFiles del dispositivo. Los objetivos van en % de tu FTP.</p>
+                <p class="training-workout-help">No hace falta descargarlo para intervals.icu: tu sincronización envía sola las sesiones de los próximos 14 días a tu calendario, y de ahí pasan a Garmin Connect y Zwift si los tienes conectados en intervals.icu. Si cambias entre rodillo y exterior, se actualiza en la siguiente sincronización. El fichero sirve para otras apps: en Zwift copia el .zwo en Documentos/Zwift/Workouts, en MyWhoosh súbelo a su biblioteca de entrenos y en Garmin puedes copiar el .fit en la carpeta NewFiles del dispositivo. Los objetivos van en % de tu FTP.</p>
               </details>
             </div>
             <div v-if="componentCapability && session.components?.length" class="training-components">

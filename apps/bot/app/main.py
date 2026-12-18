@@ -965,8 +965,8 @@ HISTORY_FIELDS = ("duration_s", "avg_power", "normalized_power", "best_20min_pow
                   "elevation_gain_m", "training_load")
 
 
-def _recent_activities(owner_id: str, today: date, days: int = 56) -> list[dict] | None:
-    """The last ``days`` of activities (8 weeks), with the fields the goal planner needs; None if unreadable."""
+def _recent_activities(owner_id: str, today: date, days: int = 90) -> list[dict] | None:
+    """The last ``days`` of activities (90 days, the FTP evidence window), with the fields the goal planner needs; None if unreadable."""
     try:
         rows = activity_repository.read_activity_range(owner_id, today - timedelta(days=days), today + timedelta(days=1))
     except Exception:

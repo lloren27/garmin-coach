@@ -116,6 +116,13 @@ class RegistryAndMergeTest(unittest.TestCase):
         merged = merge_by_order({"garmin": [garmin], "intervals": [intervals]}, ("intervals", "garmin"))
         self.assertEqual(merged[0]["source"], "intervals")
 
+    def test_merge_keeps_garmin_best_20min_power_when_intervals_wins(self):
+        garmin = dict(normalize_activity(RIDE, MADRID), id="g1", source="garmin", source_activity_id="g1",
+                      best_20min_power=266)
+        intervals = normalize_activity(RIDE, MADRID)
+        merged = merge_by_order({"garmin": [garmin], "intervals": [intervals]}, ("intervals", "garmin"))
+        self.assertEqual((merged[0]["source"], merged[0].get("best_20min_power")), ("intervals", 266))
+
 
 if __name__ == "__main__":
     unittest.main()

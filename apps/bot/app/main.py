@@ -180,6 +180,15 @@ app = FastAPI(title="Garmin Coach", lifespan=lifespan)
 
 WEB_SESSION_COOKIE = "__Host-coach_session"
 WEB_DIST = Path(os.getenv("WEB_DIST_DIR", str(Path(__file__).resolve().parents[2] / "web" / "dist")))
+# Root-level files copied by Vite from apps/web/public (web app manifest and icons).
+WEB_ROOT_FILES = {
+    "manifest.webmanifest": ("application/manifest+json", "no-cache"),
+    "favicon.svg": ("image/svg+xml", "public, max-age=86400"),
+    "icon-192.png": ("image/png", "public, max-age=86400"),
+    "icon-512.png": ("image/png", "public, max-age=86400"),
+    "icon-maskable-512.png": ("image/png", "public, max-age=86400"),
+    "apple-touch-icon.png": ("image/png", "public, max-age=86400"),
+}
 
 
 @app.middleware("http")
@@ -1762,7 +1771,14 @@ async def web_static(full_path: str) -> FileResponse:
     _web_available()
     if full_path == "api" or full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="Not found")
-    if full_path.startswith("assets/"):
+    if full_path in WEB_ROOT_FILES:
+        static_file = WEB_DIST / full_path
+        if not static_file.is_file():
+            raise HTTPException(status_code=404, detail="Not found")
+        media_type, cache = WEB_ROOT_FILES[full_path]
+        response = FileResponse(static_file, media_type=media_type)
+        response.headers["Cache-Control"] = cache
+    elif full_path.startswith("assets/"):
         name = full_path.removeprefix("assets/")
         if not name or Path(name).name != name:
             raise HTTPException(status_code=404, detail="Not found")
@@ -1779,7 +1795,8 @@ async def web_static(full_path: str) -> FileResponse:
         response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        "img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "img-src 'self' data:; font-src 'self'; manifest-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response

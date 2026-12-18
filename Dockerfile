@@ -5,6 +5,7 @@ COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web/index.html apps/web/vite.config.js ./
 COPY apps/web/src ./src
+COPY apps/web/public ./public
 RUN npm run build
 
 FROM python:3.13.18-slim

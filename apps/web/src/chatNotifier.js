@@ -5,7 +5,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 const SEEN_KEY = 'trainer-coach-seen-at'
-const PENDING = new Set(['pending', 'running'])
+// The API publishes 'queued' and 'processing'; raw DB names kept for safety.
+const PENDING = new Set(['queued', 'processing', 'pending', 'running'])
 export const CHAT_NOTIFY_INTERVAL_MS = 15000
 
 function seenAt() {

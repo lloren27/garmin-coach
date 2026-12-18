@@ -29,7 +29,7 @@ function harness(name) {
 
 test('shows the dot when a pending question is answered outside the chat, clears it in the chat', async () => {
   window.localStorage.setItem('trainer-coach-seen-at', '2026-12-18T08:00:00.000Z')
-  let status = 'pending'
+  let status = 'queued'
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
     response({ jobs: [{ id: 'j1', status, updated_at: '2026-12-18T08:05:00Z' }] }))
   const { wrapper, route, unread, state } = harness('dashboard')
@@ -70,7 +70,7 @@ test('backend timestamps with a space and no zone still light the dot', async ()
 })
 
 test('asking in the chat and leaving shows the spinner until the answer arrives', async () => {
-  let status = 'running'
+  let status = 'processing'
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
     response({ jobs: [{ id: 'j1', status, updated_at: new Date(Date.now() + 60000).toISOString() }] }))
   const { wrapper, route, state } = harness('chat')

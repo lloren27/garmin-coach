@@ -67,8 +67,48 @@ Es la referencia de todas las zonas, como el FTP en ciclismo. Fuentes, por orden
   4:51/km para que las series sean realizables. Si prefieres otro ritmo, indícalo en los ajustes del plan».
 - Si la evidencia es más de un 5 % más rápida que el perfil, usa la evidencia y sugiere actualizar el perfil.
 - En cualquier otro caso usa el perfil. Sin ninguna fuente, el plan va por pulso o sensaciones (apartado 7).
-- El umbral no se cambia solo. En la base se propone un test de 30 min (los últimos 20 min, a tope y
-  constantes, dan el ritmo umbral) cuando hay discrepancia o el dato tiene más de 6 meses.
+- El umbral no se cambia solo: lo calibra la prueba del apartado 2 bis.
+
+## 2 bis. Prueba de calibración antes del plan
+
+Para que las zonas sean de la persona y no una estimación, el plan propone una actividad que sirve para
+medirlas. Se pide **antes de generar el plan** cuando:
+
+- no hay ninguna fuente de ritmo umbral ni de pulso de umbral;
+- el dato más reciente tiene más de 6 meses;
+- el perfil y la evidencia discrepan más de un 5 % (apartado 2);
+- o el atleta lo pide desde los ajustes («Quiero calibrar mis zonas»).
+
+**Qué prueba se sugiere**, según el historial:
+
+| Situación | Prueba | Qué mide |
+| --- | --- | --- |
+| Corre con regularidad (6 o más carreras en 6 semanas) y sin dolor | **30 min a tope y constante** por llano, tras 15 min suaves con 4 rectas | Ritmo medio de los últimos 20 min = ritmo umbral; pulso medio de esos 20 min = pulso de umbral (VT2); VT1 ≈ 88 % del pulso de umbral |
+| Prefiere una carrera corta o tiene un 5K popular cerca | **5 km a tope** (vale una carrera popular o un parkrun) | Ritmo umbral ≈ velocidad del 5K × 0,94; pulso medio de los últimos 15 min ≈ pulso de umbral |
+| Principiante, vuelta tras parón, dolor reciente o más de 60 años sin historial de esfuerzos | **30 min suaves de conversación**, sin esfuerzo máximo | Ritmo y pulso de la zona suave; el plan va por sensaciones y repite la prueba de 30 min tras 4 semanas de base |
+
+En ciclismo la prueba equivalente es la de 20 min que ya existe (FTP = potencia media × 0,95).
+
+**Cómo funciona:**
+
+1. En la previsualización, el plan dice por qué conviene calibrar y ofrece dos opciones:
+   - **Hacer primero la prueba**: el plan queda en espera y la prueba aparece como única sesión de calidad
+     de la semana, con sus instrucciones (y se puede enviar al reloj vía intervals.icu, como los
+     entrenamientos de bici).
+   - **Empezar ya con zonas provisionales**: el plan se genera con la mejor estimación disponible, marca los
+     ritmos como provisionales y pone la prueba en la primera sesión de calidad.
+2. Cuando la actividad de la prueba se sincroniza (una carrera de 25 min o más en el día de la prueba, o la
+   que el atleta marque como prueba), el backend calcula los valores con sus vueltas o su serie de datos.
+   Si faltan vueltas, usa el ritmo y el pulso medios con un aviso.
+3. Se muestran los resultados frente a los anteriores («Ritmo umbral 4:51/km, antes 4:30/km») y se proponen
+   dos cambios, cada uno con confirmación: actualizar el perfil y regenerar el plan con las zonas nuevas.
+   Nada se cambia solo.
+4. **Validez de la prueba**: se descarta, con aviso, si el ritmo de los últimos 20 min varía más de un 8 %
+   entre la primera y la segunda mitad (salida demasiado rápida), si hubo pausas de más de 1 min o si el
+   desnivel supera 10 m/km.
+5. **Recalibración**: se propone repetir la prueba al empezar cada bloque de construcción y, como mínimo,
+   cada 8 semanas, o antes si el atleta completa las series claramente por encima o por debajo del ritmo
+   (más de un 4 % en 3 sesiones seguidas).
 
 ## 3. Zonas de ritmo
 
@@ -211,7 +251,10 @@ su historial, no de un valor fijo).
 - Categoría por distancia y por nombre; trail y km-esfuerzo; distancia ausente.
 - Duración estimada: meta de tiempo, Riegel desde el umbral, trail.
 - Ritmo umbral: indicado al crear el plan; perfil frente a evidencia más lenta (> 5 %) y más rápida; lactato
-  de Garmin; sin fuentes (modo pulso o sensaciones); test de 30 min.
+  de Garmin; sin fuentes (modo pulso o sensaciones).
+- Prueba de calibración: cuándo se pide; elección de la prueba según el historial; cálculo desde la prueba de
+  30 min, del 5K y de la de conversación; prueba no válida (salida rápida, pausas, desnivel); propuesta de
+  perfil y de plan solo con confirmación; recalibración.
 - Zonas de ritmo y ritmos de carrera; meta ambiciosa (> 5 % y > 10 %).
 - Fondo: punto de partida, progresión, techo por distancia, peso en la semana, bloques a ritmo maratón.
 - Plantillas por distancia y fase.
@@ -228,6 +271,9 @@ su historial, no de un valor fijo).
 - Backend: la lista de campos de actividades que lee el planificador añade `distance_km`, `pace`,
   `avg_hr` y si fue competición. Las predicciones y el umbral de lactato de Garmin ya llegan en el documento
   de sync (`physiology`). Sin migración.
-- Web: ritmo umbral en los ajustes del plan, selector ritmo, pulso o sensaciones, motivo de ajuste «Dolor» y
+- Backend: el cálculo de la prueba necesita las vueltas o la serie de la actividad. Las vueltas de Garmin ya
+  las lee el coach del Mac; habrá que guardarlas en la actividad o calcular el resultado en el Mac y enviarlo.
+- Web: aviso «Calibra tus zonas» en la previsualización con las dos opciones, resultado de la prueba con
+  confirmación, ritmo umbral en los ajustes del plan, selector ritmo, pulso o sensaciones, motivo de ajuste «Dolor» y
   límites de días de carrera y fondo máximo.
 - Mac: sin cambios. La exportación de entrenamientos de carrera a intervals.icu queda para después.

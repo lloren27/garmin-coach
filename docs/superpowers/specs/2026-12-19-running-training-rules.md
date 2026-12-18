@@ -276,4 +276,4 @@ su historial, no de un valor fijo).
 - Web: aviso «Calibra tus zonas» en la previsualización con las dos opciones, resultado de la prueba con
   confirmación, ritmo umbral en los ajustes del plan, selector ritmo, pulso o sensaciones, motivo de ajuste «Dolor» y
   límites de días de carrera y fondo máximo.
-- Mac: sin cambios. La exportación de entrenamientos de carrera a intervals.icu queda para después.
+- Mac: puede necesitar un cambio para la prueba de calibración (vueltas), siempre con aprobación previa. La exportación de entrenamientos de carrera a intervals.icu queda para después.

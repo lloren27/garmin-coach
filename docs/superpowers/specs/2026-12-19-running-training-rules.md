@@ -12,6 +12,12 @@ recuperación cada 4 de construcción, subida de carga limitada al 8 % y a 40 TS
 por horas, estado de forma (TSB, VFC, pulso en reposo y cansancio indicado), bloque doble con dos objetivos A
 cercanos, previsualización y guardado solo con confirmación, y ajustes con propuesta antes y después.
 
+**Principio: todo se adapta a cada persona.** Ningún ritmo, tiempo ni volumen del plan está fijado para un
+atleta concreto. Todos salen de los datos de quien crea el plan (su perfil, sus relojes, sus actividades y
+sus resultados), en el orden de fuentes de cada apartado, y se recalculan cada vez que se genera o ajusta el
+plan. Las cifras de este documento son solo ejemplos para comprobar las fórmulas; en las pruebas se usan
+atletas sintéticos de varios niveles (por ejemplo, maratón en 3:00, 3:45 y 4:45).
+
 Lo que hay hoy para running y cambia: sesiones genéricas sin ritmos («Carrera suave», «Umbral» sin ritmo),
 duración de carrera fija de 3 h 30, fondo que empieza en 90 min y sube 10 min por semana sin techo por
 distancia, y el mismo afinado para un 5K que para un maratón.
@@ -49,7 +55,10 @@ Es la referencia de todas las zonas, como el FTP en ciclismo. Fuentes, por orden
 4. **Evidencia reciente**, de los últimos 90 días:
    - las predicciones de Garmin (`race_predictions`): ritmo umbral ≈ ritmo de media maratón × 0,97
      (un 3 % más rápido);
-   - si no hay predicciones, la carrera más rápida de 20 a 60 min registrada como competición.
+   - los resultados de carreras del propio atleta (actividades marcadas como competición o vinculadas a un
+     objetivo ya celebrado), convertidos a ritmo umbral con Riegel. Pesa más la más reciente, y una de más
+     de 90 días solo se usa si no hay nada más nuevo;
+   - si no hay nada de lo anterior, la carrera más rápida de 20 a 60 min de las últimas 8 semanas.
 
 **Regla de discrepancia** (cuando no indicas un ritmo al crear el plan), la misma idea que el FTP:
 
@@ -68,7 +77,7 @@ Porcentaje de la velocidad umbral (no del ritmo). Ejemplo con un umbral de 4:51/
 | Zona | % velocidad umbral | Ejemplo | Pulso | Sensación |
 | --- | --- | --- | --- | --- |
 | Suave / recuperación (Z1–Z2) | 75–85 % | 5:42–6:28 | por debajo del VT1 | RPE 2–3, conversación fluida |
-| Ritmo maratón | ritmo de la meta o de la predicción | ≈5:13 para 3:40 | VT1 a mitad VT1–VT2 | RPE 4–5 |
+| Ritmo maratón | ritmo de la meta o de la predicción | ≈5:13 (maratón en 3:40) | VT1 a mitad VT1–VT2 | RPE 4–5 |
 | Ritmo media | ídem | ≈5:00 | cerca del VT2 | RPE 6 |
 | Umbral (Z4) | 97–102 % | 4:45–5:00 | 95–100 % del VT2 | RPE 7 |
 | Ritmo 10K | ídem o 102–105 % | ≈4:40 | por encima del VT2 | RPE 7–8 |
@@ -175,7 +184,8 @@ Igual que en ciclismo (`intensity_mode`: `pace`, `hr` o `rpe`):
 
 ## 10. Carrera como deporte secundario en un plan de ciclismo
 
-Es tu caso ahora: objetivos de bici y 3–4 carreras por semana.
+Para quien tiene objetivos de bici y también corre (las carreras por semana salen de su disponibilidad y de
+su historial, no de un valor fijo).
 
 - Las carreras secundarias son rodajes suaves de 40–50 min con ritmo, pulso o sensación (apartado 3).
 - En base y construcción, una a la semana lleva 6 rectas de 20 s.
@@ -209,8 +219,9 @@ Es tu caso ahora: objetivos de bici y 3–4 carreras por semana.
 - Dolor, vuelta tras parón, limitaciones, historial insuficiente, pocas semanas, casos no admitidos.
 - Carrera secundaria en plan de bici (sin series, sin carrera antes de la calidad de bici).
 - Regresión: los planes de ciclismo no cambian.
-- Caso real: un maratón con meta 3:40 en 16 semanas con 4 días de carrera; y el plan actual de Castellón y
-  Millars con 3 carreras secundarias.
+- Atletas sintéticos de distintos niveles (principiante con 3 días, intermedio con 4, avanzado con 6) para
+  cada distancia: los ritmos y volúmenes cambian con sus datos y ningún valor queda fijo.
+- Comprobación con datos reales de la cuenta de Carlos (solo lectura), como un caso más, no como referencia.
 
 ## Datos y despliegue
 

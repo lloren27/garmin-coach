@@ -8,6 +8,7 @@ import GoalsPanel from './GoalsPanel.vue'
 import ProfilePanel from './ProfilePanel.vue'
 import WebChat from './WebChat.vue'
 import WellnessDashboard from './WellnessDashboard.vue'
+import { useChatNotifier } from './chatNotifier.js'
 
 const account = ref(null)
 const dashboard = ref(null)
@@ -18,6 +19,7 @@ const email = ref('')
 const password = ref('')
 const selectedWeek = ref(null)
 const route = ref(readRoute())
+const { unread: chatUnread } = useChatNotifier(account, () => route.value.name)
 let sessionVersion = 0
 
 const wellness = ref(null)
@@ -312,7 +314,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           <a v-if="account.wellness_enabled" href="/wellness" :aria-current="route.name === 'wellness' ? 'page' : null"
             @click.prevent="navigateTo('/wellness')">Bienestar</a>
           <a href="/chat" :aria-current="route.name === 'chat' ? 'page' : null"
-            @click.prevent="navigateTo('/chat')">Coach</a>
+            @click.prevent="navigateTo('/chat')">Coach<span v-if="chatUnread" class="nav-dot" role="status"
+              aria-label="Nueva respuesta del coach"></span></a>
           <a href="/plan" :aria-current="route.name === 'plan' ? 'page' : null"
             @click.prevent="navigateTo('/plan')">Plan</a>
           <a v-if="account.goals_enabled" href="/objetivos" :aria-current="route.name === 'goals' ? 'page' : null"

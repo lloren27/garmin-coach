@@ -196,6 +196,8 @@ Limitaciones no bloqueantes para revisar durante Coach V4.1: la creación de pla
 - Alternativa sin potencia, por pulso o sensaciones.
 - Módulo y pruebas.
 
+**Stage 6 — 18/12/2026:** especificación aprobada ([reglas de ciclismo](superpowers/specs/2026-12-18-cycling-training-rules.md)). Las partes de Wattwise se descartan: Wattwise se retiró en el PR 23 y la carga se calcula en casa. El módulo es `apps/bot/app/planning/cycling.py`, con sus pruebas en `apps/bot/tests/test_cycling_rules.py`.
+
 ### Stage 7: Hyrox
 
 - Especificación propia aprobada, comprobando el reglamento vigente.

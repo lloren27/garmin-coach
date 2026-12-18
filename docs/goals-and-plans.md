@@ -17,6 +17,12 @@
   - el aumento de carga semanal, limitado (8 % y 40 TSS por semana);
   - las sesiones de 7 días con la potencia según el FTP;
   - el estado de forma (normal, controlada o descarga) a partir de TSB, VFC, pulso en reposo y el cansancio que indiques.
+- **Ciclismo (Stage 6, `app/planning/cycling.py`)**: reglas de `docs/superpowers/specs/2026-12-18-cycling-training-rules.md`.
+  - Lee distancia y desnivel del recorrido del objetivo, estima la duración de la carrera y adapta la carga de carrera, el fondo y las series al terreno.
+  - FTP de trabajo: el indicado al crear el plan; si no, el del perfil, salvo que supere en más de un 8 % la evidencia reciente (eFTP de intervals.icu o mejor 20 min × 0,95). En ese caso avisa y programa un test de 20 min.
+  - Intensidad por potencia, pulso o sensaciones (`intensity_mode`), automática por defecto.
+  - Afinado del bloque doble: con 3 o más semanas entre las dos carreras A, la semana antes de la segunda es de afinado.
+  - La sync del Mac guarda `best_20min_power` (Garmin `maxAvgPower_1200`) en cada actividad.
 - **Ajustes**: `/api/web/goals/plan/adjust` propone (antes y después) y solo aplica con `confirm: true`. El plan anterior queda en el historial.
 
 ## Endpoints

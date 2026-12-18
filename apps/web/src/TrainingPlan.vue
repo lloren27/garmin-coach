@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import WorkoutProfile from './WorkoutProfile.vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -303,6 +304,40 @@ function resultOptions(session) {
   return []
 }
 
+const environmentLabels = { outdoor: 'Exterior', indoor: 'Rodillo' }
+const formatLabels = { zwo: 'ZWO · Zwift, MyWhoosh', fit: 'FIT · Garmin', mrc: 'MRC · intervals.icu y otras' }
+
+function hours(minutesValue) {
+  if (minutesValue == null) return '—'
+  const m = Math.round(minutesValue)
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`
+}
+
+function workoutUrl(session, format) {
+  return `${sessionUrl(session)}/workout.${format}?environment=${encodeURIComponent(session.workout.environment)}`
+}
+
+async function chooseEnvironment(session, environment) {
+  if (busy.value || !session.workout || session.workout.environment === environment) return
+  busy.value = true
+  actionError.value = ''
+  notice.value = ''
+  try {
+    await api(`${sessionUrl(session)}/environment`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.account.csrf_token || '' },
+      body: JSON.stringify({ expected_revision: result.value.plan.revision, environment }),
+    })
+    await refreshSelected()
+    notice.value = environment === 'indoor' ? 'Sesión cambiada a rodillo. La carga prevista es la misma.' : 'Sesión cambiada a exterior.'
+  } catch (cause) {
+    if (cause.status === 409) {
+      try { await refreshSelected() } catch { /* keep the message below */ }
+      actionError.value = 'El plan ha cambiado. Se han cargado los datos actuales; revisa y vuelve a intentarlo.'
+    } else actionError.value = displayError(cause)
+  } finally { busy.value = false }
+}
+
 onMounted(loadPlan)
 onBeforeUnmount(() => controller?.abort())
 </script>
@@ -378,6 +413,31 @@ onBeforeUnmount(() => controller?.abort())
               <span v-if="session.intensity"><AppIcon name="gauge" :size="15" />Intensidad prevista: {{ intensityLabel(session.intensity) }}</span>
               <span v-if="session.target_pace"><AppIcon name="running" :size="15" />Ritmo previsto: {{ session.target_pace }}</span>
               <span v-if="session.target_power_w != null"><AppIcon name="bolt" :size="15" />Potencia prevista: {{ session.target_power_w }} W</span>
+            </div>
+            <div v-if="session.workout" class="training-workout">
+              <WorkoutProfile :profile="session.workout.profile" :total-s="session.workout.total_s" :ftp="session.workout.ftp" />
+              <div class="training-environment" role="group" :aria-label="`Dónde harás ${session.title || 'la sesión'}`">
+                <button v-for="env in ['outdoor', 'indoor']" :key="env" type="button" class="environment-option"
+                  :aria-pressed="session.workout.environment === env" :disabled="busy || !capability || session.status !== 'planned'"
+                  @click="chooseEnvironment(session, env)">
+                  <AppIcon :name="env === 'indoor' ? 'trainer' : 'route'" :size="15" />
+                  {{ environmentLabels[env] }} · {{ hours(session.workout.variants[env].duration_min) }}
+                </button>
+              </div>
+              <p class="training-workout-load">
+                <template v-if="session.workout.variants.outdoor.estimated_load != null">Misma carga en las dos opciones: {{ session.workout.variants.outdoor.estimated_load }} TSS. </template>Cualquiera de las dos cuenta para el plan.
+              </p>
+              <p v-if="session.workout.environment === 'indoor'" class="training-workout-note">{{ session.workout.variants.indoor.note }}</p>
+              <p v-if="session.workout.environment === 'indoor' && session.workout.variants.indoor.warning" class="training-workout-warning" role="note">{{ session.workout.variants.indoor.warning }}</p>
+              <details v-if="capability" class="training-workout-export">
+                <summary><AppIcon name="download" :size="16" />Exportar entreno ({{ environmentLabels[session.workout.environment].toLowerCase() }})</summary>
+                <ul>
+                  <li v-for="format in session.workout.formats" :key="format">
+                    <a :href="workoutUrl(session, format)" download class="secondary-button">{{ formatLabels[format] || format.toUpperCase() }}</a>
+                  </li>
+                </ul>
+                <p class="training-workout-help">Zwift: copia el .zwo en Documentos/Zwift/Workouts. MyWhoosh e intervals.icu: súbelo en su biblioteca de entrenos. Garmin: súbelo a intervals.icu (lo envía a Garmin Connect) o cópialo en la carpeta NewFiles del dispositivo. Los objetivos van en % de tu FTP.</p>
+              </details>
             </div>
             <div v-if="componentCapability && session.components?.length" class="training-components">
               <h4>Deportes previstos y realizados</h4>

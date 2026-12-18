@@ -589,6 +589,27 @@ async def web_plan_component_remove(plan_id: str, session_id: str, component_id:
     return await _training_plan_call(web_training_plan_editor.mutate_component, owner, account["account_id"], plan_id, session_id, payload["expected_revision"], "remove", None, component_id)
 
 
+@app.patch("/api/web/training-plan/{plan_id}/sessions/{session_id}/environment")
+async def web_plan_environment(plan_id: str, session_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
+    """Indoor (rodillo) or outdoor (exterior) version of a cycling session; both are valid for the plan."""
+    owner = _training_plan_owner(request, account)
+    if not isinstance(payload, dict) or set(payload) != {"expected_revision", "environment"}:
+        raise HTTPException(status_code=422, detail="Invalid training plan operation")
+    return await _training_plan_call(web_training_plan_editor.set_environment, owner, account["account_id"], plan_id,
+                                     session_id, payload["expected_revision"], payload["environment"])
+
+
+@app.get("/api/web/training-plan/{plan_id}/sessions/{session_id}/workout.{fmt}")
+async def web_plan_workout_file(plan_id: str, session_id: str, fmt: str, request: Request, environment: str | None = None,
+                                account: dict = Depends(require_web_account)):
+    """Structured workout file (ZWO, FIT or MRC) for Zwift, MyWhoosh, Garmin, intervals.icu and similar."""
+    owner = _training_plan_owner(request, account)
+    content, name, media_type = await _training_plan_call(web_training_plan_editor.workout_file, owner, plan_id,
+                                                          session_id, fmt, environment)
+    return Response(content=content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
 @app.post("/api/web/training-plan/{plan_id}/sessions/{session_id}/activities")
 async def web_plan_link(plan_id: str, session_id: str, request: Request, payload: dict, account: dict = Depends(require_web_account)):
     return await _web_plan_mutate(request, account, plan_id, session_id, payload, "linked", "activity_id")

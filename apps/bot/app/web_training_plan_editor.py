@@ -7,6 +7,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import config, store
+from .planning import workouts
 from .web_activities import project_activity
 from .web_training_plans import _project_plan
 
@@ -208,7 +209,7 @@ def mutate(owner, actor, plan_id, session_id, expected_revision, action, value, 
                 activity = conn.execute('SELECT sport FROM activities WHERE owner_id=%s AND id=%s', (owner, activity_id)).fetchone()
                 if activity is None:
                     raise NotFound()
-                if status != 'planned' or activity[0].strip().lower() != session[2].strip().lower():
+                if status != 'planned' or _sport(activity[0]) != _sport(session[2]):
                     raise Conflict()
                 if conn.execute('SELECT 1 FROM planned_session_activities WHERE owner_id=%s AND activity_id=%s', (owner, activity_id)).fetchone():
                     raise Conflict()
@@ -365,3 +366,50 @@ def mutate_component(owner, actor, plan_id, session_id, revision, action, sport=
         sports = {_sport(c[1]) for c in _components(conn,owner,session_id)}
         conn.execute('UPDATE planned_sessions SET sport=%s, updated_at=now() WHERE owner_id=%s AND id=%s', (next(iter(sports)) if len(sports)==1 else 'multisport',owner,session_id))
         return _finish_change(conn,owner,actor,plan_id,session_id,revision,'component_added' if action == 'add' else 'component_removed',None,{'component_id':str(component_id),'position':position})
+
+
+def _session_document(conn, owner, plan_id, session_id, lock=False):
+    row = conn.execute('SELECT id, session_date, sequence, sport, session_type, status, optional, document FROM planned_sessions WHERE owner_id=%s AND training_plan_id=%s AND id=%s' + (' FOR UPDATE' if lock else ''), (owner, plan_id, session_id)).fetchone()
+    if row is None:
+        raise NotFound()
+    item = dict(row[7] or {})
+    item.update(id=row[0], date=row[1].isoformat(), sequence=row[2], sport=row[3], session_type=row[4], status=row[5], optional=row[6])
+    return item, dict(row[7] or {})
+
+
+def set_environment(owner, actor, plan_id, session_id, expected_revision, environment):
+    """Choose indoor (rodillo) or outdoor (exterior) for a cycling session. Both count as the same session."""
+    if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 1:
+        raise Invalid()
+    if environment not in workouts.ENVIRONMENTS:
+        raise Invalid()
+    with psycopg.connect(store.DATABASE_URL) as conn:
+        plan = _plan(conn, owner, plan_id, lock=True)
+        session, document = _session_document(conn, owner, plan_id, session_id, lock=True)
+        if plan[1] != expected_revision:
+            raise Conflict()
+        if not workouts.exportable(session):
+            raise Invalid()
+        if workouts.environment(session) == environment:
+            return {'revision': plan[1]}
+        snapshot(conn, owner, plan_id, plan[1], actor, 'environment_changed')
+        updated = workouts.apply_environment({**document, 'sport': session['sport'], 'session_type': session['session_type']}, environment)
+        updated.pop('sport', None)
+        updated.pop('session_type', None)
+        conn.execute('UPDATE planned_sessions SET document=%s, updated_at=now() WHERE owner_id=%s AND id=%s', (Jsonb(updated), owner, session_id))
+        # The activity audit only records links and results; the revision snapshot keeps the previous version.
+        revision = plan[1] + 1
+        conn.execute('UPDATE training_plans SET revision=%s, updated_at=now() WHERE owner_id=%s AND id=%s', (revision, owner, plan_id))
+        return {'revision': revision, 'environment': environment, 'duration_min': updated['duration_min']}
+
+
+def workout_file(owner, plan_id, session_id, fmt, environment=None):
+    """Export file of a cycling session: (bytes, file name, content type)."""
+    if fmt not in workouts.FORMATS or (environment is not None and environment not in workouts.ENVIRONMENTS):
+        raise Invalid()
+    with psycopg.connect(store.DATABASE_URL) as conn:
+        _plan(conn, owner, plan_id)
+        session, _ = _session_document(conn, owner, plan_id, session_id)
+    if not workouts.exportable(session):
+        raise Invalid()
+    return workouts.export(session, fmt, environment), workouts.file_name(session, fmt), workouts.CONTENT_TYPES[fmt]

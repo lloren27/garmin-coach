@@ -532,3 +532,27 @@ details[open]>summary .summary-chevron{transform:rotate(90deg)}
 .nav-spinner{display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;border:2px solid rgba(143,220,207,.3);border-top-color:#8fdccf;vertical-align:middle;animation:nav-spin .8s linear infinite}
 @keyframes nav-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){.nav-spinner{animation-duration:2.4s}}
+/* Cycling workout: profile, indoor/outdoor choice and export */
+.training-workout{margin-top:14px;padding:12px;border:1px solid #27454f;border-radius:10px;background:#10222a;display:grid;gap:10px}
+.workout-profile{margin:0;--z1:#2b4d55;--z2:#2f6f6c;--z3:#3c9488;--z4:#52b8a8;--z5:#6de0d1;--z6:#c2f5ee}
+.workout-profile svg{display:block;width:100%;height:72px;overflow:visible}
+.workout-bar{stroke:#10222a;stroke-width:.6;cursor:default;transition:opacity .12s}
+.workout-bar[data-zone="z1"]{fill:var(--z1)}.workout-bar[data-zone="z2"]{fill:var(--z2)}.workout-bar[data-zone="z3"]{fill:var(--z3)}
+.workout-bar[data-zone="z4"]{fill:var(--z4)}.workout-bar[data-zone="z5"]{fill:var(--z5)}.workout-bar[data-zone="z6"]{fill:var(--z6)}
+.workout-bar[data-zone="free"]{fill:url(#workout-free)}
+.workout-free-bg{fill:#3c9488}.workout-free-line{stroke:#c2f5ee;stroke-width:1.6}
+.workout-profile svg:hover .workout-bar:not([data-active="true"]){opacity:.55}
+.workout-ftp-line{stroke:#9fb4ba;stroke-width:.8;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.workout-profile figcaption{margin-top:6px;min-height:1.2em;font-size:.78rem;color:#9fb4ba;font-variant-numeric:tabular-nums}
+.workout-axis{display:flex;justify-content:space-between}
+.workout-hover{color:#ebf3f4;font-weight:600}
+.training-environment{display:inline-flex;gap:4px;padding:3px;border-radius:9px;background:#0b151c;border:1px solid #27454f;width:max-content;max-width:100%;flex-wrap:wrap}
+.environment-option{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:0;border-radius:7px;background:transparent;color:#9fb4ba;font:inherit;font-size:.85rem;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
+.environment-option[aria-pressed="true"]{background:#1f4a50;color:#ebf3f4;box-shadow:inset 0 0 0 1px var(--accent)}
+.environment-option:disabled{cursor:default}
+.environment-option:disabled:not([aria-pressed="true"]){opacity:.6}
+.training-workout-load,.training-workout-note,.training-workout-help{margin:0;font-size:.84rem;color:#9fb4ba}
+.training-workout-warning{margin:0;font-size:.84rem;color:#ffd58a}
+.training-workout-export summary{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-weight:600;color:#9fe0d3}
+.training-workout-export ul{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:10px 0}
+.training-workout-export a{text-decoration:none;display:inline-block}

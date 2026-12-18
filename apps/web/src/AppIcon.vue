@@ -61,6 +61,16 @@ defineProps({
       <path d="m12 14.2 3.6-4.6" />
       <circle cx="12" cy="14.4" r="1.6" fill="currentColor" fill-opacity=".35" />
     </template>
+    <template v-else-if="name === 'trainer'">
+      <circle cx="15.5" cy="12" r="4.4" />
+      <circle cx="15.5" cy="12" r="1.2" fill="currentColor" stroke="none" opacity=".35" />
+      <path d="M4 20.5h16M8 20.5 11.5 14M19 20.5l-2.2-4.4M4.5 8.5h4l3 3.5" />
+    </template>
+    <template v-else-if="name === 'download'">
+      <path d="M12 3.8v11M7.6 10.6 12 15l4.4-4.4" />
+      <path d="M4.5 16.5v1.8a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-1.8" />
+      <rect x="9.5" y="17.6" width="5" height="1.2" rx=".6" fill="currentColor" stroke="none" opacity=".35" />
+    </template>
     <template v-else-if="name === 'route'">
       <circle cx="6" cy="18" r="2.2" fill="currentColor" fill-opacity=".35" />
       <path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7.6" />

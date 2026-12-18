@@ -479,3 +479,73 @@ test('confirmed substitution distinguishes planned and performed sports', async 
   expect(wrapper.text()).toContain('Sustituida por otro deporte')
   wrapper.unmount()
 })
+
+function bikeWorkout(environment = 'outdoor') {
+  return {
+    environment, total_s: environment === 'indoor' ? 4320 : 5400, ftp: 253, formats: ['zwo', 'fit', 'mrc'],
+    variants: {
+      outdoor: { duration_min: 90, estimated_load: 58 },
+      indoor: { duration_min: 72, estimated_load: 58, note: 'En rodillo, modo ERG con el fichero.', warning: 'Más de 3 h en rodillo es duro.' },
+    },
+    profile: [
+      { start_s: 0, duration_s: 600, low: 0.45, high: 0.65, kind: 'warmup', zone: 'z2', label: 'Calentamiento' },
+      { start_s: 600, duration_s: 720, low: 0.95, high: 0.95, kind: 'interval', zone: 'z4', label: 'Umbral' },
+      { start_s: 1320, duration_s: 1200, low: 1, high: 1, kind: 'freeride', zone: 'free', label: 'Test' },
+    ],
+  }
+}
+
+test('shows the workout profile, both versions with the same load and export links', async () => {
+  setupEditable(editablePlan({ sport: 'cycling', title: 'Rodaje suave', workout: bikeWorkout() }))
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.findAll('.workout-bar')).toHaveLength(3)
+  expect(wrapper.find('.workout-bar[data-zone="free"]').exists()).toBe(true)
+  expect(wrapper.find('.workout-profile svg').attributes('aria-label')).toContain('1 h 30')
+  expect(wrapper.text()).toContain('Exterior · 1 h 30')
+  expect(wrapper.text()).toContain('Rodillo · 1 h 12')
+  expect(wrapper.text()).toContain('Misma carga en las dos opciones: 58 TSS')
+  expect(wrapper.text()).toContain('Cualquiera de las dos cuenta para el plan')
+  expect(wrapper.text()).not.toContain('modo ERG')
+  const links = wrapper.findAll('.training-workout-export a').map(a => a.attributes('href'))
+  expect(links).toEqual(['zwo', 'fit', 'mrc'].map(f => `/api/web/training-plan/plan-a/sessions/session-a/workout.${f}?environment=outdoor`))
+  await wrapper.findAll('.workout-bar')[1].trigger('mouseenter')
+  expect(wrapper.find('.workout-hover').text()).toBe('Umbral · 12 min · 240 W')
+  wrapper.unmount()
+})
+
+test('switches a session to the trainer with revision and CSRF', async () => {
+  let current = editablePlan({ sport: 'cycling', title: 'Rodaje suave', workout: bikeWorkout() })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+    if (url.endsWith('/history')) return response(200, { plans: [] })
+    if (options.method === 'PATCH') {
+      expect(url).toBe('/api/web/training-plan/plan-a/sessions/session-a/environment')
+      expect(options.headers['X-CSRF-Token']).toBe('csrf')
+      expect(JSON.parse(options.body)).toEqual({ expected_revision: 1, environment: 'indoor' })
+      current = structuredClone(current)
+      current.plan.revision = 2
+      current.plan.sessions[0].workout = bikeWorkout('indoor')
+      return response(200, { revision: 2 })
+    }
+    return response(200, current)
+  })
+  const wrapper = mount(TrainingPlan, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  await wrapper.findAll('.environment-option')[1].trigger('click')
+  await flushPromises()
+  expect(fetch.mock.calls.some(([, o]) => o?.method === 'PATCH')).toBe(true)
+  expect(wrapper.findAll('.environment-option')[1].attributes('aria-pressed')).toBe('true')
+  expect(wrapper.text()).toContain('La carga prevista es la misma')
+  expect(wrapper.text()).toContain('modo ERG')
+  expect(wrapper.text()).toContain('Más de 3 h en rodillo')
+  expect(wrapper.find('.training-workout-export a').attributes('href')).toContain('environment=indoor')
+  wrapper.unmount()
+})
+
+test('running sessions have no workout block', async () => {
+  setupEditable()
+  const wrapper = mount(TrainingPlan)
+  await flushPromises()
+  expect(wrapper.find('.training-workout').exists()).toBe(false)
+  wrapper.unmount()
+})

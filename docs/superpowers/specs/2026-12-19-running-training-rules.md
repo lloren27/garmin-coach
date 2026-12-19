@@ -1,6 +1,6 @@
 # Reglas de entrenamiento de running (Stage 5)
 
-Estado: **pendiente de aprobación de Carlos**. Es el requisito previo de la Stage 5 del
+Estado: **aprobada por Carlos el 19-12-2026**, con la prueba de calibración (apartado 2 bis) y el principio de que todo se adapta a cada persona. Es el requisito previo de la Stage 5 del
 [plan del editor v2](../../2026-12-09-training-plan-editor-v2.md): «especificación aprobada antes de la Stage 5».
 
 Ámbito: carreras de asfalto de 5 km, 10 km, media maratón y maratón, y trail de hasta 50 km.

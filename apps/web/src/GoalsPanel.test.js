@@ -329,3 +329,65 @@ test('cycling plan: sends intensity mode and FTP, shows working FTP and course',
   expect(wrapper.text()).toContain('carrera ≈ 4 h 59')
   wrapper.unmount()
 })
+
+const marathon = {
+  id: 'e9', name: 'Maratón de Valencia', sports: ['running'], start_date: '2027-12-05', city: 'Valencia',
+  country: 'ES', courses: [{ name: 'Maratón', distance_km: 42.195 }], visibility: 'public', mine: false,
+}
+const runGoal = { ...goal, id: 'g9', course_name: 'Maratón', event: marathon }
+
+test('running plan: sends threshold pace, limits and calibration, shows paces and the calibration offer', async () => {
+  const bodies = []
+  const preview = {
+    sessions: [{ sequence: 0, date: '2026-12-22', title: 'Prueba de calibración: 30 min', duration_min: 55, description: 'Calienta 15 min' }],
+    goal_plan: { ctl: 45, tsb: 0, readiness: 'normal', reasons: [], week_load_planned: 300, week_load_target: 320, warnings: [],
+      running: { intensity_mode: 'pace', threshold_pace: '4:51', threshold_source: 'profile', pace_zones: { easy: '5:42–6:28' },
+        course: { category: 'marathon', distance_km: 42.195 }, race_time: '3:40:00', race_pace: '5:13',
+        calibration: { reason: 'stale', test: '30min', mode: 'provisional', suggested: true } },
+      macro: [{ week_start: '2026-12-14', phase: 'base', label: 'Base', target_load: 320, events: [] }] },
+  }
+  router({
+    'GET /api/web/goals': response(200, { goals: [runGoal] }),
+    'POST /api/web/goals/plan/preview': (_u, init) => { bodies.push(JSON.parse(init.body)); return response(200, { plan: preview }) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.find('#plan-ftp').exists()).toBe(false)
+  expect(wrapper.find('#plan-intensity').text()).toContain('Ritmo')
+  await wrapper.find('#plan-intensity').setValue('pace')
+  await wrapper.find('#plan-pace').setValue('4:51')
+  await wrapper.find('#plan-run-days').setValue('4')
+  await wrapper.findAll('button').find((b) => b.text() === 'Crear mi plan').trigger('click')
+  await flushPromises()
+  expect(bodies[0]).toMatchObject({ intensity_mode: 'pace', threshold_pace: '4:51', run_limits: { max_run_days: 4 } })
+  expect(wrapper.text()).toContain('Maratón · intensidad por ritmo · ritmo umbral 4:51/km (perfil) · suave 5:42–6:28/km · carrera ≈ 3:40:00 a 5:13/km')
+  expect(wrapper.text()).toContain('Calibra tus zonas')
+  expect(wrapper.text()).toContain('Tus zonas tienen más de 6 meses.')
+  await wrapper.findAll('button').find((b) => b.text() === 'Hacer primero la prueba').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text() === 'Crear mi plan').trigger('click')
+  await flushPromises()
+  expect(bodies.at(-1).calibration).toBe('first')
+  wrapper.unmount()
+})
+
+test('calibration result is applied to the profile only after confirmation; pain is an adjustment reason', async () => {
+  const patches = []
+  router({
+    'GET /api/web/goals': response(200, { goals: [runGoal] }),
+    'GET /api/web/training-plan': response(200, { plan: { id: 'p1', end_date: '2999-01-01' } }),
+    'GET /api/web/goals/calibration': response(200, { status: 'ready', date: '2026-12-17', title: 'Prueba de calibración: 30 min',
+      test: '30min', result: { valid: true, threshold_pace: '5:00', previous_threshold_pace: '4:30', lactate_hr: 170, warnings: [] } }),
+    'PATCH /api/web/profile': (_u, init) => { patches.push(JSON.parse(init.body)); return response(200, {}) },
+  })
+  const wrapper = mount(GoalsPanel, { props: { account: { csrf_token: 'csrf' } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Ritmo umbral 5:00/km (antes 4:30/km) · pulso de umbral 170 lpm')
+  expect(wrapper.find('#adjust-reason').text()).toContain('Tengo dolor al correr')
+  await wrapper.findAll('button').find((b) => b.text() === 'Actualizar mi perfil').trigger('click')
+  expect(patches).toHaveLength(0)
+  await wrapper.findAll('button').find((b) => b.text() === 'Sí, actualizar perfil').trigger('click')
+  await flushPromises()
+  expect(patches).toEqual([{ running_threshold_pace: '5:00', lactate_hr: 170 }])
+  expect(wrapper.text()).toContain('Perfil actualizado con tus zonas nuevas')
+  wrapper.unmount()
+})

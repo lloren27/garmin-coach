@@ -189,6 +189,8 @@ Limitaciones no bloqueantes para revisar durante Coach V4.1: la creación de pla
 - Validador conforme a la especificación; respetar disponibilidad, limitaciones, dolor y fatiga.
 - Previsualización, ajustes y activación confirmada.
 
+**Stage 5 — 19/12/2026:** especificación aprobada ([reglas de running](superpowers/specs/2026-12-19-running-training-rules.md)), con prueba de calibración y todo adaptado a cada atleta. El módulo es `apps/bot/app/planning/running.py`, con sus pruebas en `apps/bot/tests/test_running_rules.py` (atletas sintéticos de varios niveles). Pendiente: guardar las vueltas de Garmin en las actividades de carrera (cambio en el Mac) para calcular la prueba de 30 min con los últimos 20 min aunque se grabe con el calentamiento.
+
 ### Stage 6: Ciclismo
 
 - Especificación propia aprobada: horas, FTP, intensidad, desnivel, fondo y tapering.

@@ -7,7 +7,7 @@ Para probar cualquier rama en el Mac sin tocar producción ni el runtime del wor
   (`trainer_local_pg`), un paso de migraciones y el backend con la web ya construida en
   **http://localhost:8000**.
 - No hay token de Telegram, secreto de sync, Ollama ni claves de intervals.icu: nada sale del Mac.
-- Las migraciones de `apps/bot/migrations` se aplican solas al arrancar, una vez cada una, y quedan
+- Al arrancar se crean las tablas base (`store.ensure_schema`, como en producción) y después las migraciones de `apps/bot/migrations` se aplican solas, una vez cada una, y quedan
   anotadas en la tabla `local_schema_migrations`. En producción se siguen aplicando a mano.
 
 ## Uso

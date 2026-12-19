@@ -21,11 +21,25 @@ services:
       timeout: 3s
       retries: 30
 
-  migrate:
-    image: postgres:18
+  schema:
+    # Base tables that the SQL migrations assume (created in code by store.ensure_schema, as in production).
+    image: trainer-local/backend:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     depends_on:
       postgres:
         condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://trainer:${LOCAL_DB_PASSWORD:-trainer-local}@postgres:5432/trainer
+    command: ["python", "-c", "import psycopg; from app import store; c = psycopg.connect(store.DATABASE_URL); store.ensure_schema(c); c.commit(); print('Base schema ready')"]
+    restart: "no"
+
+  migrate:
+    image: postgres:18
+    depends_on:
+      schema:
+        condition: service_completed_successfully
     environment:
       PGHOST: postgres
       PGUSER: trainer
@@ -38,6 +52,7 @@ services:
     restart: "no"
 
   backend:
+    image: trainer-local/backend:latest
     build:
       context: .
       dockerfile: Dockerfile

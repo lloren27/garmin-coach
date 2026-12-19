@@ -10,7 +10,7 @@ for file in $(ls /migrations/*.sql | sort); do
     continue
   fi
   echo "Applying $name"
-  psql -v ON_ERROR_STOP=1 -q -1 -f "$file"
+  psql -v ON_ERROR_STOP=1 -q -f "$file"
   psql -v ON_ERROR_STOP=1 -q -c "insert into local_schema_migrations(name) values ('$name')"
 done
 echo "Migrations up to date"

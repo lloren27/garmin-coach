@@ -138,6 +138,13 @@ class LoadRuleTests(unittest.TestCase):
         self.assertEqual((load["rule"], load["kg"]), ("within", 8))
         self.assertIn("10 %", load["text"])
 
+    def test_goblet_is_one_dumbbell_unless_logged_per_hand(self):
+        log = st.read_log([session("2026-12-12", [entry("sentadilla_goblet", 14, [10, 10], 3)])], None, TODAY)
+        load = st.next_load(st.LIBRARY["sentadilla_goblet"], st.Prescription(2, (8, 12), (2, 3), 75), log,
+                            st.parse_profile(HOME), TODAY)
+        self.assertFalse(load["per_hand"])
+        self.assertNotIn("por mano", load["text"])
+
     def test_no_transfer_between_bases(self):
         """The latest log is per hand: older total-weight records do not count."""
         log = st.read_log([session("2026-12-01", [entry("sentadilla_goblet", 40, [10, 10], 2, per_hand=False)]),

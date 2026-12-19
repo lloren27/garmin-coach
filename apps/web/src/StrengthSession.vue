@@ -23,10 +23,15 @@ function restLabel(seconds) {
   return seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : `${seconds} s`
 }
 
+function span(pair) {
+  if (!Array.isArray(pair)) return ''
+  return pair[0] === pair[1] ? `${pair[0]}` : `${pair[0]}–${pair[1]}`
+}
+
 function volume(item) {
   if (item.role === 'jump') return `${item.sets} × ${item.reps?.[0]} ${item.unit || ''}`.trim()
   if (item.hold_s) return `${item.sets} × ${item.hold_s} s${item.unilateral ? ' por lado' : ''}`
-  return `${item.sets} × ${item.reps?.[0]}–${item.reps?.[1]}${item.unilateral ? ' por lado' : ''}`
+  return `${item.sets} × ${span(item.reps)}${item.unilateral ? ' por lado' : ''}`
 }
 
 function loadLabel(item) {
@@ -144,7 +149,7 @@ function answered(key) {
               <span v-if="item.technique" class="strength-technique">{{ item.technique }}</span>
             </th>
             <td>{{ volume(item) }}</td>
-            <td>{{ item.rir && !item.hold_s ? `${item.rir[0]}–${item.rir[1]}` : '—' }}</td>
+            <td>{{ item.rir && !item.hold_s ? span(item.rir) : '—' }}</td>
             <td class="strength-load">{{ loadLabel(item) || '—' }}</td>
             <td>{{ restLabel(item.rest_s) }}</td>
           </tr>

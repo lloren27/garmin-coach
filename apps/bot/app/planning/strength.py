@@ -462,12 +462,16 @@ def _failed(record: SetRecord, rir_low: int) -> bool:
     return missed or too_hard or record.tolerated is False
 
 
+SINGLE_IMPLEMENT = {"sentadilla_goblet"}
+
+
 def next_load(exercise: Exercise, rx: Prescription, log: StrengthLog, profile: StrengthProfile, today: date, *,
               hold: bool = False, allow_progress: bool = True) -> dict[str, Any]:
     """The single answer to «¿qué peso pongo hoy?» (spec 2)."""
     weights = available_weights(exercise, profile)
     load_kind = effective_load(exercise, profile)
-    per_hand = load_kind == "dumbbell" and exercise.pattern not in {"grip"}
+    # One dumbbell held with both hands (goblet) is not a per-hand load.
+    per_hand = load_kind == "dumbbell" and exercise.pattern not in {"grip"} and exercise.id not in SINGLE_IMPLEMENT
     if weights is None:
         return {"kg": None, "text": "banda" if load_kind == "band" else "peso corporal", "rule": "bodyweight"}
     records = [r for r in _comparable(log.records.get(exercise.id, [])) if r.weight]
@@ -480,6 +484,7 @@ def next_load(exercise: Exercise, rx: Prescription, log: StrengthLog, profile: S
     tolerated = [r for r in records if not _failed(r, rx.rir[0])]
     reference = tolerated[0] if tolerated else records[0]
     out = {"per_hand": records[0].per_hand if records[0].per_hand is not None else per_hand}
+    hand = " por mano" if out["per_hand"] else ""
 
     def result(kg: float, rule: str, note: str = "") -> dict[str, Any]:
         return {**out, "kg": kg, "rule": rule, "text": f"{_fmt(kg)} kg{hand}" + (f" ({note})" if note else "")}

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import ExerciseGuide from './ExerciseGuide.vue'
+import { guideFor } from './exerciseGuide.js'
 
 // Stage 7: the exercises of a strength session, the form to log what was done and the two short questions.
 const props = defineProps({
@@ -16,6 +18,7 @@ const busy = ref(false)
 const error = ref('')
 const feedbackSaved = ref({})
 const rows = reactive([])
+const guideItem = ref(null)
 const exercises = computed(() => props.session.strength?.exercises || [])
 
 function restLabel(seconds) {
@@ -145,6 +148,9 @@ function answered(key) {
           <tr v-for="item in exercises" :key="item.id" :data-role="item.role">
             <th scope="row">
               <span class="strength-name">{{ item.name }}</span>
+              <button v-if="guideFor(item.id)" type="button" class="link-button strength-how" @click="guideItem = item">
+                <AppIcon name="technique" :size="14" />Cómo se hace
+              </button>
               <span v-if="item.adaptation" class="strength-tag">Adaptación</span>
               <span v-if="item.technique" class="strength-technique">{{ item.technique }}</span>
             </th>
@@ -156,6 +162,7 @@ function answered(key) {
         </tbody>
       </table>
     </div>
+    <ExerciseGuide v-if="guideItem" :name="guideItem.name" :guide="guideFor(guideItem.id)" @close="guideItem = null" />
     <p v-if="session.strength?.reduction" class="strength-note">Semana más suave: {{ session.strength.reduction }}.</p>
     <ul v-if="session.strength?.omitted?.length" class="strength-omitted">
       <li v-for="note in session.strength.omitted" :key="note">{{ note }}</li>

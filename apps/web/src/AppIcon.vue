@@ -120,6 +120,11 @@ defineProps({
       <path d="M5.6 21V4" />
       <path d="M5.6 4.6c4.6-2 7.2 2 12.8 0v8.6c-5.6 2-8.2-2-12.8 0Z" fill="currentColor" fill-opacity=".25" />
     </template>
+    <template v-else-if="name === 'technique'">
+      <circle cx="12" cy="12" r="8.4" fill="currentColor" fill-opacity=".14" />
+      <circle cx="12" cy="7.6" r="1.4" fill="currentColor" stroke="none" />
+      <path d="M12 10.6v6.2M9.6 13.2l2.4-1.6 2.4 1.6" />
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="7.6" />
       <path d="m9.4 14.6 1.6-4.8 4.8-1.6-1.6 4.8-4.8 1.6Z" fill="currentColor" fill-opacity=".3" />

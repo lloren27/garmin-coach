@@ -230,9 +230,14 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
     previous_race_week: date | None = None
     long_weeks = 0
     while week <= last_week and len(weeks) < max_weeks:
-        index = next((i for i, g in enumerate(a_goals) if _week_start(g["date"]) >= week), len(a_goals) - 1)
-        target = a_goals[index]
-        following = a_goals[index + 1] if index + 1 < len(a_goals) else None
+        index = next((i for i, g in enumerate(a_goals) if _week_start(g["date"]) >= week), None)
+        if index is not None:
+            target = a_goals[index]
+            following = a_goals[index + 1] if index + 1 < len(a_goals) else None
+        else:
+            # After the last A goal, the remaining B/C goals set the phases (not an endless race week).
+            target = next(g for g in goals if _week_start(g["date"]) >= week)
+            following = None
         short_taper = bool(following and (_week_start(following["date"]) - _week_start(target["date"])).days
                            <= CLOSE_RACES_WEEKS * 7)
         block_start = previous_race_week or first_week

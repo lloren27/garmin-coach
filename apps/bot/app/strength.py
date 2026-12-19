@@ -258,6 +258,8 @@ def start_strength_session(state: dict[str, Any], owner_id: str, circuit: str) -
 def format_plan_session(plan_session: dict[str, Any] | None) -> str:
     if not plan_session:
         return "Hoy no tienes fuerza en el plan."
+    from .planning.strength import span
+
     info = plan_session.get("strength") or {}
     lines = [f"{plan_session.get('title') or 'Fuerza'} · {plan_session.get('duration_min')} min"]
     for item in info.get("exercises") or []:
@@ -265,8 +267,8 @@ def format_plan_session(plan_session: dict[str, Any] | None) -> str:
             lines.append(f"- {item['name']}: {item['sets']}x{item['reps'][0]} {item.get('unit') or ''}".rstrip())
             continue
         volume = f"{item['sets']}x{item['hold_s']} s" if item.get("hold_s") else \
-            f"{item['sets']}x{item['reps'][0]}-{item['reps'][1]}"
-        rir = f", RIR {item['rir'][0]}-{item['rir'][1]}" if item.get("rir") and not item.get("hold_s") else ""
+            f"{item['sets']}x{span(item['reps'], '-')}"
+        rir = f", RIR {span(item['rir'], '-')}" if item.get("rir") and not item.get("hold_s") else ""
         load = f", {item['load_text']}" if item.get("load_text") and item["load_text"] != "peso corporal" else ""
         lines.append(f"- {item['name']}: {volume}{rir}{load}")
     for note in info.get("omitted") or []:

@@ -465,6 +465,12 @@ def _failed(record: SetRecord, rir_low: int) -> bool:
 SINGLE_IMPLEMENT = {"sentadilla_goblet"}
 
 
+def span(pair, sep: str = "–") -> str:
+    """«2» when a range is a single value, «8–12» otherwise."""
+    low, high = pair[0], pair[1]
+    return f"{_fmt(low)}" if low == high else f"{_fmt(low)}{sep}{_fmt(high)}"
+
+
 def next_load(exercise: Exercise, rx: Prescription, log: StrengthLog, profile: StrengthProfile, today: date, *,
               hold: bool = False, allow_progress: bool = True) -> dict[str, Any]:
     """The single answer to «¿qué peso pongo hoy?» (spec 2)."""
@@ -917,10 +923,10 @@ def _line(item: dict[str, Any]) -> str:
     if item["role"] == "jump":
         return f"{item['name']}: {item['sets']}×{item['reps'][0]} {item['unit']}, descanso 1 min."
     volume = f"{item['sets']}×{item['hold_s']} s" if item.get("hold_s") else \
-        f"{item['sets']}×{item['reps'][0]}–{item['reps'][1]}"
+        f"{item['sets']}×{span(item['reps'])}"
     if item.get("unilateral"):
         volume += " por lado"
-    rir = f", RIR {item['rir'][0]}–{item['rir'][1]}" if item.get("rir") and not item.get("hold_s") else ""
+    rir = f", RIR {span(item['rir'])}" if item.get("rir") and not item.get("hold_s") else ""
     load = f", {item['load_text']}" if item.get("load_text") and item["load_text"] not in {"peso corporal", "banda"} else ""
     rest = item["rest_s"]
     rest_text = f"{rest // 60}:{rest % 60:02d}" if rest >= 60 else f"{rest} s"

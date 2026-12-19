@@ -244,8 +244,10 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
         horizon = max(1, (_week_start(target["date"]) - block_start).days // 7)
         weeks_out = (_week_start(target["date"]) - week).days // 7
         in_double = previous_race_week is not None and horizon <= CLOSE_RACES_WEEKS
-        phase = phase_for(weeks_out, horizon, short_taper=short_taper,
-                          taper_weeks=running.taper_weeks(rctx, horizon) if rctx is not None else None)
+        # A C goal is trained through: no taper weeks before it (Carlos, 2026-12-19).
+        c_target = target["priority"] == "C"
+        phase = phase_for(weeks_out, horizon, short_taper=short_taper or c_target,
+                          taper_weeks=0 if c_target else running.taper_weeks(rctx, horizon) if rctx is not None else None)
         in_week = [g for g in goals if _week_start(g["date"]) == week]
         minor = [g for g in in_week if g is not target and g["priority"] in {"B", "C"}]
         if in_double and phase != "race":
@@ -281,6 +283,8 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
             race_load = (courses.get(target["id"]) or {}).get("race_load") or RACE_LOAD.get(sport, 220)
             race_share = running.RACE_WEEK[rctx.category] if rctx is not None else 0.45
             weekly = max(peak * race_share, race_load + 80)
+            if c_target:
+                weekly = max(weekly, peak * 0.9)  # no taper for a C goal: almost a normal week around the race
             previous_race_week = week
         if ctx is not None:
             long_cap = min(ctx.long_start_min + cycling.LONG_STEP_MIN * long_weeks, ctx.long_ceiling_min)

@@ -72,6 +72,7 @@ class MacroTests(unittest.TestCase):
         self.assertEqual(phases[-1], "race")
         self.assertEqual(phases.count("race"), 1)
         self.assertEqual(after[-1]["goal"], "Gravel de primavera")
+        self.assertNotIn("taper", phases)  # a C goal gets no taper
 
     def test_no_future_goals(self):
         with self.assertRaises(gp.PlanInputError):

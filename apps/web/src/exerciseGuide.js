@@ -28,7 +28,7 @@ export const GUIDE = {
   },
   sentadilla_goblet: {
     start: { ...stand, arms: [[18, 165], [18, 165]], props: [{ type: 'dumbbell', at: 'hands', vertical: true }] },
-    end: { torso: 28, arms: [[42, 172], [42, 172]], legs: [[84, -28], [84, -28]], props: [{ type: 'dumbbell', at: 'hands', vertical: true }] },
+    end: { torso: 16, arms: [[30, 172], [30, 172]], legs: [[84, -34], [84, -34]], props: [{ type: 'dumbbell', at: 'hands', vertical: true }] },
     keys: ['Una mancuerna vertical, sujeta con las dos manos pegada al pecho.',
       'Siéntate entre los talones con el tronco erguido.',
       'Codos por dentro de las rodillas abajo; sube empujando el suelo.'],
@@ -62,7 +62,7 @@ export const GUIDE = {
   },
   peso_muerto_rumano: {
     start: { ...stand, props: [{ type: 'barbell', at: 'hands' }] },
-    end: { torso: 76, arms: [down, down], legs: [[16, -8], [16, -8]], props: [{ type: 'barbell', at: 'hands' }] },
+    end: { torso: 50, arms: [[-25, -25], [-25, -25]], legs: [[35, -4], [35, -4]], props: [{ type: 'barbell', at: 'hands' }] },
     keys: ['Rodillas ligeramente flexionadas y fijas durante todo el movimiento.',
       'Lleva la cadera atrás; la barra baja rozando los muslos.',
       'Para cuando notes tensión en los isquios, con la espalda recta.'],
@@ -70,7 +70,7 @@ export const GUIDE = {
   },
   rdl_mancuernas: {
     start: { ...stand, props: dumbbells },
-    end: { torso: 76, arms: [down, down], legs: [[16, -8], [16, -8]], props: dumbbells },
+    end: { torso: 50, arms: [[-25, -25], [-25, -25]], legs: [[35, -4], [35, -4]], props: dumbbells },
     keys: ['Rodillas un poco flexionadas y quietas.',
       'Cadera atrás y mancuernas pegadas a las piernas.',
       'Sube apretando glúteos, sin echar el cuerpo atrás arriba.'],
@@ -156,7 +156,7 @@ export const GUIDE = {
   },
   plancha: {
     start: { torso: 106, arms: [[0, 90], [0, 90]], legs: [[-18, -92], [-18, -92]], foot: [0, 0] },
-    end: { torso: 90, arms: [[0, 90], [0, 90]], legs: [[-87, -87], [-87, -87]], foot: [0, 0] },
+    end: { torso: 84, arms: [[0, 90], [0, 90]], legs: [[-82, -82], [-82, -82]], foot: [0, 0] },
     keys: ['Antebrazos en el suelo, codos bajo los hombros.',
       'Aprieta glúteos y abdomen: cuerpo recto como una tabla.',
       'Mira al suelo, cuello neutro.'],

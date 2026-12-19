@@ -139,6 +139,56 @@ class WebGoalsRoutesTests(unittest.TestCase):
         self.assertTrue(applied["saved"])
         self.assertEqual(store.load_active_training_plan("owner-a")["id"], applied["plan_id"])
 
+    def test_running_goal_preview_uses_pace_limits_and_pain(self):
+        self.enterContext(patch.object(store, "DATABASE_URL", self.url))
+        self.enterContext(patch.object(main, "load_profile", return_value={"running_threshold_pace": "5:00"}))
+        self.enterContext(patch.object(main, "load_sync", return_value={"payload": {"physiology": {
+            "race_predictions": {"half_marathon": 6300}}}}))
+        event = self.client.post("/api/web/events", json={"name": "Media Maratón de Valencia", "sports": ["running"],
+                                                          "start_date": "2027-10-24",
+                                                          "courses": [{"name": "Media", "distance_km": 21.1}]},
+                                 headers=self.headers).json()["event"]
+        self.client.post("/api/web/goals", json={"event_id": event["id"]}, headers=self.headers)
+        body = {"availability": {"days": [1, 3, 5, 6]}, "threshold_pace": "4:40", "intensity_mode": "pace",
+                "run_limits": {"max_run_days": 3}}
+        plan = self.client.post("/api/web/goals/plan/preview", json=body, headers=self.headers).json()["plan"]
+        summary = plan["goal_plan"]["running"]
+        self.assertEqual((summary["threshold_pace"], summary["threshold_source"]), ("4:40", "request"))
+        self.assertLessEqual(len({s["date"] for s in plan["sessions"] if s["sport"] == "running"}), 3)
+        bad = self.client.post("/api/web/goals/plan/preview", json={**body, "threshold_pace": "rápido"},
+                               headers=self.headers)
+        self.assertEqual(bad.status_code, 422)
+        self.client.post("/api/web/goals/plan", json={**body, "confirm": True}, headers=self.headers)
+        proposal = self.client.post("/api/web/goals/plan/adjust", json={**body, "reason": "pain"},
+                                    headers=self.headers).json()["proposal"]
+        self.assertIn("bici o elíptica", proposal["summary"])
+        self.assertFalse([s for s in proposal["after"] if s["sport"] == "running"])
+        self.assertEqual(self.client.get("/api/web/goals/calibration").json()["status"], "none")
+
+
+class CalibrationStatusTests(unittest.TestCase):
+    """The calibration route logic, without a database."""
+
+    def status(self, sessions, activities, profile=None):
+        today = main.datetime.now(main.MADRID).date().isoformat()
+        sessions = [{**s, "date": s.get("date", today)} for s in sessions]
+        with patch.object(main, "load_active_training_plan", return_value={"sessions": sessions}), \
+                patch.object(main, "_recent_activities", return_value=[{**a, "date": a.get("date", today)} for a in activities]), \
+                patch.object(main, "load_profile", return_value=profile or {}):
+            return main._calibration_status("owner-a")
+
+    def test_none_waiting_ready_invalid(self):
+        self.assertEqual(self.status([], [])["status"], "none")
+        test = {"session_type": "run_test", "title": "Prueba de calibración: 30 min"}
+        self.assertEqual(self.status([test], [])["status"], "waiting")
+        run = {"sport": "running", "duration_s": 1800, "km": 6.0, "avg_hr": 168}
+        ready = self.status([test], [run], {"running_threshold_pace": "4:30"})
+        self.assertEqual(ready["status"], "ready")
+        self.assertEqual(ready["result"]["threshold_pace"], "5:00")
+        self.assertEqual(ready["result"]["previous_threshold_pace"], "4:30")
+        long = {"sport": "running", "duration_s": 3000, "km": 9.0}
+        self.assertEqual(self.status([test], [long])["status"], "invalid")
+
 
 if __name__ == "__main__":
     unittest.main()

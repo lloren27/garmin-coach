@@ -230,8 +230,9 @@ su historial, no de un valor fijo).
 - Las carreras secundarias son rodajes suaves de 40–50 min con ritmo, pulso o sensación (apartado 3).
 - En base y construcción, una a la semana lleva 6 rectas de 20 s.
 - No hay series de carrera; la calidad la pone la bici.
-- Nunca una carrera el día antes de una calidad de bici, del fondo largo ni de un objetivo A. En el afinado,
-  como mucho 2 carreras cortas.
+- Nunca una carrera el día antes del fondo largo ni de un objetivo A. El día antes de una calidad de bici, solo
+  una carrera corta (35 min) y sin rectas: con 2 calidades y un fondo por semana, prohibirla dejaría una sola
+  carrera. En el afinado, como mucho 2 carreras cortas.
 - El tiempo corriendo tampoco sube más de un 10 % por semana.
 
 ## 11. Validación del plan generado
@@ -260,7 +261,7 @@ su historial, no de un valor fijo).
 - Plantillas por distancia y fase.
 - Afinado por distancia; días sin calidad; descanso tras la carrera; objetivos B y C; dos maratones cercanos.
 - Dolor, vuelta tras parón, limitaciones, historial insuficiente, pocas semanas, casos no admitidos.
-- Carrera secundaria en plan de bici (sin series, sin carrera antes de la calidad de bici).
+- Carrera secundaria en plan de bici (sin series, sin carrera antes del fondo; corta antes de la calidad de bici).
 - Regresión: los planes de ciclismo no cambian.
 - Atletas sintéticos de distintos niveles (principiante con 3 días, intermedio con 4, avanzado con 6) para
   cada distancia: los ritmos y volúmenes cambian con sus datos y ningún valor queda fijo.

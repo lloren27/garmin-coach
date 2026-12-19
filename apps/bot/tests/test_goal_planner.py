@@ -103,10 +103,14 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(weekdays <= set(gp.DEFAULT_DAYS))
         self.assertEqual(plan["phases"][0]["name"], "Construcción")
 
-    def test_recovery_readiness_removes_quality_and_strength(self):
+    def test_recovery_readiness_removes_quality_and_reduces_strength(self):
         plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(hrv_recent=44), ftp=281)
         self.assertEqual(plan["mode"], "descarga")
-        self.assertFalse([s for s in plan["sessions"] if s["session_type"] in {"quality", "strength"}])
+        self.assertFalse([s for s in plan["sessions"] if s["session_type"] == "quality"])
+        # Stage 7 (spec 8): with fatigue strength stays, at half the sets and without jumps, with its cause.
+        for session in [s for s in plan["sessions"] if s["session_type"] == "strength"]:
+            self.assertEqual(session["strength"]["reduction"]["kind"], "half_nojump")
+            self.assertFalse([x for x in session["strength"]["exercises"] if x["role"] == "jump"])
 
     def test_race_week_has_openers_and_race(self):
         plan = gp.build_goal_plan(GOALS, today=date(2027, 2, 15), wellness_days={}, ftp=281)

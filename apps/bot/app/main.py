@@ -1013,9 +1013,23 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
             physiology=_sync_physiology(), threshold_pace=payload.get("threshold_pace") or None,
             run_limits=payload.get("run_limits") or None, pain_reported=payload.get("pain_reported") is True,
             calibration=payload.get("calibration") or None, calibration_test=payload.get("calibration_test") or None,
+            # Strength (Stage 7): this athlete's confirmed strength log and whether they kept training unlogged.
+            strength_log=_strength_log(owner_id),
+            strength_kept_training=payload.get("strength_kept_training")
+            if isinstance(payload.get("strength_kept_training"), bool) else None,
         )
     except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _strength_log(owner_id: str) -> list[dict]:
+    """Completed strength sessions of this owner from the shared /fuerza log (empty when unreadable)."""
+    try:
+        state = load_strength_state() or {}
+    except Exception:
+        logger.exception("Could not read the strength log for the goal planner")
+        return []
+    return [s for s in state.get("sessions") or [] if isinstance(s, dict) and str(s.get("owner_id")) == str(owner_id)]
 
 
 def _sync_physiology() -> dict:

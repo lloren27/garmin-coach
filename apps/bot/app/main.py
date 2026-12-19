@@ -963,7 +963,7 @@ async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(r
 
 
 HISTORY_FIELDS = ("duration_s", "avg_power", "normalized_power", "best_20min_power", "rolling_ftp",
-                  "elevation_gain_m", "training_load", "km", "avg_hr", "pace", "name", "is_race", "laps")
+                  "elevation_gain_m", "training_load", "km", "avg_hr", "pace", "name", "is_race", "race", "laps")
 
 
 def _recent_activities(owner_id: str, today: date, days: int = 90) -> list[dict] | None:

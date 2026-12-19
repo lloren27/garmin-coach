@@ -16,7 +16,7 @@ from garminconnect import Garmin
 
 from .activity_merge import merge_activities, merge_by_order
 from .intervals_icu_provider import IntervalsIcuProvider
-from . import training_load
+from . import run_laps, training_load
 from .provider_registry import activity_order, capabilities, load_order, wellness_order, wellness_policy
 from .running_analytics import enrich_running_load
 from .strava_activity_provider import StravaActivityProvider, StravaTokenStore
@@ -1023,6 +1023,10 @@ def _build_payload() -> dict[str, Any]:
         client.login(str(TOKENSTORE))
         garmin_activities = normalize_activities(get_activities(client))
         garmin_status['records_received'] = len(garmin_activities)
+        # Laps of recent runs, for the running calibration test (cached; off unless RUN_LAPS_ENABLED).
+        laps_status = run_laps.attach(client, garmin_activities, _today())
+        if laps_status.get("status") == "ok":
+            garmin_status['run_laps'] = laps_status
     except Exception:
         garmin_status = {'status':'api_error'}
         garmin_activities = []

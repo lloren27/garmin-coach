@@ -334,7 +334,7 @@ def race_results(activities: list[dict[str, Any]] | None, goals: list[dict[str, 
         if not (day and km and seconds) or km < 3:
             continue
         match = next((p for d, p in past if d == day and abs(km - p["distance_km"]) <= p["distance_km"] * 0.1), None)
-        if match or run.get("is_race") is True:
+        if match or run.get("is_race") is True or run.get("race") is True:
             out.append({"date": day, "km": km, "time_s": seconds,
                         "name": (match or {}).get("name") or run.get("name") or "una carrera"})
     return sorted(out, key=lambda r: r["date"], reverse=True)

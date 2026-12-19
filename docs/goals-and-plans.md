@@ -23,6 +23,15 @@
   - Intensidad por potencia, pulso o sensaciones (`intensity_mode`), automática por defecto.
   - Afinado del bloque doble: con 3 o más semanas entre las dos carreras A, la semana antes de la segunda es de afinado.
   - La sync del Mac guarda `best_20min_power` (Garmin `maxAvgPower_1200`) en cada actividad.
+- **Running (Stage 5, `app/planning/running.py`)**: reglas de `docs/superpowers/specs/2026-12-19-running-training-rules.md`.
+  - Nada fijo por persona: ritmos, tiempos y volúmenes salen de los datos de quien crea el plan.
+  - Ritmo umbral de trabajo: el indicado al crear el plan; si no, el del perfil (o el umbral de lactato de Garmin), salvo que difiera más de un 5 % de la evidencia (predicciones de Garmin o resultados de carreras propias). Un entreno nunca corrige el perfil: sin otra fuente es solo una estimación.
+  - Zonas por ritmo, pulso o sensaciones (`intensity_mode` `pace`, `hr`, `rpe`); ritmos de carrera desde la meta o la predicción (Riegel), con aviso si la meta es ambiciosa.
+  - Plantillas por distancia (5K, 10K, media, maratón, trail) y fase; fondo desde el más largo de 8 semanas, +10 min por semana, techo por distancia y como mucho el 30–35 % del tiempo semanal; el tiempo corriendo sube como mucho un 10 % sobre las últimas 4 semanas.
+  - Afinado y días sin calidad según la distancia; descanso de carrera después de la prueba.
+  - Prueba de calibración (30 min, 5 km o 30 min de conversación) cuando faltan datos, son viejos o no cuadran: `calibration` `first` o `provisional`. `GET /api/web/goals/calibration` calcula el resultado cuando se sincroniza la carrera; la web lo guarda en el perfil solo si el atleta confirma.
+  - Dolor (`pain_reported`, motivo de ajuste `pain`): las carreras pasan a bici o elíptica suave 7 días. Límites: `run_limits` (`max_run_days`, `max_long_min`).
+  - En un plan de bici, las carreras secundarias llevan ritmo, una con rectas, nunca el día antes del fondo o de una carrera.
 - **Ajustes**: `/api/web/goals/plan/adjust` propone (antes y después) y solo aplica con `confirm: true`. El plan anterior queda en el historial.
 
 ## Endpoints
@@ -30,6 +39,7 @@
 | --- | --- |
 | `GET/POST /api/web/events` | Buscar y crear eventos |
 | `GET/POST /api/web/goals`, `PATCH /api/web/goals/{id}` | Objetivos |
+| `GET /api/web/goals/calibration` | Estado y resultado de la prueba de calibración (no guarda nada) |
 | `POST /api/web/goals/plan/preview` | Propuesta de plan, sin guardar |
 | `POST /api/web/goals/plan` (`confirm: true`) | Guardar como plan activo |
 | `POST /api/web/goals/plan/adjust` | Proponer un ajuste o aplicarlo (`confirm: true`) |

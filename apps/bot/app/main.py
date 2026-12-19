@@ -120,6 +120,7 @@ from . import web_auth
 from . import activity_repository
 from . import events_catalog
 from . import goal_planner
+from .planning import running as running_rules
 from . import lab_tests as web_lab_tests
 from . import web_profile
 from .web_dashboard import MADRID, build_dashboard, week_bounds
@@ -962,7 +963,7 @@ async def web_update_goal(goal_id: str, payload: dict, account: dict = Depends(r
 
 
 HISTORY_FIELDS = ("duration_s", "avg_power", "normalized_power", "best_20min_power", "rolling_ftp",
-                  "elevation_gain_m", "training_load")
+                  "elevation_gain_m", "training_load", "km", "avg_hr", "pace", "name", "is_race", "race", "laps")
 
 
 def _recent_activities(owner_id: str, today: date, days: int = 90) -> list[dict] | None:
@@ -1008,9 +1009,24 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
             done_activities=_done_this_week(history, today),
             profile=profile if isinstance(profile, dict) else {}, history=history,
             intensity_mode=payload.get("intensity_mode") or None,
+            # Running (Stage 5): Garmin lactate threshold and race predictions from the latest sync.
+            physiology=_sync_physiology(), threshold_pace=payload.get("threshold_pace") or None,
+            run_limits=payload.get("run_limits") or None, pain_reported=payload.get("pain_reported") is True,
+            calibration=payload.get("calibration") or None, calibration_test=payload.get("calibration_test") or None,
         )
     except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _sync_physiology() -> dict:
+    try:
+        document = load_sync() or {}
+    except Exception:
+        logger.exception("Could not read the sync document for the goal planner")
+        return {}
+    payload = document.get("payload") if isinstance(document.get("payload"), dict) else {}
+    physiology = payload.get("physiology")
+    return physiology if isinstance(physiology, dict) else {}
 
 
 @app.post("/api/web/goals/plan/preview")
@@ -1035,17 +1051,55 @@ async def web_goal_plan_save(payload: dict, account: dict = Depends(require_web_
     return await asyncio.to_thread(build_and_save)
 
 
+def _calibration_status(owner_id: str) -> dict:
+    """The latest calibration test of the active plan and, once its run is synced, the result (nothing saved)."""
+    today = datetime.now(MADRID).date()
+    active = load_active_training_plan(owner_id) or {}
+    tests = sorted((s for s in active.get("sessions") or []
+                    if s.get("session_type") == "run_test" and str(s.get("date") or "") <= today.isoformat()),
+                   key=lambda s: str(s.get("date")))
+    upcoming = next((s for s in sorted(active.get("sessions") or [], key=lambda s: str(s.get("date")))
+                     if s.get("session_type") == "run_test" and str(s.get("date") or "") > today.isoformat()), None)
+    if not tests:
+        return {"status": "scheduled" if upcoming else "none",
+                **({"date": upcoming.get("date"), "title": upcoming.get("title")} if upcoming else {})}
+    test = tests[-1]
+    kind = "talk" if "conversación" in str(test.get("title")) else "5k" if "5 km" in str(test.get("title")) else "30min"
+    activities = _recent_activities(owner_id, today, days=14) or []
+    runs = [a for a in activities if a["date"] == str(test.get("date"))[:10]
+            and str(a.get("sport") or "").lower() in running_rules.RUN_SPORTS
+            and (goal_planner.number(a.get("duration_s")) or 0) >= 20 * 60]
+    if not runs:
+        return {"status": "waiting", "date": test.get("date"), "title": test.get("title"), "test": kind}
+    profile = load_profile() or {}
+    profile = profile.get("profile", profile) if isinstance(profile, dict) else {}
+    result = running_rules.calibration_result(
+        max(runs, key=lambda a: goal_planner.number(a.get("duration_s")) or 0), kind,
+        previous_pace=running_rules.parse_pace(profile.get("running_threshold_pace")),
+        previous_hr=goal_planner.number(profile.get("lactate_hr")))
+    return {"status": "ready" if result["valid"] else "invalid", "date": test.get("date"), "title": test.get("title"),
+            "test": kind, "result": result}
+
+
+@app.get("/api/web/goals/calibration")
+async def web_goal_calibration(account: dict = Depends(require_web_account)) -> dict:
+    """Calibration test state. Applying the result is a profile update the athlete confirms in the web."""
+    _goals_available()
+    return await asyncio.to_thread(_calibration_status, account["owner_id"])
+
+
 @app.post("/api/web/goals/plan/adjust")
 async def web_goal_plan_adjust(payload: dict, account: dict = Depends(require_web_account)) -> dict:
     """Propose an adjustment of the coming days; with confirm=true it is saved as the active plan."""
     _goals_available()
     reason = payload.get("reason") if isinstance(payload, dict) else None
     if reason not in goal_planner.ADJUST_REASONS:
-        raise HTTPException(status_code=422, detail="reason must be fatigue, missed_session, availability or poor_sleep")
+        raise HTTPException(status_code=422, detail="reason must be fatigue, missed_session, availability, poor_sleep or pain")
     owner_id = account["owner_id"]
 
     def propose() -> dict:
-        request = {**payload, "fatigue_reported": reason in {"fatigue", "poor_sleep"} or payload.get("fatigue_reported") is True}
+        request = {**payload, "fatigue_reported": reason in {"fatigue", "poor_sleep"} or payload.get("fatigue_reported") is True,
+                   "pain_reported": reason == "pain" or payload.get("pain_reported") is True}
         new_plan = _goal_plan_for(owner_id, request)
         today = datetime.now(MADRID).date()
         proposal = goal_planner.adjustment_proposal(load_active_training_plan(owner_id), new_plan, reason=reason, today=today)

@@ -35,7 +35,11 @@ const eventForm = reactive({
 })
 const confirmExport = ref(null)
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-const planForm = reactive({ days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 3, fatigue_reported: false, intensity_mode: '', ftp: '' })
+const planForm = reactive({
+  days: [1, 2, 3, 5, 6], weekly_hours: '', long_day: 6, strength_sessions: 1, secondary_sessions: 3,
+  fatigue_reported: false, intensity_mode: '', ftp: '',
+  threshold_pace: '', max_run_days: '', max_long_min: '', calibration: '', calibration_test: '',
+})
 const planPreview = ref(null)
 const planSaved = ref('')
 const confirmPlan = ref(false)
@@ -55,6 +59,8 @@ const secondaryLabel = computed(() => {
   const sports = main?.event?.sports || []
   return sports.some((sport) => ['running', 'trail'].includes(sport)) ? 'Sesiones de bici' : 'Sesiones de carrera a pie'
 })
+const isRunPlan = computed(() => secondaryLabel.value === 'Sesiones de bici')
+const intensityOptions = computed(() => (isRunPlan.value ? RUN_INTENSITY_MODES : INTENSITY_MODES))
 const hasActivePlan = ref(false)
 async function loadActivePlan() {
   try {
@@ -64,9 +70,57 @@ async function loadActivePlan() {
   } catch {
     hasActivePlan.value = false
   }
+  if (hasActivePlan.value) await loadCalibration()
+}
+// Calibration test (Stage 5): once its run is synced, the result is shown and applied to the
+// profile only after the athlete confirms.
+const calibration = ref(null)
+const confirmCalibration = ref(false)
+async function loadCalibration() {
+  try {
+    calibration.value = await api('/api/web/goals/calibration')
+  } catch {
+    calibration.value = null
+  }
+}
+async function applyCalibration() {
+  const result = calibration.value?.result || {}
+  const update = {}
+  if (result.threshold_pace) update.running_threshold_pace = result.threshold_pace
+  if (result.lactate_hr) update.lactate_hr = result.lactate_hr
+  if (!Object.keys(update).length) return
+  busy.value = true
+  error.value = ''
+  try {
+    await api('/api/web/profile', { method: 'PATCH', body: JSON.stringify(update) })
+    confirmCalibration.value = false
+    calibration.value = { ...calibration.value, applied: true }
+    notice.value = 'Perfil actualizado con tus zonas nuevas. Pulsa «Crear mi plan» para recalcular el plan con ellas.'
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+const CALIBRATION_TESTS = { '30min': '30 min a tope', '5k': '5 km a tope', talk: '30 min de conversación' }
+const CALIBRATION_REASONS = {
+  missing: 'No tengo datos de tus zonas de carrera.',
+  stale: 'Tus zonas tienen más de 6 meses.',
+  discrepancy: 'Tu perfil y tus relojes no coinciden.',
+  estimate: 'Tus zonas son una estimación a partir de tus entrenos.',
+  requested: 'Has pedido calibrar tus zonas.',
+}
+function chooseCalibration(mode) {
+  planForm.calibration = mode
 }
 const READINESS = { normal: 'Normal', controlled: 'Controlada', recovery: 'Descarga' }
 const INTENSITY_MODES = { power: 'Potencia', hr: 'Pulso', rpe: 'Sensaciones' }
+const RUN_INTENSITY_MODES = { pace: 'Ritmo', hr: 'Pulso', rpe: 'Sensaciones' }
+const PACE_SOURCES = {
+  request: 'indicado por ti', profile: 'perfil', garmin_lactate: 'umbral de lactato de Garmin',
+  garmin_prediction: 'predicción de Garmin', race_result: 'tu última carrera', fastest_run: 'estimado de tus entrenos',
+}
+const RUN_CATEGORIES = { '5k': '5K', '10k': '10K', half: 'Media maratón', marathon: 'Maratón', trail: 'Trail' }
 const FTP_SOURCES = { request: 'indicado por ti', profile: 'perfil', best_20min: 'mejor 20 min × 0,95', intervals_eftp: 'eFTP de intervals.icu' }
 function hoursLabel(minutes) {
   if (!minutes) return ''
@@ -87,6 +141,16 @@ const cyclingSummary = computed(() => {
   if (course.race_minutes) parts.push(`carrera ≈ ${hoursLabel(course.race_minutes)}`)
   return parts.join(' · ')
 })
+const runningSummary = computed(() => {
+  const info = planPreview.value?.goal_plan?.running
+  if (!info || !info.course) return ''
+  const parts = [`${RUN_CATEGORIES[info.course.category] || 'Carrera'}`, `intensidad por ${RUN_INTENSITY_MODES[info.intensity_mode].toLowerCase()}`]
+  if (info.threshold_pace) parts.push(`ritmo umbral ${info.threshold_pace}/km (${PACE_SOURCES[info.threshold_source] || info.threshold_source})`)
+  if (info.pace_zones?.easy) parts.push(`suave ${info.pace_zones.easy}/km`)
+  if (info.race_time) parts.push(`carrera ≈ ${info.race_time}${info.race_pace && info.course.category !== 'trail' ? ` a ${info.race_pace}/km` : ''}`)
+  return parts.join(' · ')
+})
+const calibrationOffer = computed(() => planPreview.value?.goal_plan?.running?.calibration || null)
 
 function planRequest() {
   const availability = {
@@ -96,8 +160,15 @@ function planRequest() {
   }
   if (planForm.weekly_hours) availability.weekly_hours = Number(planForm.weekly_hours)
   const request = { availability, fatigue_reported: planForm.fatigue_reported }
-  if (planForm.intensity_mode) request.intensity_mode = planForm.intensity_mode
-  if (planForm.ftp) request.ftp = Number(planForm.ftp)
+  if (planForm.intensity_mode && planForm.intensity_mode in intensityOptions.value) request.intensity_mode = planForm.intensity_mode
+  if (planForm.ftp && !isRunPlan.value) request.ftp = Number(planForm.ftp)
+  if (planForm.threshold_pace) request.threshold_pace = planForm.threshold_pace.trim()
+  const limits = {}
+  if (planForm.max_run_days) limits.max_run_days = Number(planForm.max_run_days)
+  if (planForm.max_long_min) limits.max_long_min = Number(planForm.max_long_min)
+  if (Object.keys(limits).length && isRunPlan.value) request.run_limits = limits
+  if (planForm.calibration) request.calibration = planForm.calibration
+  if (planForm.calibration_test) request.calibration_test = planForm.calibration_test
   return request
 }
 
@@ -132,7 +203,7 @@ async function savePlan() {
 
 const ADJUST_REASONS = {
   fatigue: 'Estoy cansado', poor_sleep: 'He dormido mal', missed_session: 'He perdido una sesión',
-  availability: 'Cambian mis días disponibles',
+  availability: 'Cambian mis días disponibles', pain: 'Tengo dolor al correr',
 }
 const adjustReason = ref('fatigue')
 const adjustment = ref(null)
@@ -576,13 +647,30 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
       <select id="plan-secondary" v-model.number="planForm.secondary_sessions">
         <option v-for="n in [0, 1, 2, 3, 4]" :key="n" :value="n">{{ n }}</option>
       </select>
-      <label for="plan-intensity">Intensidad (bici)</label>
+      <label for="plan-intensity">{{ isRunPlan ? 'Intensidad (carrera)' : 'Intensidad (bici)' }}</label>
       <select id="plan-intensity" v-model="planForm.intensity_mode">
         <option value="">Automático</option>
-        <option v-for="(label, key) in INTENSITY_MODES" :key="key" :value="key">{{ label }}</option>
+        <option v-for="(label, key) in intensityOptions" :key="key" :value="key">{{ label }}</option>
       </select>
-      <label for="plan-ftp">FTP para el plan</label>
-      <input id="plan-ftp" v-model="planForm.ftp" type="number" min="50" max="600" step="1" placeholder="Automático" />
+      <template v-if="!isRunPlan">
+        <label for="plan-ftp">FTP para el plan</label>
+        <input id="plan-ftp" v-model="planForm.ftp" type="number" min="50" max="600" step="1" placeholder="Automático" />
+      </template>
+      <template v-if="isRunPlan || Number(planForm.secondary_sessions) > 0">
+        <label for="plan-pace">Ritmo umbral (min/km)</label>
+        <input id="plan-pace" v-model="planForm.threshold_pace" type="text" inputmode="numeric" placeholder="Automático, p. ej. 4:50" />
+      </template>
+      <template v-if="isRunPlan">
+        <label for="plan-run-days">Días de carrera como máximo</label>
+        <select id="plan-run-days" v-model="planForm.max_run_days">
+          <option value="">Sin límite</option>
+          <option v-for="n in [1, 2, 3, 4, 5, 6, 7]" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <label for="plan-long-max">Fondo máximo (min)</label>
+        <input id="plan-long-max" v-model="planForm.max_long_min" type="number" min="30" max="240" step="5" placeholder="Automático" />
+        <label class="goal-check"><input id="plan-calibrate" :checked="planForm.calibration !== ''" type="checkbox"
+          @change="planForm.calibration = $event.target.checked ? 'provisional' : ''" /> Quiero calibrar mis zonas</label>
+      </template>
       <label class="goal-check"><input v-model="planForm.fatigue_reported" type="checkbox" /> Hoy estoy cansado</label>
       </div>
       </details>
@@ -594,6 +682,26 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
           ({{ planPreview.goal_plan.reasons.join(', ') }})</span>
         </p>
         <p v-if="cyclingSummary" class="goal-meta">{{ cyclingSummary }}</p>
+        <p v-if="runningSummary" class="goal-meta">{{ runningSummary }}</p>
+        <div v-if="calibrationOffer" class="goal-calibration" aria-label="Calibrar tus zonas">
+          <h3>Calibra tus zonas</h3>
+          <p>{{ CALIBRATION_REASONS[calibrationOffer.reason] || '' }} Te propongo una prueba para medirlas: {{ CALIBRATION_TESTS[calibrationOffer.test] }}.</p>
+          <label for="plan-calibration-test">Prueba</label>
+          <select id="plan-calibration-test" v-model="planForm.calibration_test">
+            <option value="">La recomendada</option>
+            <option v-for="(label, key) in CALIBRATION_TESTS" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <div class="goal-calibration-actions">
+            <button class="secondary-button" type="button" :aria-pressed="planForm.calibration === 'first'"
+              @click="chooseCalibration('first')">Hacer primero la prueba</button>
+            <button class="secondary-button" type="button" :aria-pressed="planForm.calibration !== 'first'"
+              @click="chooseCalibration('provisional')">Empezar ya con zonas provisionales</button>
+          </div>
+          <p class="goal-meta">{{ calibrationOffer.mode === 'first'
+            ? 'Esta semana solo está la prueba como sesión de calidad; el resto, suave.'
+            : 'El plan empieza ya y la prueba ocupa la primera sesión de calidad.' }}
+            Cuando se sincronice, te enseño el resultado y decides si actualizar tu perfil.</p>
+        </div>
         <p v-for="warning in planPreview.goal_plan.warnings || []" :key="warning" class="training-plan-message" role="alert">{{ warning }}</p>
         <p class="goal-meta">Si cambias los «Ajustes del plan», la propuesta se recalcula sola. Para guardarla, pulsa «Usar este plan» al final.</p>
         <ol class="goal-macro">
@@ -622,9 +730,34 @@ onMounted(() => Promise.all([loadGoals(), loadUpcoming(), loadActivePlan()]))
       <p v-if="planSaved" role="status">{{ planSaved }} <a href="/plan">Ver en Plan de entrenamiento</a></p>
     </section>
 
+    <section v-if="calibration && ['ready', 'invalid', 'waiting'].includes(calibration.status)" class="goal-form goal-plan"
+      aria-label="Resultado de la prueba de calibración">
+      <h2>Prueba de calibración</h2>
+      <p v-if="calibration.status === 'waiting'" class="goal-meta">Tenías «{{ calibration.title }}» el {{ dateLabel(calibration.date) }}. Cuando se sincronice la actividad, verás aquí tus zonas.</p>
+      <template v-else-if="calibration.status === 'invalid'">
+        <p v-for="warning in calibration.result?.warnings || []" :key="warning" class="training-plan-message" role="alert">{{ warning }}</p>
+      </template>
+      <template v-else>
+        <p v-if="calibration.result.threshold_pace">Ritmo umbral <strong>{{ calibration.result.threshold_pace }}/km</strong><span
+          v-if="calibration.result.previous_threshold_pace"> (antes {{ calibration.result.previous_threshold_pace }}/km)</span><span
+          v-if="calibration.result.lactate_hr"> · pulso de umbral <strong>{{ calibration.result.lactate_hr }} lpm</strong><span
+          v-if="calibration.result.previous_lactate_hr"> (antes {{ calibration.result.previous_lactate_hr }})</span></span>.</p>
+        <p v-if="calibration.result.easy_pace">Tu zona suave: {{ calibration.result.easy_pace }}/km<span v-if="calibration.result.easy_hr">, {{ calibration.result.easy_hr }} lpm</span>. {{ calibration.result.next }}</p>
+        <p v-for="warning in calibration.result.warnings || []" :key="warning" class="goal-meta">{{ warning }}</p>
+        <template v-if="calibration.result.threshold_pace && !calibration.applied">
+          <template v-if="confirmCalibration">
+            <p>¿Guardar estos valores en tu perfil? Después podrás recalcular el plan con ellos.</p>
+            <button class="primary-button" type="button" :disabled="busy" @click="applyCalibration">Sí, actualizar perfil</button>
+            <button class="text-button" type="button" @click="confirmCalibration = false">No</button>
+          </template>
+          <button v-else class="primary-button" type="button" @click="confirmCalibration = true">Actualizar mi perfil</button>
+        </template>
+      </template>
+    </section>
+
     <section v-if="goals.length && hasActivePlan" class="goal-form goal-plan" aria-label="Ajustar la semana">
       <h2>¿Cambia algo esta semana?</h2>
-      <p class="goal-meta">Si estás cansado, has dormido mal o pierdes una sesión, te propongo cómo cambiar los próximos días de tu plan. No se aplica hasta que lo confirmes.</p>
+      <p class="goal-meta">Si estás cansado, has dormido mal, tienes dolor o pierdes una sesión, te propongo cómo cambiar los próximos días de tu plan. No se aplica hasta que lo confirmes.</p>
       <label for="adjust-reason">Motivo</label>
       <select id="adjust-reason" v-model="adjustReason">
         <option v-for="(label, key) in ADJUST_REASONS" :key="key" :value="key">{{ label }}</option>

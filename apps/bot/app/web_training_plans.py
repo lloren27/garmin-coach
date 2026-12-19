@@ -89,7 +89,34 @@ def _project_session(value: object, ftp: float | None = None, ftp_source: str | 
         if ftp_source:
             workout["ftp_source"] = ftp_source
         projected["workout"] = workout
+    strength = _strength_view(value.get("strength"))
+    if strength is not None:
+        projected["strength"] = strength
+        projected["recommended"] = value.get("recommended") is True
     return projected
+
+
+STRENGTH_ITEM_KEYS = ("id", "name", "pattern", "role", "sets", "reps", "hold_s", "rir", "rest_s", "load", "per_hand",
+                      "load_text", "technique", "unilateral", "adaptation", "unit")
+
+
+def _strength_view(value: object) -> dict | None:
+    """The exercises of a Stage 7 strength session, with only plain values."""
+    if not isinstance(value, dict) or not isinstance(value.get("exercises"), list):
+        return None
+    exercises = []
+    for item in value["exercises"]:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("name"), str):
+            exercises.append({key: item[key] for key in STRENGTH_ITEM_KEYS
+                              if key in item and isinstance(item[key], (str, int, float, bool, list, type(None)))})
+    reduction = value.get("reduction") if isinstance(value.get("reduction"), dict) else None
+    return {
+        "focus": value.get("focus") if isinstance(value.get("focus"), str) else None,
+        "exercises": exercises,
+        "omitted": [x for x in value.get("omitted") or [] if isinstance(x, str)],
+        "reduction": reduction.get("cause") if reduction and isinstance(reduction.get("cause"), str) else None,
+        "minutes_available": value.get("minutes_available") if isinstance(value.get("minutes_available"), int) else None,
+    }
 
 
 def _intervals_state(session: dict) -> str | None:

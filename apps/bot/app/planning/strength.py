@@ -393,6 +393,8 @@ def effective_load(exercise: Exercise, profile: StrengthProfile) -> str:
     if needs and needs not in profile.equipment:
         if exercise.id == "hip_thrust" and "mancuernas" in profile.equipment:
             return "dumbbell"
+        if exercise.load == "band" and "maquinas" in profile.equipment:
+            return "machine"  # the same movement on a cable machine
         return "bodyweight"
     return exercise.load
 
@@ -955,16 +957,28 @@ def place(ctx: StrengthContext, count: int, *, train_days: list[date], quality_d
     after_long = long_day + timedelta(days=1) if long_day else None
     easy = [d for d in train_days if d not in quality and d != long_day and d not in no_leg and d != after_long]
     same_day = [d for d in train_days if d in quality and d not in no_leg] if ctx.profile.same_day_ok else []
-    chosen: list[date] = []
-    for day in easy + same_day:
-        if len(chosen) >= count:
-            break
-        if all(abs((day - other).days) >= 2 for other in chosen):
-            chosen.append(day)
-    out = [(d, False) for d in sorted(chosen)]
-    if len(out) < count and after_long in train_days and after_long not in events \
-            and all(abs((after_long - d).days) >= 2 for d in chosen):
-        out.append((after_long, True))
+
+    def greedy(reserved: list[date]) -> list[tuple[date, bool]]:
+        chosen: list[date] = []
+        for day in easy + same_day:
+            if len(chosen) >= count - len(reserved):
+                break
+            if all(abs((day - other).days) >= 2 for other in chosen + reserved):
+                chosen.append(day)
+        return [(d, False) for d in chosen] + [(d, True) for d in reserved]
+
+    out = greedy([])
+    core_ok = after_long in train_days and after_long not in events
+    if len(out) < count and core_ok:
+        # A short session without legs the day after the long one, if that fits more sessions (spec 6.4).
+        legs = [d for d, _ in out]
+        if all(abs((after_long - d).days) >= 2 for d in legs):
+            out.append((after_long, True))
+        else:
+            alternative = greedy([after_long])
+            if len(alternative) > len(out):
+                out = alternative
+    out = sorted(out)
     if len(out) < count:
         ctx.warnings.append(f"Solo cabe{'n' if len(out) != 1 else ''} {len(out)} sesión"
                             f"{'es' if len(out) != 1 else ''} de fuerza esta semana sin pisar tus sesiones clave "

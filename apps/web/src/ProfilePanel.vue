@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import StrengthProfileSection from './StrengthProfileSection.vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -167,6 +168,22 @@ async function saveSection(section) {
     setData(await api('/api/web/profile', { method: 'PATCH', json: update }))
     editing.value = null
     notice.value = 'Perfil guardado. El coach y el plan ya usan estos datos.'
+  } catch (cause) {
+    if (cause.status !== 401) error.value = cause.message
+  } finally {
+    busy.value = false
+  }
+}
+
+const strengthSection = ref(null)
+
+async function saveStrength(update) {
+  busy.value = true
+  error.value = ''
+  try {
+    setData(await api('/api/web/profile', { method: 'PATCH', json: update }))
+    strengthSection.value?.close()
+    notice.value = 'Perfil de fuerza guardado. El plan lo usará la próxima vez que lo generes.'
   } catch (cause) {
     if (cause.status !== 401) error.value = cause.message
   } finally {
@@ -357,6 +374,8 @@ onMounted(load)
         </dl>
         <p class="goal-meta">Si tu reloj estima un valor distinto, lo verás debajo. Solo cambia en tu perfil si pulsas «Usar».</p>
       </section>
+
+      <StrengthProfileSection ref="strengthSection" :profile="profile" :busy="busy" @save="saveStrength" />
 
       <section class="profile-section" aria-labelledby="profile-tests">
         <div class="panel-heading">

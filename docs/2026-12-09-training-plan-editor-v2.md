@@ -200,7 +200,13 @@ Limitaciones no bloqueantes para revisar durante Coach V4.1: la creación de pla
 
 **Stage 6 — 18/12/2026:** especificación aprobada ([reglas de ciclismo](superpowers/specs/2026-12-18-cycling-training-rules.md)). Las partes de Wattwise se descartan: Wattwise se retiró en el PR 23 y la carga se calcula en casa. El módulo es `apps/bot/app/planning/cycling.py`, con sus pruebas en `apps/bot/tests/test_cycling_rules.py`.
 
-### Stage 7: Hyrox
+### Stage 7: fuerza según el objetivo
+
+Cambio de orden del 19-12-2026: la fuerza orientada al objetivo (running o ciclismo), integrada en el perfil y el plan semanal, pasa a ser la Stage 7 ([reglas de fuerza](superpowers/specs/2026-12-19-strength-training-rules.md)). Hyrox pasa a la Stage 8.
+
+### Stage 8: Hyrox
+
+- Con un Hyrox como objetivo, todo el plan de la semana gira en torno a la prueba.
 
 - Especificación propia aprobada, comprobando el reglamento vigente.
 - Ocho tramos de 1 km, cada uno seguido de una estación: SkiErg, empuje de trineo, arrastre de trineo, burpees con salto, remo, farmer's carry, zancadas con saco y wall balls.

@@ -122,13 +122,26 @@ def handle_strength_command(
     sync: dict[str, Any] | None,
     state: dict[str, Any] | None,
     owner_id: str,
+    plan_session: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any], bool]:
+    """``plan_session`` is today's strength session of the active plan (Stage 7), if any."""
     state = normalize_strength_state(deepcopy(state))
     args = args.strip()
     normalized_args = _normalize(args)
 
     if not args:
         return format_strength_home(sync, state, owner_id), state, False
+    if normalized_args in {"hoy", "plan", "sesion de hoy"}:
+        return format_plan_session(plan_session), state, False
+    if normalized_args in {"iniciar", "iniciar plan", "iniciar hoy", "empezar"}:
+        if not plan_session:
+            return ("Hoy no tienes fuerza en el plan. Puedes hacer un circuito: /fuerza iniciar A o /fuerza iniciar B.",
+                    state, False)
+        return start_plan_session(state, owner_id, plan_session)
+    feedback = re.fullmatch(r"(agujetas|piernas)\s+(si|no)", normalized_args)
+    if feedback:
+        key = "soreness_limits" if feedback.group(1) == "agujetas" else "legs_heavy_key"
+        return set_feedback_last(state, owner_id, {key: feedback.group(2) == "si"})
     if normalized_args in {"help", "ayuda", "?"}:
         return format_strength_help(), state, False
     if normalized_args in {"actual", "estado", "resumen"}:
@@ -193,7 +206,12 @@ def format_strength_help() -> str:
         "/fuerza cancelar - descarta la sesion activa sin guardarla\n"
         "/fuerza historial - lista sesiones cerradas y sus identificadores\n"
         "/fuerza borrar <id> - borra una sesion concreta\n"
-        "/fuerza borrar ultima - borra la ultima sesion cerrada"
+        "/fuerza borrar ultima - borra la ultima sesion cerrada\n"
+        "/fuerza hoy - muestra la sesion de fuerza del plan de hoy\n"
+        "/fuerza iniciar - empieza la sesion del plan de hoy\n"
+        "/fuerza add prensa 100kg 3x6 rir 3/2/2 - RIR de cada serie; 'por mano' si es el peso de cada mancuerna\n"
+        "/fuerza agujetas si|no - si las agujetas te limitan el movimiento\n"
+        "/fuerza piernas si|no - si notaste las piernas cargadas en tu sesion clave"
     )
 
 
@@ -237,6 +255,56 @@ def start_strength_session(state: dict[str, Any], owner_id: str, circuit: str) -
     )
 
 
+def format_plan_session(plan_session: dict[str, Any] | None) -> str:
+    if not plan_session:
+        return "Hoy no tienes fuerza en el plan."
+    from .planning.strength import span
+
+    info = plan_session.get("strength") or {}
+    lines = [f"{plan_session.get('title') or 'Fuerza'} · {plan_session.get('duration_min')} min"]
+    for item in info.get("exercises") or []:
+        if item.get("role") == "jump":
+            lines.append(f"- {item['name']}: {item['sets']}x{item['reps'][0]} {item.get('unit') or ''}".rstrip())
+            continue
+        volume = f"{item['sets']}x{item['hold_s']} s" if item.get("hold_s") else \
+            f"{item['sets']}x{span(item['reps'], '-')}"
+        rir = f", RIR {span(item['rir'], '-')}" if item.get("rir") and not item.get("hold_s") else ""
+        load = f", {item['load_text']}" if item.get("load_text") and item["load_text"] != "peso corporal" else ""
+        lines.append(f"- {item['name']}: {volume}{rir}{load}")
+    for note in info.get("omitted") or []:
+        lines.append(note)
+    lines.append("Empieza con /fuerza iniciar y registra cada ejercicio, por ejemplo: "
+                 "/fuerza add prensa 100kg 3x6 rir 3/2/2")
+    return "\n".join(lines)
+
+
+def start_plan_session(state: dict[str, Any], owner_id: str, plan_session: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:
+    active_sessions = state.setdefault("active_sessions", {})
+    if active_sessions.get(owner_id):
+        return ("Ya hay una sesion de fuerza activa. Usa /fuerza actual, /fuerza fin o /fuerza cancelar.", state, False)
+    targets = {}
+    for item in (plan_session.get("strength") or {}).get("exercises") or []:
+        if item.get("reps") and item.get("rir"):
+            targets[item["id"]] = {"reps_low": item["reps"][0], "reps_high": item["reps"][1],
+                                   "rir_low": item["rir"][0], "rir_high": item["rir"][1], "sets": item.get("sets")}
+    active_sessions[owner_id] = {
+        "id": str(uuid.uuid4()), "owner_id": owner_id, "circuit": "plan", "status": "active",
+        "started_at": datetime.now(timezone.utc).isoformat(), "entries": [],
+        "plan_session_id": plan_session.get("id"), "plan_date": plan_session.get("date"), "targets": targets,
+    }
+    return (f"Sesion del plan iniciada: {plan_session.get('title') or 'Fuerza'}.\n"
+            "Registra cada ejercicio, por ejemplo: /fuerza add prensa 100kg 3x6 rir 3/2/2\n"
+            "Anade 'por mano' si el peso es de cada mancuerna, y 'domino' si dominas el ejercicio.", state, True)
+
+
+def set_feedback_last(state: dict[str, Any], owner_id: str, feedback: dict[str, bool]) -> tuple[str, dict[str, Any], bool]:
+    sessions = [item for item in state.get("sessions", []) if item.get("owner_id") == owner_id]
+    if not sessions:
+        return "No hay sesiones de fuerza cerradas.", state, False
+    sessions[-1].setdefault("feedback", {}).update(feedback)
+    return "Anotado. Lo uso para ajustar la fuerza de las proximas semanas.", state, True
+
+
 def add_strength_entry(state: dict[str, Any], owner_id: str, text: str) -> tuple[str, dict[str, Any], bool]:
     active = state.get("active_sessions", {}).get(owner_id)
     if not active:
@@ -255,6 +323,9 @@ def add_strength_entry(state: dict[str, Any], owner_id: str, text: str) -> tuple
             False,
         )
 
+    target = (active.get("targets") or {}).get(entry.get("variant_id"))
+    if target:
+        entry["target"] = target
     active.setdefault("entries", []).append(entry)
     active["updated_at"] = datetime.now(timezone.utc).isoformat()
     return f"Guardado: {_entry_line(entry)}\nSiguiente: registra otro ejercicio o usa /fuerza fin.", state, True
@@ -274,7 +345,7 @@ def finish_strength_session(state: dict[str, Any], owner_id: str) -> tuple[str, 
     active["summary"] = summary
     sessions = state.setdefault("sessions", [])
     sessions.append(active)
-    state["sessions"] = sessions[-50:]
+    state["sessions"] = sessions[-200:]
     return format_completed_session(active), state, True
 
 
@@ -331,17 +402,31 @@ def parse_strength_entry(text: str, circuit: str) -> dict[str, Any] | None:
         return None
 
     normalized = _normalize(cleaned)
-    exercise = _match_exercise(normalized, circuit)
+    # Stage 7: RIR per set ("rir 3/2/1"), weight per hand ("por mano", "pm") and how the set felt.
+    rir_sets = None
+    per_set = re.search(r"\brir\s*(\d(?:\s*/\s*\d)+)\b", normalized)
+    if per_set:
+        rir_sets = [int(v) for v in re.split(r"\s*/\s*", per_set.group(1))]
+        normalized = (normalized[:per_set.start()] + " " + normalized[per_set.end():]).strip()
+    per_hand = True if re.search(r"\b(?:por mano|pm|cada mano)\b", normalized) else None
+    mastered = bool(re.search(r"\b(?:domino|la domino|lo domino)\b", normalized))
+    tolerated = False if re.search(r"\b(?:molesta|molestia|duele|dolor)\b", normalized) else None
+    exercise = None if circuit == "plan" else _match_exercise(normalized, circuit)
+    variant = _library_match(normalized)
+    if exercise is None and variant is not None:
+        exercise = {"id": variant.id, "name": variant.name, "group": variant.group}
     exercise_name = exercise["name"] if exercise else _infer_exercise_name(cleaned)
     if not exercise_name:
         return None
 
     weight = _extract_weight_kg(normalized)
     reps = _extract_reps(normalized)
-    rir = _extract_metric(normalized, "rir")
+    rir = rir_sets[-1] if rir_sets else _extract_metric(normalized, "rir")
     rpe = _extract_metric(normalized, "rpe")
     if not reps and weight is None and rir is None and rpe is None:
         return None
+    if rir_sets and reps and len(rir_sets) != len(reps):
+        rir_sets = None  # RIR per set must match the sets; otherwise only the last set's RIR is kept
 
     reps = reps or []
     weight_for_volume = weight or 0
@@ -356,6 +441,13 @@ def parse_strength_entry(text: str, circuit: str) -> dict[str, Any] | None:
         "rir": rir,
         "rpe": rpe,
         "volume_kg": volume,
+        "variant_id": exercise.get("id") if exercise else None,
+        "rir_sets": rir_sets,
+        "rir_scope": "per_set" if rir_sets else ("last" if rir is not None and (len(reps) <= 1 or len(set(reps)) == 1) else None),
+        "per_hand": per_hand,
+        "mastered": mastered,
+        "tolerated": tolerated,
+        "confirmed": True,
         "raw": text.strip()[:240],
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -688,6 +780,11 @@ def _short_session_id(session: dict[str, Any]) -> str:
     return session_id[:8] if session_id else "sin-id"
 
 
+def _library_match(normalized_text: str):
+    from .planning.strength import match_exercise
+    return match_exercise(normalized_text)
+
+
 def _match_exercise(normalized_text: str, circuit: str) -> CircuitExercise | None:
     candidates = CIRCUITS.get(circuit, []) + [item for key, items in CIRCUITS.items() if key != circuit for item in items]
     best: CircuitExercise | None = None
@@ -764,3 +861,102 @@ def _weekly_strength_mode(summary: dict[str, Any], wellness: dict[str, Any]) -> 
     if isinstance(body_battery, dict) and body_battery.get("drained", 0) and body_battery.get("drained", 0) >= 80:
         return "maintenance"
     return "normal"
+
+
+# ---------------------------------------------------------------- web log (Stage 7)
+
+class StrengthInputError(ValueError):
+    pass
+
+
+def record_web_session(state: dict[str, Any] | None, owner_id: str, payload: dict[str, Any],
+                       plan_session: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Add a confirmed strength session from the web to the shared log. Only what the person confirms is saved."""
+    from .planning.strength import LIBRARY
+
+    state = normalize_strength_state(deepcopy(state))
+    if not isinstance(payload, dict):
+        raise StrengthInputError("Invalid strength session")
+    day = str(payload.get("date") or (plan_session or {}).get("date") or "")[:10]
+    try:
+        date.fromisoformat(day)
+    except ValueError as exc:
+        raise StrengthInputError("date must be YYYY-MM-DD") from exc
+    plan_id = (plan_session or {}).get("id")
+    if plan_id and any(s.get("owner_id") == owner_id and s.get("plan_session_id") == plan_id
+                       for s in state.get("sessions", [])):
+        raise StrengthInputError("This plan session is already logged")
+    targets = {item["id"]: item for item in ((plan_session or {}).get("strength") or {}).get("exercises") or []}
+    entries = []
+    for raw in payload.get("entries") or []:
+        if not isinstance(raw, dict):
+            raise StrengthInputError("Invalid entry")
+        variant = LIBRARY.get(str(raw.get("variant_id") or ""))
+        name = variant.name if variant else str(raw.get("name") or "").strip()[:60]
+        if not name:
+            raise StrengthInputError("Each entry needs an exercise")
+        reps = raw.get("reps") or []
+        if not isinstance(reps, list) or len(reps) > 10 or any(
+                isinstance(r, bool) or not isinstance(r, int) or not 0 < r <= 100 for r in reps):
+            raise StrengthInputError("reps must be a list of 1 to 10 whole numbers")
+        weight = raw.get("weight_kg")
+        if weight is not None and (isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0 <= weight <= 500):
+            raise StrengthInputError("weight_kg must be 0 to 500")
+        rir_sets = raw.get("rir_sets")
+        if rir_sets is not None and (not isinstance(rir_sets, list) or len(rir_sets) != len(reps) or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 10 for v in rir_sets)):
+            raise StrengthInputError("rir_sets must give one RIR per set")
+        rir = raw.get("rir")
+        if rir is not None and (isinstance(rir, bool) or not isinstance(rir, (int, float)) or not 0 <= rir <= 10):
+            raise StrengthInputError("rir must be 0 to 10")
+        if not reps and weight is None:
+            continue
+        target = targets.get(variant.id) if variant else None
+        entries.append({
+            "exercise_id": variant.id if variant else None, "variant_id": variant.id if variant else None,
+            "exercise_name": name, "group": variant.group if variant else "personalizado",
+            "weight_kg": weight, "reps": reps, "sets": len(reps) or None,
+            "rir": rir_sets[-1] if rir_sets else rir, "rir_sets": rir_sets,
+            "rir_scope": "per_set" if rir_sets else ("last" if rir is not None else None), "rpe": None,
+            "per_hand": raw.get("per_hand") if isinstance(raw.get("per_hand"), bool) else None,
+            "machine": str(raw.get("machine") or "").strip()[:40] or None,
+            "mastered": raw.get("mastered") is True,
+            "tolerated": raw.get("tolerated") if isinstance(raw.get("tolerated"), bool) else None,
+            "target": ({"reps_low": target["reps"][0], "reps_high": target["reps"][1], "rir_low": target["rir"][0],
+                        "rir_high": target["rir"][1], "sets": target.get("sets")}
+                       if target and target.get("reps") and target.get("rir") else None),
+            "volume_kg": round((weight or 0) * sum(reps), 1), "confirmed": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+    if not entries:
+        raise StrengthInputError("Log at least one exercise with reps or weight")
+    now = datetime.now(timezone.utc).isoformat()
+    session = {"id": str(uuid.uuid4()), "owner_id": owner_id, "circuit": "plan" if plan_session else "web",
+               "status": "completed", "started_at": now, "completed_at": now, "plan_date": day,
+               "plan_session_id": plan_id, "source": "web", "entries": entries}
+    feedback = payload.get("feedback")
+    if isinstance(feedback, dict):
+        session["feedback"] = {k: feedback[k] is True for k in ("soreness_limits", "legs_heavy_key") if k in feedback}
+    session["summary"] = summarize_strength_session(session)
+    state.setdefault("sessions", []).append(session)
+    state["sessions"] = state["sessions"][-200:]
+    return state, session
+
+
+def set_session_feedback(state: dict[str, Any] | None, owner_id: str, session_id: str,
+                         feedback: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two short questions of spec 8, on one of this person's sessions."""
+    state = normalize_strength_state(deepcopy(state))
+    if not isinstance(feedback, dict) or not set(feedback) <= {"soreness_limits", "legs_heavy_key"} or not feedback:
+        raise StrengthInputError("feedback must have soreness_limits and/or legs_heavy_key")
+    for session in state.get("sessions", []):
+        if session.get("owner_id") == owner_id and session.get("id") == session_id:
+            session.setdefault("feedback", {}).update({k: v is True for k, v in feedback.items()})
+            return state, session
+    raise StrengthInputError("Session not found")
+
+
+def owner_sessions(state: dict[str, Any] | None, owner_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    state = normalize_strength_state(state)
+    sessions = [s for s in state.get("sessions", []) if s.get("owner_id") == owner_id]
+    return sessions[-limit:][::-1]

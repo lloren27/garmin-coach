@@ -18,7 +18,7 @@ class ProfileInputError(ValueError):
 @dataclass(frozen=True)
 class Field:
     key: str
-    kind: str  # "int", "float", "pace", "text", "choice"
+    kind: str  # "int", "float", "pace", "text", "choice", "bool", "multi", "numbers", "limitations"
     minimum: float | None = None
     maximum: float | None = None
     max_length: int = 0
@@ -43,7 +43,21 @@ FIELDS: dict[str, Field] = {field.key: field for field in (
     Field("vo2max", "float", 25, 90),
     Field("running_threshold_pace", "pace"),
     Field("notes", "text", max_length=500),
+    # Strength profile (Stage 7, docs/superpowers/specs/2026-12-19-strength-training-rules.md §1).
+    Field("strength_load_experience", "choice", choices=("ninguna", "algo", "habitual")),
+    Field("strength_jump_experience", "choice", choices=("ninguna", "suaves", "habitual")),
+    Field("strength_equipment", "multi", choices=("peso_corporal", "bandas", "mancuernas", "barra", "maquinas", "cajon")),
+    Field("strength_dumbbells_kg", "numbers", 0.5, 100),
+    Field("strength_session_minutes", "choice_int", choices=("20", "30", "45")),
+    Field("strength_limitations", "limitations"),
+    Field("strength_same_day_ok", "bool"),
+    Field("strength_bike_handling", "bool"),
 )}
+
+LIMITATION_TYPES = ("resuelto", "sintomas", "restriccion")
+LIMITATION_ZONES = ("rodilla", "tobillo", "cadera", "lumbar", "hombro", "otra")
+LIMITATION_MOVEMENTS = ("sentadilla_profunda", "zancada", "saltos", "peso_muerto", "carga_espalda", "gemelo_de_pie",
+                        "por_encima_cabeza", "excentrico")
 
 PACE = re.compile(r"^([2-9]|1[0-2]):([0-5][0-9])$")
 
@@ -51,6 +65,40 @@ PACE = re.compile(r"^([2-9]|1[0-2]):([0-5][0-9])$")
 def _clean(field: Field, value: Any) -> Any:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
+    if field.kind == "bool":
+        if not isinstance(value, bool):
+            raise ProfileInputError(f"{field.key} must be true or false")
+        return value
+    if field.kind == "choice_int":
+        if isinstance(value, bool) or str(value) not in field.choices:
+            raise ProfileInputError(f"{field.key} must be one of {', '.join(field.choices)}")
+        return int(value)
+    if field.kind == "multi":
+        if not isinstance(value, list) or any(item not in field.choices for item in value):
+            raise ProfileInputError(f"{field.key} must list some of {', '.join(field.choices)}")
+        return sorted(set(value), key=field.choices.index) or None
+    if field.kind == "numbers":
+        if not isinstance(value, list) or len(value) > 30 or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) or not field.minimum <= v <= field.maximum
+                for v in value):
+            raise ProfileInputError(f"{field.key} must list weights between {field.minimum:g} and {field.maximum:g}")
+        return sorted({round(float(v), 1) for v in value}) or None
+    if field.kind == "limitations":
+        if not isinstance(value, list) or len(value) > 10:
+            raise ProfileInputError(f"{field.key} must be a list of up to 10 items")
+        out = []
+        for item in value:
+            if not isinstance(item, dict) or item.get("type") not in LIMITATION_TYPES:
+                raise ProfileInputError("Each limitation needs a type: resuelto, sintomas or restriccion")
+            zone, movement = item.get("zone") or None, item.get("movement") or None
+            if zone is not None and zone not in LIMITATION_ZONES or movement is not None and movement not in LIMITATION_MOVEMENTS:
+                raise ProfileInputError("Unknown limitation zone or movement")
+            if zone is None and movement is None:
+                raise ProfileInputError("Each limitation needs a zone or a movement")
+            note = str(item.get("note") or "").strip()[:200]
+            out.append({"type": item["type"], **({"zone": zone} if zone else {}),
+                        **({"movement": movement} if movement else {}), **({"note": note} if note else {})})
+        return out or None
     if field.kind in {"int", "float"}:
         if isinstance(value, bool):
             raise ProfileInputError(f"{field.key} must be a number")

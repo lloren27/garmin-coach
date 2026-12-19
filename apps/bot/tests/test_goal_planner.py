@@ -63,6 +63,17 @@ class MacroTests(unittest.TestCase):
         self.assertLess(with_b["2027-01-18"]["target_load"], without["2027-01-18"]["target_load"])
         self.assertEqual(with_b["2027-01-18"]["events"][0]["priority"], "B")
 
+    def test_c_goal_after_last_a_goal_is_not_one_long_race_week(self):
+        goals = GOALS + [{"id": "g4", "priority": "C", "status": "active",
+                          "event": {"name": "Gravel de primavera", "start_date": "2027-04-24", "sports": ["gravel"]}}]
+        after = [w for w in gp.macro_plan(goals, TODAY, 443) if w["week_start"] > "2027-03-14"]
+        phases = [w["phase"] for w in after]
+        self.assertEqual(phases[0], "recovery")
+        self.assertEqual(phases[-1], "race")
+        self.assertEqual(phases.count("race"), 1)
+        self.assertEqual(after[-1]["goal"], "Gravel de primavera")
+        self.assertNotIn("taper", phases)  # a C goal gets no taper
+
     def test_no_future_goals(self):
         with self.assertRaises(gp.PlanInputError):
             gp.macro_plan([{"priority": "A", "event": {"name": "x", "start_date": "2026-01-01"}}], TODAY, 300)
@@ -103,10 +114,14 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(weekdays <= set(gp.DEFAULT_DAYS))
         self.assertEqual(plan["phases"][0]["name"], "Construcción")
 
-    def test_recovery_readiness_removes_quality_and_strength(self):
+    def test_recovery_readiness_removes_quality_and_reduces_strength(self):
         plan = gp.build_goal_plan(GOALS, today=TODAY, wellness_days=wellness(hrv_recent=44), ftp=281)
         self.assertEqual(plan["mode"], "descarga")
-        self.assertFalse([s for s in plan["sessions"] if s["session_type"] in {"quality", "strength"}])
+        self.assertFalse([s for s in plan["sessions"] if s["session_type"] == "quality"])
+        # Stage 7 (spec 8): with fatigue strength stays, at half the sets and without jumps, with its cause.
+        for session in [s for s in plan["sessions"] if s["session_type"] == "strength"]:
+            self.assertEqual(session["strength"]["reduction"]["kind"], "half_nojump")
+            self.assertFalse([x for x in session["strength"]["exercises"] if x["role"] == "jump"])
 
     def test_race_week_has_openers_and_race(self):
         plan = gp.build_goal_plan(GOALS, today=date(2027, 2, 15), wellness_days={}, ftp=281)

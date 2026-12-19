@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import WorkoutProfile from './WorkoutProfile.vue'
+import StrengthSession from './StrengthSession.vue'
 
 const props = defineProps({ account: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['unauthorized'])
@@ -25,6 +26,7 @@ const suggestions = ref({})
 const suggestionsOpen = ref({})
 const busy = ref(false)
 const resultChoices = ref({})
+const strengthLog = ref({})
 let controller
 
 const planStates = {
@@ -88,6 +90,7 @@ async function loadPlan() {
     suggestions.value = {}
     suggestionsOpen.value = {}
     if (capability.value) await loadHistory(request.signal)
+    loadStrengthLog()
   } catch (cause) {
     if (!request.signal.aborted) error.value = cause instanceof TypeError
       ? 'No se pudo conectar con el servidor. Comprueba tu conexión.'
@@ -119,6 +122,25 @@ async function api(url, options = {}) {
     throw Object.assign(new Error(messageFor(response.status)), { status: response.status, detail: details.detail })
   }
   return response.json()
+}
+
+async function loadStrengthLog() {
+  // Stage 7: which strength sessions of the plan are already logged (only when the plan has any).
+  if (!(result.value?.plan?.sessions || []).some((session) => session.strength)) return
+  try {
+    const data = await api('/api/web/strength/sessions')
+    const map = {}
+    for (const item of data.sessions || []) if (item.plan_session_id) map[item.plan_session_id] = item
+    strengthLog.value = map
+  } catch {
+    strengthLog.value = {}
+  }
+}
+
+async function strengthLogged(session, logged) {
+  strengthLog.value = { ...strengthLog.value, [session.id]: logged }
+  notice.value = 'Sesión de fuerza registrada.'
+  if (writeCapability.value && session.status === 'planned') await mutate(session, 'PATCH', '/result', { status: 'manually_completed' })
 }
 
 async function loadHistory(signal) {
@@ -406,7 +428,10 @@ onBeforeUnmount(() => controller?.abort())
             </div>
             <h3 class="training-session-title">{{ sessionTitle(session) }}</h3>
             <p v-if="componentCapability && session.components?.length > 1 && session.title" class="training-original-title">Título original: {{ session.title }}</p>
-            <p v-if="session.description" class="training-session-description">{{ session.description }}</p>
+            <p v-if="session.description && !session.strength" class="training-session-description">{{ session.description }}</p>
+            <StrengthSession v-if="session.strength" :session="session" :account="account" :logged="strengthLog[session.id] || null"
+              :can-log="selectedPlan === activePlanId && ['planned', 'manually_completed', 'partially_completed'].includes(session.status)"
+              @logged="strengthLogged(session, $event)" @unauthorized="emit('unauthorized')" />
             <div class="training-session-targets">
               <span v-if="session.duration_min != null || session.duration_max != null"><AppIcon name="clock" :size="15" />Previsto: {{ session.duration_min != null ? session.duration_min : '—' }}<template v-if="session.duration_max != null && session.duration_max !== session.duration_min">–{{ session.duration_max }}</template> min</span>
               <span v-if="session.distance_km != null"><AppIcon name="route" :size="15" />Previsto: {{ session.distance_km }} km</span>

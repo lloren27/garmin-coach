@@ -220,7 +220,7 @@ Igual que en ciclismo (`intensity_mode`: `pace`, `hr` o `rpe`):
 - **Maratón**: si en las últimas 8 semanas no hay una carrera de 1 h 15 o más y quedan menos de 12 semanas,
   el plan avisa y propone meta «terminar».
 - **No admitido** (aviso, sin plan): ultras de asfalto (> 45 km), trail de más de 50 km o de más de
-  3.000 m positivos, carreras por etapas, pista y obstáculos (Hyrox será la Stage 7).
+  3.000 m positivos, carreras por etapas, pista y obstáculos (Hyrox será la Stage 8).
 
 ## 10. Carrera como deporte secundario en un plan de ciclismo
 

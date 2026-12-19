@@ -1,0 +1,83 @@
+# Permanent local development environment for trAIner (garmin-coach).
+# Backend + built web (one container, http://localhost:8000) and PostgreSQL 18 (same major as production).
+# Nothing here talks to production: no Telegram token, no sync secret, no Ollama, no intervals.icu key.
+# Usage: scripts/local/dev.sh up | account | migrate | logs | down | reset   (see docs/entorno-local-docker.md)
+name: trainer-local
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: trainer
+      POSTGRES_USER: trainer
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:-trainer-local}
+    volumes:
+      - trainer_local_pg:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:55433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trainer -d trainer"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  schema:
+    # Base tables that the SQL migrations assume (created in code by store.ensure_schema, as in production).
+    image: trainer-local/backend:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://trainer:${LOCAL_DB_PASSWORD:-trainer-local}@postgres:5432/trainer
+    command: ["python", "-c", "import psycopg; from app import store; c = psycopg.connect(store.DATABASE_URL); store.ensure_schema(c); c.commit(); print('Base schema ready')"]
+    restart: "no"
+
+  migrate:
+    image: postgres:18
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGUSER: trainer
+      PGDATABASE: trainer
+      PGPASSWORD: ${LOCAL_DB_PASSWORD:-trainer-local}
+    volumes:
+      - ./apps/bot/migrations:/migrations:ro
+      - ./scripts/local/migrate.sh:/migrate.sh:ro
+    entrypoint: ["sh", "/migrate.sh"]
+    restart: "no"
+
+  backend:
+    image: trainer-local/backend:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://trainer:${LOCAL_DB_PASSWORD:-trainer-local}@postgres:5432/trainer
+      WEB_ENABLED: "true"
+      WEB_PUBLIC_ORIGIN: http://localhost:8000
+      WEB_SYNC_OWNER_ID: ${LOCAL_OWNER_ID:-local-dev}
+      WEB_TRUSTED_PROXY_IPS: ""
+      WEB_WELLNESS_ENABLED: "true"
+      GOALS_ENABLED: "true"
+      TRAINING_PLAN_COMPONENTS_ENABLED: "true"
+      TRAINING_PLAN_ACTIVITY_LINKS_ENABLED: "true"
+      TRAINING_PLAN_ACTIVITY_WRITES_ENABLED: "true"
+      COACH_ALIAS_ROUTING_ENABLED: "false"
+      OLLAMA_URL: http://127.0.0.1:9
+      TELEGRAM_BOT_TOKEN: ""
+      SYNC_SECRET: ""
+      PUBLIC_BASE_URL: ""
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+volumes:
+  trainer_local_pg:

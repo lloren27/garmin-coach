@@ -12,6 +12,7 @@ from statistics import mean
 from typing import Any
 
 from .planning import cycling, running
+from .planning import strength as strength_rules
 
 PHASE_LABELS = {
     "base": "Base", "build": "Construcción", "specific": "Específico", "taper": "Afinado",
@@ -229,17 +230,24 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
     previous_race_week: date | None = None
     long_weeks = 0
     while week <= last_week and len(weeks) < max_weeks:
-        index = next((i for i, g in enumerate(a_goals) if _week_start(g["date"]) >= week), len(a_goals) - 1)
-        target = a_goals[index]
-        following = a_goals[index + 1] if index + 1 < len(a_goals) else None
+        index = next((i for i, g in enumerate(a_goals) if _week_start(g["date"]) >= week), None)
+        if index is not None:
+            target = a_goals[index]
+            following = a_goals[index + 1] if index + 1 < len(a_goals) else None
+        else:
+            # After the last A goal, the remaining B/C goals set the phases (not an endless race week).
+            target = next(g for g in goals if _week_start(g["date"]) >= week)
+            following = None
         short_taper = bool(following and (_week_start(following["date"]) - _week_start(target["date"])).days
                            <= CLOSE_RACES_WEEKS * 7)
         block_start = previous_race_week or first_week
         horizon = max(1, (_week_start(target["date"]) - block_start).days // 7)
         weeks_out = (_week_start(target["date"]) - week).days // 7
         in_double = previous_race_week is not None and horizon <= CLOSE_RACES_WEEKS
-        phase = phase_for(weeks_out, horizon, short_taper=short_taper,
-                          taper_weeks=running.taper_weeks(rctx, horizon) if rctx is not None else None)
+        # A C goal is trained through: no taper weeks before it (Carlos, 2026-12-19).
+        c_target = target["priority"] == "C"
+        phase = phase_for(weeks_out, horizon, short_taper=short_taper or c_target,
+                          taper_weeks=0 if c_target else running.taper_weeks(rctx, horizon) if rctx is not None else None)
         in_week = [g for g in goals if _week_start(g["date"]) == week]
         minor = [g for g in in_week if g is not target and g["priority"] in {"B", "C"}]
         if in_double and phase != "race":
@@ -275,6 +283,8 @@ def macro_plan(goals: list[dict[str, Any]], today: date, start_load: float, max_
             race_load = (courses.get(target["id"]) or {}).get("race_load") or RACE_LOAD.get(sport, 220)
             race_share = running.RACE_WEEK[rctx.category] if rctx is not None else 0.45
             weekly = max(peak * race_share, race_load + 80)
+            if c_target:
+                weekly = max(weekly, peak * 0.9)  # no taper for a C goal: almost a normal week around the race
             previous_race_week = week
         if ctx is not None:
             long_cap = min(ctx.long_start_min + cycling.LONG_STEP_MIN * long_weeks, ctx.long_ceiling_min)
@@ -343,7 +353,9 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
                   ftp: float | None, level: str, goals: list[dict[str, Any]], *,
                   trained_today: bool = False, load_already_done: float = 0.0,
                   ctx: "cycling.CyclingContext | None" = None,
-                  run_ctx: "running.RunningContext | None" = None) -> list[dict[str, Any]]:
+                  run_ctx: "running.RunningContext | None" = None,
+                  sctx: "strength_rules.StrengthContext | None" = None,
+                  goal_days: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Sessions for 7 days from ``start``, sized to the week's load target.
 
     ``trained_today`` leaves today free; ``load_already_done`` (this week's completed load) is
@@ -388,10 +400,17 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
 
     strength_minutes = 40
     strength_days: list[date] = []
-    if availability.strength_sessions and phase in {"base", "build", "recovery"} and level != "recovery":
+    strength_sessions: list[dict[str, Any]] = []
+    if sctx is not None:
+        # Stage 7: strength by goal (planning.strength), placed around the quality days and the long ride.
+        strength_sessions = strength_rules.plan_week(
+            sctx, phase=phase, level=level, level_reasons=sctx.level_reasons,
+            setting=availability.strength_sessions, weeks_to_goal=week.get("weeks_to_goal"), train_days=train_days,
+            quality_days=quality_days, long_day=long_day, events=events, goals=goal_days or [], week_sessions=[])
+    elif availability.strength_sessions and phase in {"base", "build", "recovery"} and level != "recovery":
         free = [d for d in train_days if d not in quality_days and d != long_day and d not in events]
         strength_days = free[:availability.strength_sessions]
-    budget_min = hours * 60 - strength_minutes * len(strength_days)
+    budget_min = hours * 60 - strength_minutes * len(strength_days) - sum(s["duration_min"] for s in strength_sessions)
     long_cap = min(LONG_CAP_MIN[kind].get(phase, 120 if kind == "bike" else 90), week.get("long_cap_min") or 10_000)
     if ctx is not None:
         long_cap = week.get("long_cap_min") or ctx.long_ceiling_min
@@ -527,6 +546,7 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
         sessions.append(_session(day, "strength", "strength", "Fuerza",
                                  "Fuerza general: sentadilla, peso muerto rumano, zancadas y core. 3 series.",
                                  strength_minutes, "moderate", 0.5, optional=True))
+    sessions.extend(strength_sessions)
     if ctx is not None:
         for session in sessions:
             if session["sport"] == "cycling":
@@ -540,7 +560,9 @@ def week_sessions(week: dict[str, Any], start: date, sport: str, availability: A
 
 def run_week_sessions(week: dict[str, Any], start: date, availability: Availability, level: str,
                       rctx: "running.RunningContext", *, trained_today: bool = False,
-                      load_already_done: float = 0.0) -> list[dict[str, Any]]:
+                      load_already_done: float = 0.0,
+                      sctx: "strength_rules.StrengthContext | None" = None,
+                      goal_days: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Running sessions for 7 days from ``start`` (Stage 5, docs/superpowers/specs/2026-12-19-running-training-rules.md).
 
     Templates per distance and phase, targets in pace, heart rate or feel, long run growing up to the
@@ -595,12 +617,20 @@ def run_week_sessions(week: dict[str, Any], start: date, availability: Availabil
 
     strength_minutes = 40
     strength_days: list[date] = []
-    if availability.strength_sessions and phase in {"base", "build", "recovery"} and level != "recovery":
+    strength_sessions: list[dict[str, Any]] = []
+    if sctx is not None:
+        # Stage 7: strength by goal (planning.strength); the week's hills tell it whether to skip jumps.
+        planned = [{"sport": "running", "title": t.title, "description": t.description} for t in templates]
+        strength_sessions = strength_rules.plan_week(
+            sctx, phase=phase, level=level, level_reasons=sctx.level_reasons,
+            setting=availability.strength_sessions, weeks_to_goal=week.get("weeks_to_goal"), train_days=train_days,
+            quality_days=quality_days, long_day=long_day, events=events, goals=goal_days or [], week_sessions=planned)
+    elif availability.strength_sessions and phase in {"base", "build", "recovery"} and level != "recovery":
         free = [d for d in train_days if d not in quality_days and d != long_day and d not in events]
         # Strength after an easy day, never the day before a quality run.
         free = [d for d in free if (d + timedelta(days=1)) not in quality_days] or free
         strength_days = free[:availability.strength_sessions]
-    budget_min = hours * 60 - strength_minutes * len(strength_days)
+    budget_min = hours * 60 - strength_minutes * len(strength_days) - sum(s["duration_min"] for s in strength_sessions)
     share = running.LONG_SHARE[cat]
     long_cap = week.get("long_cap_min") or rctx.long_ceiling_min
     long_minutes = round(min(max(budget_min * share, running.LONG_MIN_START), long_cap))
@@ -745,6 +775,7 @@ def run_week_sessions(week: dict[str, Any], start: date, availability: Availabil
         sessions.append(_session(day, "strength", "strength", "Fuerza",
                                  "Fuerza general: sentadilla, peso muerto rumano, zancadas, gemelos y core. 3 series.",
                                  strength_minutes, "moderate", 0.5, optional=True))
+    sessions.extend(strength_sessions)
     ordered = sorted(sessions, key=lambda s: (s["date"], s["sport"] == "strength"))
     for sequence, session in enumerate(ordered):
         session["sequence"] = sequence
@@ -764,7 +795,8 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
                     intensity_mode: str | None = None, physiology: dict[str, Any] | None = None,
                     threshold_pace: Any = None, run_limits: dict[str, Any] | None = None,
                     pain_reported: bool = False, calibration: str | None = None,
-                    calibration_test: str | None = None) -> dict[str, Any]:
+                    calibration_test: str | None = None, strength_log: list[dict[str, Any]] | None = None,
+                    strength_kept_training: bool | None = None) -> dict[str, Any]:
     """Full plan document ready for store.save_training_plan, plus the macro and the reasons.
 
     ``ftp`` is the FTP the athlete asked for when creating the plan; without it the profile is used
@@ -773,8 +805,11 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     Running (Stage 5): ``threshold_pace`` typed when creating the plan, Garmin ``physiology`` (lactate
     threshold, race predictions), ``run_limits`` (max_run_days, max_long_min), ``pain_reported``, and
     ``calibration`` ("first" or "provisional") with ``calibration_test`` (30min, 5k or talk).
+    Strength (Stage 7): ``strength_log`` is this athlete's completed strength sessions (the /fuerza log)
+    and ``strength_kept_training`` answers «¿has seguido entrenando fuerza sin registrarlo?».
     """
     availability = availability or Availability()
+    strength_minutes = strength_rules.parse_profile(profile).minutes
     active = _goal_dates(goals, today)
     if not active:
         raise PlanInputError("no active future goals")
@@ -799,7 +834,7 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     warnings: list[str] = []
     if availability.weekly_hours:
         # Training time limits the load: ~TSS_PER_HOUR per hour of endurance work, strength excluded.
-        endurance_hours = max(availability.weekly_hours - availability.strength_sessions * 40 / 60,
+        endurance_hours = max(availability.weekly_hours - availability.strength_sessions * strength_minutes / 60,
                               availability.weekly_hours * 0.5)
         hours_cap = endurance_hours * TSS_PER_HOUR
         max_load = min(max_load, hours_cap)
@@ -873,6 +908,19 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
     macro = macro_plan(goals, today, start_load, max_load=max_load, sport=sport, ctx=ctx, courses=courses,
                        rctx=rctx if sport == "run" else None)
     level, reasons = readiness(signals, fatigue_reported)
+    sctx: strength_rules.StrengthContext | None = None
+    goal_days = [{"date": g["date"], "priority": g["priority"],
+                  "race_minutes": (courses.get(g["id"]) or {}).get("race_minutes")} for g in active]
+    if availability.strength_sessions:
+        first_goal = next((g for g in active if g["priority"] == "A"), active[0])
+        runs = sum(1 for a in history or [] if str(a.get("sport") or "").lower() in running.RUN_SPORTS
+                   and str(a.get("date") or "") >= (today - timedelta(days=28)).isoformat())
+        sctx = strength_rules.context(
+            sport="run" if sport == "run" else "bike", profile=profile, log_sessions=strength_log,
+            activities=history, today=today, category=rctx.category if (rctx is not None and sport == "run") else None,
+            goal_sports=first_goal["sports"], runs_per_week=round(runs / 4), pain=pain_reported,
+            kept_training=strength_kept_training)
+        sctx.level_reasons = reasons
     week_start = _week_start(today)
     done = [a for a in done_activities or [] if isinstance(a, dict)]
     trained_today = any(str(a.get("date")) == today.isoformat() for a in done)
@@ -887,17 +935,22 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
         window["events"] = macro[0]["events"] + macro[1]["events"]
     window["target_load"] = round(window_target)
     if sport == "run":
-        sessions = run_week_sessions(window, today, availability, level, rctx, trained_today=trained_today)
+        sessions = run_week_sessions(window, today, availability, level, rctx, trained_today=trained_today,
+                                     sctx=sctx, goal_days=goal_days)
         a_dates = [g["date"] for g in active if g["priority"] == "A"]
         warnings.extend(f"Revisión del plan: {problem}." for problem in
                         running.validate(sessions, rctx, a_goal_dates=a_dates, run_days=len(availability.days)))
     else:
         sessions = week_sessions(window, today, sport, availability, ftp, level, active,
-                                 trained_today=trained_today, ctx=ctx, run_ctx=rctx)
+                                 trained_today=trained_today, ctx=ctx, run_ctx=rctx, sctx=sctx, goal_days=goal_days)
     if ctx is not None:
         a_dates = [g["date"] for g in active if g["priority"] == "A"]
         warnings.extend(f"Revisión del plan: {problem}." for problem in
                         cycling.validate(sessions, ctx, weekly_hours=availability.weekly_hours, a_goal_dates=a_dates))
+    if sctx is not None:
+        warnings.extend(sctx.warnings)
+        warnings.extend(f"Revisión de la fuerza: {problem}." for problem in
+                        strength_rules.validate(sessions, sctx, goals=goal_days))
     end = today + timedelta(days=6)
     phases = []
     for week in macro:
@@ -930,6 +983,7 @@ def build_goal_plan(goals: list[dict[str, Any]], *, today: date, wellness_days: 
             "warnings": warnings,
             **({"cycling": cycling.summary(ctx)} if ctx is not None else {}),
             **({"running": running.summary(rctx)} if rctx is not None else {}),
+            **({"strength": strength_rules.summary(sctx)} if sctx is not None else {}),
         },
     }
 

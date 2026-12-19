@@ -125,7 +125,10 @@ from . import lab_tests as web_lab_tests
 from . import web_profile
 from .web_dashboard import MADRID, build_dashboard, week_bounds
 from .web_activities import get_activity_detail, get_activity_month
-from .strength import handle_strength_command
+from .strength import StrengthInputError, handle_strength_command
+from .strength import owner_sessions as strength_owner_sessions
+from .strength import record_web_session as record_web_strength_session
+from .strength import set_session_feedback as set_strength_feedback
 
 
 logger = logging.getLogger(__name__)
@@ -1013,9 +1016,83 @@ def _goal_plan_for(owner_id: str, payload: dict) -> dict:
             physiology=_sync_physiology(), threshold_pace=payload.get("threshold_pace") or None,
             run_limits=payload.get("run_limits") or None, pain_reported=payload.get("pain_reported") is True,
             calibration=payload.get("calibration") or None, calibration_test=payload.get("calibration_test") or None,
+            # Strength (Stage 7): this athlete's confirmed strength log and whether they kept training unlogged.
+            strength_log=_strength_log(owner_id),
+            strength_kept_training=payload.get("strength_kept_training")
+            if isinstance(payload.get("strength_kept_training"), bool) else None,
         )
     except (goal_planner.PlanInputError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _today_strength_session(owner_id: str) -> dict | None:
+    """Today's strength session of the active plan (Stage 7), for /fuerza hoy and the web log."""
+    try:
+        plan = load_active_training_plan(owner_id) or {}
+    except Exception:
+        logger.exception("Could not read the active plan for /fuerza")
+        return None
+    today = datetime.now(MADRID).date().isoformat()
+    return next((s for s in plan.get("sessions") or [] if s.get("sport") == "strength" and s.get("date") == today
+                 and s.get("strength")), None)
+
+
+def _plan_strength_session(owner_id: str, session_id: str) -> dict | None:
+    plan = load_active_training_plan(owner_id) or {}
+    return next((s for s in plan.get("sessions") or [] if str(s.get("id")) == session_id and s.get("sport") == "strength"),
+                None)
+
+
+@app.get("/api/web/strength/sessions")
+async def web_strength_sessions(account: dict = Depends(require_web_account)) -> dict:
+    """This person's latest strength sessions (confirmed sets) from the shared log."""
+    state = await asyncio.to_thread(load_strength_state)
+    return {"sessions": strength_owner_sessions(state, account["owner_id"])}
+
+
+@app.post("/api/web/strength/sessions")
+async def web_strength_record(payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """Log a strength session from the web (Stage 7). Only the sets the person confirms are saved."""
+    owner_id = account["owner_id"]
+
+    def record() -> dict:
+        plan_session = None
+        if payload.get("plan_session_id"):
+            plan_session = _plan_strength_session(owner_id, str(payload["plan_session_id"]))
+            if plan_session is None:
+                raise HTTPException(status_code=404, detail="Plan session not found")
+        try:
+            state, session = record_web_strength_session(load_strength_state(), owner_id, payload, plan_session)
+        except StrengthInputError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        save_strength_state(state)
+        return {"session": session}
+
+    return await asyncio.to_thread(record)
+
+
+@app.patch("/api/web/strength/sessions/{session_id}/feedback")
+async def web_strength_feedback(session_id: str, payload: dict, account: dict = Depends(require_web_account)) -> dict:
+    """«¿Agujetas que limiten el movimiento?» and «¿Piernas cargadas en tu sesión clave?» (spec 8)."""
+    def update() -> dict:
+        try:
+            state, session = set_strength_feedback(load_strength_state(), account["owner_id"], session_id, payload)
+        except StrengthInputError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        save_strength_state(state)
+        return {"session": session}
+
+    return await asyncio.to_thread(update)
+
+
+def _strength_log(owner_id: str) -> list[dict]:
+    """Completed strength sessions of this owner from the shared /fuerza log (empty when unreadable)."""
+    try:
+        state = load_strength_state() or {}
+    except Exception:
+        logger.exception("Could not read the strength log for the goal planner")
+        return []
+    return [s for s in state.get("sessions") or [] if isinstance(s, dict) and str(s.get("owner_id")) == str(owner_id)]
 
 
 def _sync_physiology() -> dict:
@@ -1766,6 +1843,7 @@ def route_message(text: str, user_id: str | None = None, chat_id: str | None = N
             sync,
             strength_state,
             owner_id,
+            plan_session=_today_strength_session(owner_id),
         )
         if changed:
             save_strength_state(updated_state)

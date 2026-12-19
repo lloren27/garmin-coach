@@ -27,3 +27,6 @@ apps/sync-local/tests/results/
 
 # Local test Postgres instances
 .step*-postgres.*/
+
+# Local Docker environment (compose.local.yaml) test account
+.env.local-docker-account
